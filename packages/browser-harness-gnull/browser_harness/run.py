@@ -1,0 +1,199 @@
+import os
+import sys
+import time
+
+# Preserve non-ASCII page titles even on legacy Windows terminals.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try: _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception: pass
+
+from .admin import (
+    _version,
+    NAME,
+    daemon_alive,
+    daemon_browser_kind,
+    ensure_daemon,
+    list_cloud_profiles,
+    list_local_profiles,
+    require_existing_daemon,
+    restart_daemon,
+    run_doctor,
+    run_doctor_fix_snap,
+    run_doctor_json,
+    start_remote_daemon,
+    stop_remote_daemon,
+    sync_local_profile,
+)
+from . import auth, recorder, telemetry
+from .helpers import *
+
+HELP = """Usage:
+  browser-harness <<'PY'
+  ensure_real_tab()
+  print(page_info())
+  PY
+
+Helpers are pre-imported. The daemon auto-starts and connects to the running browser.
+
+Commands:
+  browser-harness --version        print the installed version
+  browser-harness --doctor         diagnose install, daemon, and browser state
+  browser-harness doctor           same as --doctor
+  browser-harness doctor --json [--require-existing-daemon]
+                                    print machine-readable runtime health
+  browser-harness doctor --fix-snap   print how to fix Snap Chromium blocking CDP (Linux)
+  browser-harness mac-approve         approve Chrome's macOS remote debugging sheet
+  browser-harness auth status         show local-only auth state (cloud auth disabled)
+  browser-harness skill               print the browser-harness skill text
+  browser-harness recordings          show recording status and recent sessions
+  browser-harness recordings --latest   print the newest recording directory
+  browser-harness recordings enable   save browser actions locally by default
+  browser-harness recordings disable  stop saving browser actions by default
+  browser-harness video init <recording>      prepare a recording for editing
+  browser-harness video review <recording>    compile and review the video
+  browser-harness video export <recording> --reviewed   export a verified MP4
+  browser-harness telemetry status    show telemetry status
+  browser-harness --reload         stop the daemon so next call picks up code changes
+"""
+
+USAGE = """Usage:
+  browser-harness <<'PY'
+  print(page_info())
+  PY
+"""
+
+
+def _print_skill():
+    from importlib import resources
+    # SKILL.md is UTF-8 (contains emoji); locale-codec read crashes on gbk Windows
+    print(resources.files("browser_harness").joinpath("SKILL.md").read_text(encoding="utf-8"), end="")
+
+
+def _traced(name, fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        start = time.monotonic()
+        result = fn(*args, **kwargs)
+        recorder.observe(name, args, kwargs, round(time.monotonic() - start, 3))
+        return result
+
+    wrapper.__bh_traced__ = True
+    return wrapper
+
+
+def _install_helper_trace():
+    from . import helpers
+
+    g = globals()
+    helpers._load_agent_helpers(g)
+    for name in recorder.ACTIONS:
+        fn = g.get(name)
+        if callable(fn) and not isinstance(fn, type) and not getattr(fn, "__bh_traced__", False):
+            g[name] = _traced(name, fn)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "telemetry":
+        sys.exit(telemetry.run_telemetry_cli(args[1:]))
+    _run(args)
+
+
+def _run(args):
+    if args and args[0] in {"-h", "--help"}:
+        print(HELP)
+        return
+    if args and args[0] == "--version":
+        print(_version() or "unknown")
+        return
+    if args and args[0] == "--doctor":
+        sys.exit(run_doctor())
+    if args and args[0] == "doctor":
+        rest = args[1:]
+        if rest == ["--fix-snap"]:
+            sys.exit(run_doctor_fix_snap())
+        if rest and set(rest).issubset({"--json", "--require-existing-daemon"}) \
+                and "--json" in rest and len(rest) == len(set(rest)):
+            sys.exit(run_doctor_json(require_existing_daemon="--require-existing-daemon" in rest))
+        if rest:
+            print("usage: browser-harness doctor [--fix-snap|--json [--require-existing-daemon]]", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(run_doctor())
+    if args and args[0] == "auth":
+        sys.exit(auth.run_auth_cli(args[1:]))
+    if args and args[0] == "mac-approve":
+        from . import macos
+
+        sys.exit(macos.run_cli(args[1:]))
+    if args and args[0] == "skill":
+        if len(args) != 1:
+            print("usage: browser-harness skill", file=sys.stderr)
+            sys.exit(2)
+        _print_skill()
+        return
+    if args and args[0] == "recordings":
+        rest = args[1:]
+        if rest == ["--latest"]:
+            latest = recorder.latest_recording()
+            if latest is None:
+                print("no recordings found", file=sys.stderr)
+                sys.exit(1)
+            print(latest)
+            return
+        if rest in (["enable"], ["disable"]):
+            enabled = rest == ["enable"]
+            recorder.set_auto_recording(enabled)
+            print(f"auto-recording preference {'enabled' if enabled else 'disabled'}")
+            return
+        if rest:
+            print("usage: browser-harness recordings [--latest|enable|disable]", file=sys.stderr)
+            sys.exit(2)
+        enabled, source = recorder.auto_recording_setting()
+        print(f"auto-recording: {'on' if enabled else 'off'} ({source})")
+        active = recorder.recording_dir()
+        print(f"active: {active or 'none'}")
+        recent = recorder.recordings()
+        print(f"latest: {recent[0] if recent else 'none'}")
+        return
+    if args and args[0] == "video":
+        from . import video
+
+        sys.exit(video.run_cli(args[1:]))
+    if args and args[0] == "--update":
+        print("The browser helper ships with this source checkout. "
+              "Run `just install` from its root to rebuild.", file=sys.stderr)
+        sys.exit(2)
+    if args and args[0] == "--reload":
+        restart_daemon()
+        print("daemon stopped — will restart fresh on next call")
+        return
+    if args and args[0] == "--debug-clicks":
+        os.environ["BH_DEBUG_CLICKS"] = "1"
+        args = args[1:]
+    if not args and not sys.stdin.isatty():
+        code = sys.stdin.read()
+        if not code.strip():
+            sys.exit(USAGE)
+    else:
+        sys.exit(USAGE)
+    cloud_admin = code.lstrip().startswith(("start_remote_daemon(", "stop_remote_daemon("))
+    if not cloud_admin:
+        require_existing = os.environ.get("BH_REQUIRE_EXISTING_DAEMON") == "1"
+        try:
+            if require_existing:
+                require_existing_daemon()
+            else:
+                ensure_daemon()
+        except RuntimeError as e:
+            # Setup/permission errors are instructions for calling agent
+            print(f"browser-harness: {e}", file=sys.stderr)
+            sys.exit(1)
+    _install_helper_trace()
+    exec(code, globals())
+
+
+if __name__ == "__main__":
+    main()

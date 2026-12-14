@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<!-- Recording renderer derived from browser-harness 0.1.13 (MIT, see LICENSE).
+     The edit brief compiles to composition.js. Seeking, review, and export
+     share the same playhead, camera, masks, and drawing functions. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Recording preview</title>
+<style>
+  :root { color-scheme: light dark; --ground: #ffffff; --subtle: #f5f5f5; --ink: #000000; --secondary: #525252; --muted: #737373; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ground: #000000; --subtle: #0d0d0d; --ink: #ffffff; --secondary: #b0b0b0; --muted: #787878; }
+  }
+  html, body { margin: 0; height: 100%; background: var(--ground); overflow: hidden; }
+  #stage { display: block; width: 100vw; height: 100vh; object-fit: contain; }
+  #hud { position: fixed; left: 0; right: 0; margin-inline: auto; bottom: 10px;
+         box-sizing: border-box; width: max-content; max-width: calc(100vw - 20px);
+         max-height: calc(100vh - 20px); overflow: auto; overflow-wrap: anywhere;
+         color: var(--secondary); font: 12px/1.4 ui-monospace, monospace;
+         background: var(--subtle); padding: 6px 10px; border-radius: 8px; user-select: none; }
+  #hud[data-state="waiting"]::before { content: "◌ "; }
+  #hud[data-state="playing"]::before { content: "● "; }
+  #hud[data-state="exporting"]::before { content: "◐ "; }
+  #hud[data-state="paused"] { color: var(--muted); background: var(--ground); border-radius: 0; }
+  #hud[data-state="error"] { color: var(--ground); background: var(--ink); }
+  #hud[data-state="error"]::before { content: "! "; font-weight: bold; }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1920" height="1080"></canvas>
+<div id="hud" data-state="waiting">Waiting for the compiled recording</div>
+<script src="composition.js"></script>
+<script>
+"use strict";
+/* composition.js is compiler-owned. Author edit-brief.json; do not hand-edit
+   renderer fields or copy this template as an alternative workflow. */
+const C = window.COMPOSITION;
+const VW = () => C.viewport?.w || 1392, VH = () => C.viewport?.h || 1170;
+
+// ------------------------------ tuning ------------------------------
+const W = 1920, H = 1080;
+const PAD = 108;                   // generous breathing room around the window
+const FRAME_STYLE = C.frameStyle || "native";
+const TABSTRIP = FRAME_STYLE === "browser" ? 36 : 32;
+const TOOLBAR = FRAME_STYLE === "browser" ? 44 : 0;
+const CHROME = FRAME_STYLE === "raw" ? 0 : TABSTRIP + TOOLBAR;
+const MOTION = C.motion || {};
+const PACING = C.pacing || {};
+const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const PUNCH_S = REDUCED_MOTION ? 0 : (MOTION.zoomDuration ?? 0.46);
+const DRIFT_MAX = REDUCED_MOTION ? 0 : (MOTION.panDuration ?? 0.58);
+const CUR_S = REDUCED_MOTION ? 0 : (MOTION.cursorDuration ?? 0.52);
+const AUTO_ZOOM = MOTION.autoZoom ?? 1.7;
+const WIDE_SCALE = MOTION.wideScale ?? 0.8;
+const CLICK_SAFE = {
+  left: 140, right: 140, top: 150, bottom: 190,
+  ...(MOTION.clickSafeInset || {}),
+};
+const REACTION_LAG = REDUCED_MOTION ? 0 : (MOTION.reactionLag ?? 0.025);
+const REACTION_FADE = REDUCED_MOTION ? 0.001 : (MOTION.reactionFade ?? 0.04);
+const RADIUS = 12;
+const RAIL = H - 142;              // readable narration above the action/time rail
+const STAGE = 0.94;                // camera output inset — backdrop margin at any zoom
+const MONO = "ui-monospace, 'SF Mono', Menlo, monospace";
+const SANS = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+
+const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+const easeOutQuart = t => 1 - Math.pow(1 - t, 4);
+const easeOutQuint = t => 1 - Math.pow(1 - t, 5);
+const easeInOut = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ------------------------------ timeline ------------------------------
+function cardText(b) {
+  const details = b.kind === "intro" ? (C.plan || [])
+    : b.kind === "explanation" ? (b.points || []).flatMap(p => [p.label, p.text])
+    : b.kind === "outcome" ? (b.outcomes || [])
+    : [];
+  return [b.title, b.sub, ...details].filter(Boolean).join(" ");
+}
+const wordCount = text => text ? String(text).trim().split(/\s+/).length : 0;
+const cardReadSeconds = b => 0.4 + wordCount(cardText(b)) * 60 / (C.readingWpm || 380);
+const cardBaseSeconds = b => b.kind === "intro" || b.kind === "outcome" ? 4.5
+  : b.kind === "explanation" ? 4 : 3.5;
+const cardTargetSeconds = b => Math.max(cardBaseSeconds(b), cardReadSeconds(b));
+function defaultDur(b) {
+  const text = b.card ? cardText(b) : (b.narration || b.caption);
+  const words = text ? text.trim().split(/\s+/).length : 0;
+  let base = b.card ? 3.5 : 0.7;
+  if (b.kind === "intro" || b.kind === "outcome") base = 4.5;
+  if (b.kind === "explanation") base = 4;
+  if (b.click) base = 1.15;
+  if (b.after) base = Math.max(base, 1.4);   // let the consequence land
+  if (b.type) base = Math.max(base, 0.6 + b.type.text.length * 0.035);
+  if (b.card) return cardTargetSeconds(b);
+  const captionBase = PACING.captionBaseSeconds ?? 0.35;
+  const secondsPerWord = PACING.captionSecondsPerWord ?? 0.2;
+  return Math.max(base, words ? captionBase + secondsPerWord * words : base);
+}
+const beats = C.beats;
+beats.forEach(b => { if (b.dur == null) b.dur = defaultDur(b); });
+const starts = []; let T = 0;
+for (const b of beats) { starts.push(T); T += b.dur; }
+const DURATION = T;
+const beatAt = t => { let i = beats.length - 1; while (i > 0 && t < starts[i]) i--; return i; };
+const firstWindowBeat = beats.findIndex(b => !b.card);
+
+beats.forEach(b => {
+  if (b.label === undefined) {
+    if (b.click && b.cursor) b.label = `click(${Math.round(b.cursor.x)}, ${Math.round(b.cursor.y)})`;
+    else if (b.type) b.label = `type("${b.type.text}")`;
+  }
+});
+const stepOf = []; let stepCount = 0;
+beats.forEach((b, i) => { if (b.label) stepCount++; stepOf[i] = stepCount; });
+
+// ------------------------------ preflight ------------------------------
+const usedFrames = [...new Set(beats.flatMap(b => [b.frame, b.after]).filter(Boolean))];
+const reviewedFrames = new Set(C.privacy?.reviewedFrames || []);
+const preflightErrors = [];
+const preflightWarnings = [];
+const unsafeRoute = /@|[?#]|:\/\/|onmicrosoft|(?:tenant|user|object)[_-]?id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const opaqueHex = /^#[0-9a-f]{6}$/i;
+if (C.schemaVersion !== 1)
+  preflightErrors.push("composition must use schema version 1");
+if (C.frameStyle !== "native" || C.readingWpm !== 380)
+  preflightErrors.push("composition changed generated typography or frame style");
+if (!Number.isFinite(C.durationBudget) || DURATION > C.durationBudget + 0.001)
+  preflightErrors.push(
+    `video is ${DURATION.toFixed(1)}s; shorten it to the ${Number(C.durationBudget).toFixed(1)}s budget`,
+  );
+if (!Array.isArray(C.plan) || C.plan.length < 2 || C.plan.length > 5)
+  preflightErrors.push("plan must contain 2–5 steps");
+if (!beats[0]?.card || beats[0]?.kind !== "intro" || beats[0]?.dur < 4)
+  preflightErrors.push("first beat must be an intro card lasting at least 4 seconds");
+if (!beats.at(-1)?.card || beats.at(-1)?.kind !== "outcome" || !beats.at(-1)?.outcomes?.length)
+  preflightErrors.push("last beat must be an outcome card with achieved outcomes");
+for (const frame of usedFrames)
+  if (!reviewedFrames.has(frame)) preflightErrors.push(`privacy review missing: ${frame}`);
+for (const [i, b] of beats.entries()) {
+  if (b.card && b.dur + 0.001 < cardTargetSeconds(b))
+    preflightErrors.push(`beat ${i + 1} card is shorter than its structured scan target`);
+  if (b.kind === "explanation") {
+    const labels = (b.points || []).map(point => String(point.label || "").toLowerCase());
+    if (labels.join("|") !== "observed|mistake|correction")
+      preflightErrors.push(`beat ${i + 1} explanation must be Observed, Mistake, Correction`);
+  }
+}
+if (FRAME_STYLE === "browser" && C.authenticity?.allowSyntheticChrome !== true)
+  preflightErrors.push("synthetic browser chrome requires authenticity.allowSyntheticChrome=true");
+for (const frame of usedFrames) {
+  for (const [i, rect] of (C.redact?.[frame] || []).entries()) {
+    const mask = C.privacy?.mask || {};
+    const fill = rect.fill ?? mask.fill ?? "#ffffff";
+    const stroke = rect.stroke ?? mask.stroke ?? false;
+    if (!opaqueHex.test(fill))
+      preflightErrors.push(`${frame} mask ${i + 1} fill must be opaque six-digit hex`);
+    if (stroke && !opaqueHex.test(stroke))
+      preflightErrors.push(`${frame} mask ${i + 1} stroke must be opaque six-digit hex`);
+  }
+}
+for (let i = 0; i < beats.length; i++) {
+  const b = beats[i];
+  const text = b.narration || b.caption;
+  const wc = text ? String(text).trim().split(/\s+/).length : 0;
+  if (wc > 7) preflightErrors.push(`beat ${i + 1} narration exceeds 7 words`);
+  if (!b.card && (!Number.isInteger(b.chapter) || b.chapter < 0 || b.chapter >= (C.plan || []).length))
+    preflightErrors.push(`beat ${i + 1} has no valid chapter`);
+  if (!b.card && !b.route) preflightErrors.push(`beat ${i + 1} has no semantic route`);
+  if (b.url) preflightErrors.push(`beat ${i + 1} uses a raw url; use route`);
+  if (unsafeRoute.test(String(b.route || "")) || unsafeRoute.test(String(b.afterRoute || "")))
+    preflightErrors.push(`beat ${i + 1} route contains sensitive/raw URL material`);
+}
+window.videoPreflight = () => ({
+  errors: [...preflightErrors], warnings: [...preflightWarnings], frames: [...usedFrames],
+});
+
+// ------------------------------ assets ------------------------------
+const images = new Map();
+let ready = false;
+Promise.all(usedFrames.map(src => new Promise(res => {
+  if (!/^[0-9]+\.jpg$/.test(src) || !reviewedFrames.has(src)) {
+    preflightErrors.push("Invalid or unreviewed frame");
+    res();
+    return;
+  }
+  const im = new Image();
+  im.onload = () => { images.set(src, im); res(); };
+  im.onerror = () => { preflightErrors.push(`Cannot load frame ${src}`); res(); };
+  im.src = src;
+}))).then(() => { ready = true; draw(); });
+window.videoReady = () => ready;
+
+// ------------------------------ layout ------------------------------
+function frameRect() {
+  const availW = W - PAD * 2, availH = H - PAD * 2;
+  const s = Math.min(availW / VW(), (availH - CHROME) / VH());
+  const w = VW() * s, h = VH() * s + CHROME;
+  return { x: (W - w) / 2, y: (H - h) / 2 - 14, w, h, s };  // lifted: bottom rail breathes
+}
+const FR = frameRect();
+const pageX = x => FR.x + x * FR.s;
+const pageY = y => FR.y + CHROME + y * FR.s;
+
+// ------------------------------ cursor ------------------------------
+const curTargets = [];
+{
+  let last = C.cursorStart || { x: VW() * 0.55, y: VH() * 0.25 };
+  for (const b of beats) {
+    if (b.cursor) last = b.cursor;
+    else if (b.type) last = { x: b.type.box.x + b.type.box.w * 0.3, y: b.type.box.y + b.type.box.h / 2 };
+    curTargets.push(last);
+  }
+}
+const cursorActive = i => !!(beats[i].cursor || beats[i].click || beats[i].type);
+const glideDelay = i => REDUCED_MOTION ? 0 : (beats[i].cursorDelay ?? 0.06);
+const glideDuration = i => Math.min(CUR_S, beats[i].dur * 0.42);
+const clickTime = i => glideDelay(i) + glideDuration(i) + (REDUCED_MOTION ? 0 : 0.035);
+function cursorMotion(i, lt) {
+  const cur = curTargets[i];
+  if (i <= 0) return { ...cur, arrive: 0 };
+  const prev = curTargets[i - 1];
+  const glide = glideDuration(i);
+  const k = glide ? easeOutQuint(clamp((lt - glideDelay(i)) / glide, 0, 1)) : 1;
+  return {
+    x: lerp(prev.x, cur.x, k),
+    y: lerp(prev.y, cur.y, k),
+    arrive: glideDelay(i) + glide,
+  };
+}
+function cursor(t) {
+  const i = beatAt(t);
+  const lt = t - starts[i];
+  const motion = cursorMotion(i, lt);
+  if (REDUCED_MOTION) return { ...motion, alpha: cursorActive(i) ? 1 : 0 };
+  // fade out on idle beats, fade in when working again
+  let alpha;
+  if (cursorActive(i)) alpha = (i > 0 && !cursorActive(i - 1)) ? easeOutCubic(clamp(lt / 0.25, 0, 1)) : 1;
+  else alpha = (i > 0 && cursorActive(i - 1)) ? 1 - easeInOut(clamp(lt / 0.35, 0, 1)) : 0;
+  return { ...motion, alpha };
+}
+
+// ------------------------------ camera ------------------------------
+const WIDE = { s: WIDE_SCALE, x: W / 2, y: H / 2, mode: "wide" };
+function framedTarget(point, scale, mode = "fixed") {
+  let px = pageX(point.x), py = pageY(point.y);
+  const vw2 = W / (2 * scale), vh2 = H / (2 * scale);
+  px = clamp(px, FR.x + Math.min(vw2, FR.w / 2), FR.x + FR.w - Math.min(vw2, FR.w / 2));
+  py = clamp(py, FR.y + Math.min(vh2, FR.h / 2), FR.y + FR.h - Math.min(vh2, FR.h / 2));
+  if (py - vh2 - FR.y < CHROME + 190 * FR.s) py = FR.y + Math.min(vh2, FR.h / 2);
+  if (px - vw2 - FR.x < 56 * FR.s) px = FR.x + Math.min(vw2, FR.w / 2);
+  return { s: scale, x: px, y: py, mode };
+}
+
+function projectedPoint(point, cam) {
+  return {
+    x: W / 2 + STAGE * ((cam.shake || 0) + cam.s * (pageX(point.x) - cam.x)),
+    y: H / 2 + STAGE * cam.s * (pageY(point.y) - cam.y),
+  };
+}
+function clickPointIsSafe(point, cam) {
+  const p = projectedPoint(point, cam);
+  return p.x >= CLICK_SAFE.left && p.x <= W - CLICK_SAFE.right &&
+    p.y >= CLICK_SAFE.top && p.y <= H - CLICK_SAFE.bottom;
+}
+function nudgePointIntoSafeArea(cam, point) {
+  const p = projectedPoint(point, cam);
+  const safeX = clamp(p.x, CLICK_SAFE.left, W - CLICK_SAFE.right);
+  const safeY = clamp(p.y, CLICK_SAFE.top, H - CLICK_SAFE.bottom);
+  return {
+    ...cam,
+    x: cam.x + (p.x - safeX) / (STAGE * cam.s),
+    y: cam.y + (p.y - safeY) / (STAGE * cam.s),
+  };
+}
+function clickSafeTarget(focus, point, scale, mode = "fixed") {
+  const requested = framedTarget(focus, scale, mode);
+  if (clickPointIsSafe(point, requested)) return requested;
+
+  // Edge actions should pull back before they push the click under captions,
+  // status labels, or the video edge. Keep the largest zoom that remains safe.
+  let low = Math.min(scale, WIDE_SCALE), high = scale;
+  let best = framedTarget(focus, low, mode);
+  if (!clickPointIsSafe(point, best)) return nudgePointIntoSafeArea(best, point);
+  for (let n = 0; n < 14; n++) {
+    const mid = (low + high) / 2;
+    const candidate = framedTarget(focus, mid, mode);
+    if (clickPointIsSafe(point, candidate)) { best = candidate; low = mid; }
+    else high = mid;
+  }
+  return best;
+}
+
+const camTargets = [];
+for (let i = 0; i < beats.length; i++) {
+  const b = beats[i];
+  if (b.card || b.wide) { camTargets.push(WIDE); continue; }
+  if (b.zoom) {
+    const scale = b.zoom.scale || AUTO_ZOOM;
+    camTargets.push(b.click && b.cursor
+      ? clickSafeTarget(b.zoom, b.cursor, scale)
+      : framedTarget(b.zoom, scale));
+    continue;
+  }
+  if (MOTION.autoFollow !== false && cursorActive(i) && !b.noFollow) {
+    const scale = b.followScale || AUTO_ZOOM;
+    camTargets.push(b.click
+      ? clickSafeTarget(curTargets[i], curTargets[i], scale, "follow")
+      : framedTarget(curTargets[i], scale, "follow"));
+    continue;
+  }
+  if (i === 0 || beats[i - 1].card) camTargets.push(WIDE);
+  else camTargets.push({ ...camTargets[i - 1], mode: "fixed" });
+}
+
+function camera(t) {
+  const i = beatAt(t), b = beats[i], lt = t - starts[i];
+  const final = camTargets[i];
+  const desired = final.mode === "follow"
+    ? (b.click
+      ? clickSafeTarget(cursorMotion(i, lt), cursorMotion(i, lt), final.s, "follow")
+      : framedTarget(cursorMotion(i, lt), final.s, "follow"))
+    : final;
+  let cam;
+  if (i === 0 || b.card || b.cameraCut) cam = { ...desired };
+  else {
+    const prev = beats[i - 1].card ? WIDE : camTargets[i - 1];
+    const zooming = Math.abs(prev.s - desired.s) > 0.01;
+    const dur = zooming ? PUNCH_S : Math.min(DRIFT_MAX, b.dur * 0.65);
+    const k = dur ? easeOutQuint(clamp(lt / dur, 0, 1)) : 1;
+    cam = {
+      s: lerp(prev.s, desired.s, k),
+      x: lerp(prev.x, desired.x, k),
+      y: lerp(prev.y, desired.y, k),
+    };
+  }
+  if (b.errorMotion && !REDUCED_MOTION) {
+    const damp = 1 - clamp(lt / 0.42, 0, 1);
+    cam.shake = Math.sin(lt * 42) * 5 * damp;
+  } else cam.shake = 0;
+  return cam;
+}
+
+const clickVisibility = beats.flatMap((b, i) => {
+  if (!b.click || !b.cursor) return [];
+  const t = starts[i] + Math.min(clickTime(i), Math.max(0, b.dur - 0.001));
+  const cam = camera(t);
+  const point = projectedPoint(b.cursor, cam);
+  const visible = clickPointIsSafe(b.cursor, cam);
+  if (!visible) preflightErrors.push(`beat ${i + 1} click falls outside the safe viewport`);
+  const resultTime = b.after
+    ? starts[i] + Math.min(clickTime(i) + REACTION_LAG + REACTION_FADE, b.dur)
+    : t;
+  return [{
+    beat: i + 1, label: b.label, time: t, resultTime,
+    x: point.x, y: point.y, scale: cam.s, visible,
+  }];
+});
+window.clickVisibility = () => clickVisibility.map(item => ({ ...item }));
+
+// ------------------------------ drawing ------------------------------
+const canvas = document.getElementById("stage");
+const ctx = canvas.getContext("2d");
+
+// Only the surrounding canvas and controls follow the system appearance.
+const appearance = matchMedia("(prefers-color-scheme: dark)");
+let GROUND, SUBTLE, INK, SECONDARY;
+function readAppearance() {
+  const style = getComputedStyle(document.documentElement);
+  [GROUND, SUBTLE, INK, SECONDARY] = ["ground", "subtle", "ink", "secondary"]
+    .map(name => style.getPropertyValue("--" + name).trim());
+}
+readAppearance();
+appearance.addEventListener("change", () => {
+  if (!recorder) { readAppearance(); draw(); }
+});
+function drawBackdrop() {
+  const BG = Array.isArray(C.bg) ? C.bg : [C.bg || GROUND];
+  if (BG.length < 2) { ctx.fillStyle = BG[0]; ctx.fillRect(0, 0, W, H); return; }
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, BG[0]); g.addColorStop(1, BG[1]);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// --- recording frame ---
+function afterIsVisible(i, lt) {
+  const b = beats[i];
+  if (!b.after) return false;
+  const at = b.click ? clickTime(i) + REACTION_LAG : Math.min(0.22, b.dur * 0.22);
+  return lt >= at + REACTION_FADE;
+}
+function drawChromeWindow(i, lt) {
+  ctx.save();
+  roundRect(FR.x, FR.y, FR.w, FR.h, RADIUS);
+  ctx.fillStyle = SUBTLE; ctx.fill();
+  ctx.restore();
+
+  if (FRAME_STYLE === "raw") return;
+
+  const tcy = FR.y + TABSTRIP / 2;
+  ctx.fillStyle = SECONDARY;
+  for (let k = 0; k < 3; k++) {
+    ctx.beginPath(); ctx.arc(FR.x + 22 + k * 20, tcy, 6, 0, 7); ctx.fill();
+  }
+
+  // Native framing keeps the recording honest: no reconstructed tab title or
+  // fake URL masquerading as captured browser evidence.
+  if (FRAME_STYLE !== "browser") return;
+
+  const tabX = FR.x + 84, tabW = Math.min(240, FR.w * 0.3), tabH = TABSTRIP - 8;
+  ctx.beginPath();
+  ctx.moveTo(tabX - 8, FR.y + TABSTRIP);
+  ctx.quadraticCurveTo(tabX, FR.y + TABSTRIP, tabX, FR.y + TABSTRIP - 8);
+  ctx.lineTo(tabX, FR.y + 12);
+  ctx.quadraticCurveTo(tabX, FR.y + 4, tabX + 8, FR.y + 4);
+  ctx.lineTo(tabX + tabW - 8, FR.y + 4);
+  ctx.quadraticCurveTo(tabX + tabW, FR.y + 4, tabX + tabW, FR.y + 12);
+  ctx.lineTo(tabX + tabW, FR.y + TABSTRIP - 8);
+  ctx.quadraticCurveTo(tabX + tabW, FR.y + TABSTRIP, tabX + tabW + 8, FR.y + TABSTRIP);
+  ctx.closePath();
+  ctx.fillStyle = GROUND; ctx.fill();
+
+  const after = afterIsVisible(i, lt);
+  const route = (after && beats[i].afterRoute) || sticky(i, "route") || sticky(i, "url") || "Browser";
+  const tab = (after && beats[i].afterTab) || sticky(i, "tab") || route.split("/").pop().trim() || "Browser";
+  ctx.beginPath(); ctx.arc(tabX + 18, FR.y + 4 + tabH / 2, 6.5, 0, 7);
+  ctx.fillStyle = INK; ctx.fill();
+  ctx.fillStyle = INK; ctx.font = `500 13px ${SANS}`;
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText(fitText(tab, tabW - 64), tabX + 32, FR.y + 5 + tabH / 2);
+  ctx.fillStyle = SECONDARY; ctx.font = `400 14px ${SANS}`;
+  ctx.fillText("×", tabX + tabW - 20, FR.y + 5 + tabH / 2);
+  ctx.font = `400 18px ${SANS}`;
+  ctx.fillText("+", tabX + tabW + 18, FR.y + 5 + tabH / 2);
+
+  ctx.fillStyle = GROUND;
+  ctx.fillRect(FR.x, FR.y + TABSTRIP, FR.w, TOOLBAR);
+  const ty = FR.y + TABSTRIP + TOOLBAR / 2;
+  arrow(FR.x + 26, ty, -1, SECONDARY);
+  arrow(FR.x + 58, ty, 1, SECONDARY);
+  reloadIcon(FR.x + 90, ty);
+
+  const ox = FR.x + 116, ow = FR.w - 116 - 118, oh = 30;
+  roundRect(ox, ty - oh / 2, ow, oh, oh / 2);
+  ctx.fillStyle = SUBTLE; ctx.fill();
+  lockIcon(ox + 18, ty);
+  ctx.fillStyle = INK; ctx.font = `400 14.5px ${SANS}`;
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText(fitText(route, ow - 70), ox + 34, ty + 1);
+  starIcon(ox + ow - 20, ty);
+
+  ctx.fillStyle = SECONDARY;
+  for (let k = -1; k <= 1; k++) { ctx.beginPath(); ctx.arc(FR.x + FR.w - 28, ty + k * 5, 1.8, 0, 7); ctx.fill(); }
+}
+
+function arrow(x, y, dir, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = 1.8; ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x + 6 * dir, y - 5); ctx.lineTo(x - 3 * dir, y); ctx.lineTo(x + 6 * dir, y + 5);
+  ctx.moveTo(x - 3 * dir, y); ctx.lineTo(x + 8 * dir, y);
+  ctx.stroke();
+}
+function reloadIcon(x, y) {
+  ctx.strokeStyle = SECONDARY; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(x, y, 7, -0.4, 5.0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 7, y - 5); ctx.lineTo(x + 7, y - 1); ctx.lineTo(x + 3, y - 2);
+  ctx.fillStyle = SECONDARY; ctx.fill();
+}
+function lockIcon(x, y) {
+  ctx.strokeStyle = SECONDARY; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(x, y - 3, 3.5, Math.PI, 0); ctx.stroke();
+  ctx.fillStyle = SECONDARY;
+  roundRect(x - 5.5, y - 3, 11, 8, 2); ctx.fill();
+}
+function starIcon(x, y) {
+  ctx.strokeStyle = SECONDARY; ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let k = 0; k < 10; k++) {
+    const r = k % 2 ? 3.2 : 7, a = -Math.PI / 2 + k * Math.PI / 5;
+    ctx[k ? "lineTo" : "moveTo"](x + r * Math.cos(a), y + r * Math.sin(a));
+  }
+  ctx.closePath(); ctx.stroke();
+}
+function fitText(s, maxW) {
+  if (ctx.measureText(s).width <= maxW) return s;
+  while (s.length > 1 && ctx.measureText(s + "…").width > maxW) s = s.slice(0, -1);
+  return s + "…";
+}
+function sticky(i, key) {
+  for (let k = i; k >= 0; k--)
+    if (Object.prototype.hasOwnProperty.call(beats[k], key) && beats[k][key] != null && beats[k][key] !== "")
+      return beats[k][key];
+  return null;
+}
+
+// Frame shown at the END of beat i (its consequence, if any)
+const finalFrame = i => beats[i].after || beats[i].frame;
+function fadeDur(i) {
+  const b = beats[i];
+  return b.fade != null ? b.fade : 0;   // hard cut unless explicitly asked
+}
+
+function drawContent(t, i, lt) {
+  ctx.save();
+  roundRect(FR.x, FR.y + CHROME, FR.w, FR.h - CHROME, 2);
+  ctx.clip();
+  const b = beats[i];
+  // entry transition from the previous beat's final frame
+  const prevSrc = i > 0 && !beats[i - 1].card ? finalFrame(i - 1) : null;
+  const fd = fadeDur(i);
+  let base = images.get(b.frame);
+  const shown = [];
+  if (prevSrc && fd > 0 && lt < fd && prevSrc !== b.frame) {
+    drawPage(images.get(prevSrc));
+    shown.push(prevSrc);
+    ctx.globalAlpha = clamp(lt / fd, 0, 1);
+  }
+  if (base) { drawPage(base); shown.push(b.frame); }
+  ctx.globalAlpha = 1;
+  // in-beat consequence: swap to `after` once the click lands
+  if (b.after) {
+    const at = b.click ? clickTime(i) + REACTION_LAG : Math.min(0.22, b.dur * 0.22);
+    const k = clamp((lt - at) / REACTION_FADE, 0, 1);
+    if (k > 0) {
+      const im = images.get(b.after);
+      ctx.globalAlpha = k; drawPage(im); ctx.globalAlpha = 1;
+      if (im) { if (k >= 1) shown.length = 0; shown.push(b.after); }
+    }
+  }
+  if (C.redact)
+    for (const src of shown)
+      for (const r of C.redact[src] || []) drawRedact(r);
+  if (b.type) drawTyping(b, lt);
+  ctx.restore();
+}
+function drawPage(im) { if (im) ctx.drawImage(im, FR.x, FR.y + CHROME, FR.w, VH() * FR.s); }
+
+// Opaque masks may match their surrounding surface, but never use alpha: unlike
+// blur or pixelation, secrets cannot be reconstructed from them.
+function drawRedact(r) {
+  const pad = r.pad ?? C.privacy?.pad ?? 8;
+  const mask = C.privacy?.mask || {};
+  const x = pageX(r.x - pad), y = pageY(r.y - pad);
+  const w = (r.w + pad * 2) * FR.s, h = (r.h + pad * 2) * FR.s;
+  if (w < 2 || h < 2) return;
+  const fill = r.fill ?? mask.fill ?? "#ffffff";
+  const stroke = r.stroke ?? mask.stroke ?? false;
+  const radius = Math.min(r.radius ?? mask.radius ?? 7, w / FR.s / 2, h / FR.s / 2) * FR.s;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  roundRect(x, y, w, h, radius);
+  ctx.fillStyle = fill; ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(1, FR.s);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawTyping(b, lt) {
+  const { box, text } = b.type;
+  const visibleText = b.type.redact ? "••••••" : text;
+  const i = beats.indexOf(b);
+  const mag = camTargets[i].s < 1.25 ? 1.7 : 1;   // synthetic pill: enlarge when wide
+  let x = pageX(box.x), y = pageY(box.y), w = box.w * FR.s * mag, h = box.h * FR.s * mag;
+  x -= (mag - 1) * box.w * FR.s * 0.15; y -= (mag - 1) * box.h * FR.s * 0.5;
+  const t0 = 0.35, t1 = Math.max(t0 + 0.25, b.dur - 0.3);
+  const chars = Math.round(clamp((lt - t0) / (t1 - t0), 0, 1) * visibleText.length);
+  ctx.save();
+  roundRect(x, y, w, h, Math.min(8, h / 3));
+  ctx.fillStyle = SUBTLE; ctx.fill();
+  ctx.fillStyle = INK; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.font = `500 ${Math.max(13, h * 0.46)}px ${SANS}`;
+  const shown = visibleText.slice(0, chars);
+  ctx.fillText(shown, x + h * 0.32, y + h / 2 + 1);
+  if (lt >= t0 && (lt % 0.9) < 0.5) {
+    const tw = ctx.measureText(shown).width;
+    ctx.fillStyle = INK;
+    ctx.fillRect(x + h * 0.32 + tw + 2, y + h * 0.22, 1.6, h * 0.56);
+  }
+  ctx.restore();
+}
+
+function drawCursor(t, i, lt, cam) {
+  const b = beats[i];
+  if (b.card || b.hideCursor) return;
+  const c = cursor(t);
+  if (c.alpha <= 0.01) return;
+  const x = pageX(c.x), y = pageY(c.y);
+  const clickAt = clickTime(i);
+  const pressed = b.click && lt >= clickAt && lt < clickAt + 0.18;
+  const inv = 1 / Math.max(0.01, cam.s * STAGE);
+  const cursorPx = cam.s < 1 ? 52 : 38;
+  ctx.save();
+  ctx.globalAlpha = c.alpha;
+
+  if (b.click && lt >= clickAt && !REDUCED_MOTION) {
+    const rt = clamp((lt - clickAt) / 0.5, 0, 1);
+    ctx.strokeStyle = `rgba(0,0,0,${0.5 * (1 - rt)})`; ctx.lineWidth = inv;
+    ctx.beginPath();
+    ctx.moveTo(x - 34 * inv, y); ctx.lineTo(x - 12 * inv, y); ctx.moveTo(x + 12 * inv, y); ctx.lineTo(x + 34 * inv, y);
+    ctx.moveTo(x, y - 34 * inv); ctx.lineTo(x, y - 12 * inv); ctx.moveTo(x, y + 12 * inv); ctx.lineTo(x, y + 34 * inv);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, (7 + easeOutCubic(rt) * 34) * inv, 0, 7);
+    ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - rt)})`;
+    ctx.lineWidth = (3 * (1 - rt) + 1) * inv; ctx.stroke();
+  }
+  const k = (cursorPx / 18.1) * inv * (pressed ? 0.85 : 1);
+  ctx.translate(x, y); ctx.scale(k, k);
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(0, 16.5); ctx.lineTo(3.9, 12.8); ctx.lineTo(6.3, 18.1);
+  ctx.lineTo(9.3, 16.8); ctx.lineTo(6.9, 11.6); ctx.lineTo(12.2, 11.4); ctx.closePath();
+  ctx.fillStyle = "#fff"; ctx.fill();
+  ctx.strokeStyle = "#111"; ctx.lineWidth = 1.1; ctx.stroke();
+  ctx.restore();
+}
+
+// --- action labels and timing ---
+function chip(x, y, parts, align = "left", error = false) {
+  ctx.font = `600 21px ${MONO}`;
+  const texts = parts.map(p => p[0]);
+  const w = texts.reduce((a, s) => a + ctx.measureText(s).width, 0) + 30 + (parts.length - 1) * 12;
+  const bx = align === "right" ? x - w : x;
+  roundRect(bx, y, w, 48, 24);
+  ctx.fillStyle = error ? INK : SUBTLE; ctx.fill();
+  const ink = error ? GROUND : INK;
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  let cx = bx + 15;
+  for (const [text, muted] of parts) {
+    ctx.fillStyle = muted && !error ? SECONDARY : ink;
+    ctx.fillText(text, cx, y + 25);
+    cx += ctx.measureText(text).width + 12;
+  }
+}
+function drawPlan(i) {
+  const chapter = sticky(i, "chapter") ?? 0;
+  const detour = !!beats[i].detour;
+  const gap = 10, h = 58, maxW = Math.min(420, (W - 96) / C.plan.length - gap);
+  ctx.font = `600 19px ${SANS}`;
+  const widths = C.plan.map((step, n) => Math.min(maxW, Math.max(240, ctx.measureText(`${n + 1}. ${step}`).width + 62)));
+  const total = widths.reduce((sum, width) => sum + width, 0) + gap * (widths.length - 1);
+  let x = (W - total) / 2;
+  for (let n = 0; n < C.plan.length; n++) {
+    const active = n === chapter;
+    roundRect(x, 26, widths[n], h, 18);
+    ctx.fillStyle = active ? INK : SUBTLE; ctx.fill();
+    ctx.fillStyle = active ? GROUND : SECONDARY;
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(`${n + 1}. ${C.plan[n]}`, x + 24, 56, widths[n] - 48);
+    x += widths[n] + gap;
+  }
+  if (detour) {
+    ctx.font = `700 15px ${MONO}`;
+    const label = "DETOUR";
+    const w = ctx.measureText(label).width + 30;
+    roundRect(W / 2 - w / 2, 92, w, 32, 16);
+    ctx.fillStyle = INK; ctx.fill();
+    ctx.fillStyle = GROUND; ctx.textAlign = "center";
+    ctx.fillText(label, W / 2, 108);
+  }
+}
+function drawStatus(t, i, lt) {
+  const b = beats[i];
+  if (b.card) return;
+  drawPlan(i);
+  const cy = H - 74;
+  if (b.label || b.error) {
+    const parts = [];
+    if (b.label) {
+      parts.push([`${String(stepOf[i]).padStart(2, "0")}/${String(stepCount).padStart(2, "0")}`, true]);
+      parts.push([b.label, false]);
+    }
+    if (b.error) parts.push(["! ERROR", false]);
+    chip(28, cy, parts, "left", b.error);
+  }
+  const bt = sticky(i, "t");
+  if (bt != null) {
+    let next = null;
+    for (let k = i + 1; k < beats.length; k++) if (beats[k].t != null) { next = beats[k].t; break; }
+    const cur = beats[i].t != null ? beats[i].t : bt;
+    const shown = next != null ? lerp(cur, next, clamp(lt / b.dur, 0, 1)) : cur;
+    const m = Math.floor(shown / 60), s = Math.floor(shown % 60);
+    const parts = [[`${m}:${String(s).padStart(2, "0")}`, false]];
+    chip(W - 28, cy, parts, "right");
+  }
+  ctx.save();
+  const px0 = 28, pw = W - 56, py = H - 12;
+  ctx.fillStyle = SUBTLE;
+  ctx.fillRect(px0, py, pw, 2);
+  ctx.fillStyle = SECONDARY;
+  ctx.fillRect(px0, py, pw * (t / DURATION), 2);
+  ctx.restore();
+}
+
+function narrationState(i) {
+  for (let k = i; k >= 0; k--) {
+    if (beats[k].card) return null;
+    if (Object.prototype.hasOwnProperty.call(beats[k], "narration")) {
+      if (!beats[k].narration) return null;
+      return {
+        text: String(beats[k].narration),
+        index: k,
+        error: beats[k].narrationError ?? beats[k].error ?? false,
+      };
+    }
+  }
+  return null;
+}
+
+function captionState(i) {
+  const b = beats[i];
+  if (b.card) return null;
+  if (b.caption) return { text: b.caption, index: i, error: !!b.error };
+  return narrationState(i);
+}
+
+function drawCaptionPill(state, alpha, rise = 0) {
+  if (!state || alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  let fs = 56;
+  ctx.font = `600 ${fs}px ${SANS}`;
+  while (ctx.measureText(state.text).width > W * 0.64 && fs > 44) {
+    fs -= 2; ctx.font = `600 ${fs}px ${SANS}`;
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const ph = fs * 1.9;
+  const y = RAIL + rise;
+  const w = ctx.measureText(state.text).width;
+  roundRect(W / 2 - w / 2 - 26, y - ph / 2, w + 52, ph, ph / 2);
+  ctx.fillStyle = state.error ? INK : SUBTLE; ctx.fill();
+  ctx.fillStyle = state.error ? GROUND : INK;
+  ctx.fillText(state.text, W / 2, y + 1);
+  ctx.restore();
+}
+
+function drawCaption(t, i) {
+  const state = captionState(i);
+  if (!state) return;
+  const elapsed = t - starts[state.index];
+  const k = REDUCED_MOTION ? 1 : easeOutQuart(clamp((elapsed - 0.04) / 0.22, 0, 1));
+  if (state.index === i && i > 0 && k < 1) {
+    const previous = captionState(i - 1);
+    if (previous && previous.text !== state.text)
+      drawCaptionPill(previous, 1 - k, -8 * k);
+  }
+  drawCaptionPill(state, k, 12 * (1 - k));
+}
+
+function drawCard(i, lt) {
+  const b = beats[i];
+  const last = i === beats.length - 1;
+  const aIn = REDUCED_MOTION ? 1 : easeOutCubic(clamp(lt / 0.35, 0, 1));
+  const aOut = REDUCED_MOTION || last ? 1 : 1 - easeInOut(clamp((lt - (b.dur - 0.3)) / 0.3, 0, 1));
+  const a = Math.min(aIn, aOut);
+  ctx.save();
+  ctx.globalAlpha = a;
+  const centerShift = b.kind === "intro" ? 70
+    : b.kind === "explanation" ? 0
+    : b.kind === "outcome" ? 132 - 46 * b.outcomes.length
+    : 0;
+  const rise = centerShift + (1 - aIn) * 16;
+  ctx.fillStyle = INK; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  let titleSize = 72;
+  ctx.font = `600 ${titleSize}px ${SANS}`;
+  while (ctx.measureText(b.title || "").width > W * 0.8 && titleSize > 52) {
+    titleSize -= 2; ctx.font = `600 ${titleSize}px ${SANS}`;
+  }
+  ctx.fillText(b.title || "", W / 2, 300 + rise, W * 0.8);
+  if (b.sub) {
+    ctx.font = `500 25px ${MONO}`;
+    ctx.globalAlpha = a * 0.6; ctx.fillStyle = INK;
+    ctx.fillText(b.sub, W / 2, 386 + rise, W * 0.8);
+    ctx.globalAlpha = a;
+  }
+  if (b.kind === "intro" && C.plan) {
+    const gap = 18, w = Math.min(430, (W - 120) / C.plan.length - gap), h = 118;
+    const total = C.plan.length * w + (C.plan.length - 1) * gap;
+    let x = (W - total) / 2;
+    for (let n = 0; n < C.plan.length; n++) {
+      roundRect(x, 525 + rise, w, h, 20);
+      ctx.fillStyle = SUBTLE; ctx.fill();
+      ctx.font = `700 20px ${MONO}`; ctx.textAlign = "left"; ctx.fillStyle = INK;
+      ctx.fillText(String(n + 1).padStart(2, "0"), x + 28, 559 + rise);
+      ctx.font = `600 26px ${SANS}`; ctx.fillText(C.plan[n], x + 28, 607 + rise, w - 56);
+      x += w + gap;
+    }
+  }
+  if (b.kind === "explanation" && b.points) {
+    const firstReveal = 1.1;
+    const finalHold = 3.0;
+    const revealSpan = Math.max(0, b.dur - firstReveal - finalHold);
+    const revealGap = b.points.length > 1 ? revealSpan / (b.points.length - 1) : 0;
+    const current = Math.min(
+      b.points.length - 1,
+      Math.max(-1, Math.floor((lt - firstReveal) / Math.max(0.001, revealGap))),
+    );
+    let y = 505 + rise;
+    for (let n = 0; n < b.points.length; n++) {
+      const point = b.points[n];
+      const revealAt = firstReveal + n * revealGap;
+      const k = lt < revealAt ? 0 : REDUCED_MOTION ? 1 : easeOutQuart(clamp((lt - revealAt) / 0.28, 0, 1));
+      if (k <= 0) { y += 106; continue; }
+      const active = n === current;
+      const rowAlpha = active ? 1 : 0.56;
+      const slide = REDUCED_MOTION ? 0 : 14 * (1 - k);
+      ctx.textAlign = "left";
+      ctx.font = `700 18px ${MONO}`; ctx.globalAlpha = a * k * rowAlpha; ctx.fillStyle = INK;
+      const label = `${String(n + 1).padStart(2, "0")}  ${String(point.label || "").toUpperCase()}`;
+      ctx.fillText(label, 360 + slide, y);
+      ctx.font = `${active ? 650 : 560} 31px ${SANS}`;
+      ctx.fillText(point.text || "", 590 + slide, y, W - 790);
+      y += 106;
+    }
+    ctx.globalAlpha = a;
+  }
+  if (b.kind === "outcome" && b.outcomes) {
+    let y = 515 + rise;
+    for (const outcome of b.outcomes) {
+      ctx.beginPath(); ctx.arc(520, y, 18, 0, 7); ctx.fillStyle = INK; ctx.fill();
+      ctx.fillStyle = GROUND; ctx.font = `700 19px ${SANS}`; ctx.textAlign = "center"; ctx.fillText("✓", 520, y + 1);
+      ctx.textAlign = "left"; ctx.fillStyle = INK; ctx.font = `600 32px ${SANS}`;
+      ctx.fillText(outcome, 570, y, W - 760);
+      y += 92;
+    }
+  }
+  ctx.restore();
+}
+
+function draw() {
+  if (!ready) return;
+  const t = clamp(playhead, 0, DURATION - 0.001);
+  const i = beatAt(t), lt = t - starts[i];
+  drawBackdrop();
+  if (beats[i].card) { drawCard(i, lt); drawHud(t, i); return; }
+  const cam = camera(t);
+  ctx.save();
+  // Keep the frame inset at every zoom level.
+  ctx.translate(W / 2, H / 2); ctx.scale(STAGE, STAGE); ctx.translate(-W / 2, -H / 2);
+  ctx.translate(W / 2 + (cam.shake || 0), H / 2); ctx.scale(cam.s, cam.s); ctx.translate(-cam.x, -cam.y);
+  if (i === firstWindowBeat && !REDUCED_MOTION) {
+    const k = easeOutCubic(clamp(lt / 0.45, 0, 1));
+    const ws = 0.94 + 0.06 * k;
+    ctx.translate(W / 2, H / 2); ctx.scale(ws, ws); ctx.translate(-W / 2, -H / 2);
+    ctx.globalAlpha = 0.25 + 0.75 * k;
+  }
+  drawChromeWindow(i, lt);
+  drawContent(t, i, lt);
+  drawCursor(t, i, lt, cam);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  drawStatus(t, i, lt);
+  drawCaption(t, i, lt);
+  drawHud(t, i);
+}
+function drawHud(t, i) {
+  // Keep the failure visible through repaint and playback until the next command.
+  if (hud.dataset.state === "error") return;
+  hud.dataset.state = recorder ? "exporting" : playing ? "playing" : "paused";
+  hud.textContent = `${t.toFixed(2)}s / ${DURATION.toFixed(2)}s  beat ${i + 1}/${beats.length}` +
+    (recorder ? "  Exporting" : playing ? "  Playing" : "  Paused");
+}
+
+// ------------------------------ playback ------------------------------
+const hud = document.getElementById("hud");
+let playhead = 0, playing = false, rafT0 = 0, recorder = null;
+
+function tick(ts) {
+  if (!playing) return;
+  playhead = (ts - rafT0) / 1000;
+  if (playhead >= DURATION) {
+    playhead = DURATION; playing = false;
+    if (recorder) recorder.stop();
+  }
+  draw();
+  if (playing) requestAnimationFrame(tick);
+}
+
+function clearFailure() {
+  if (hud.dataset.state === "error") {
+    hud.removeAttribute("role");
+    delete hud.dataset.state;
+  }
+}
+window.seek = t => { clearFailure(); playing = false; playhead = clamp(t, 0, DURATION); draw(); };
+window.play = (from = playhead >= DURATION ? 0 : playhead) => {
+  clearFailure();
+  if (!playing) requestAnimationFrame(tick);
+  playhead = from; rafT0 = performance.now() - from * 1000; playing = true;
+};
+window.pause = () => { clearFailure(); playing = false; draw(); };
+window.duration = () => DURATION;
+
+// Realtime export: plays once from 0 while MediaRecorder captures the canvas.
+// Keep this tab focused — rAF throttles in background tabs and stalls capture.
+window.exportVideo = (filename = "video.webm") => new Promise((resolve, reject) => {
+  if (recorder || !ready) {
+    reject(new Error("Renderer is busy"));
+    return;
+  }
+  if (preflightErrors.length) {
+    const message = `Export blocked: ${preflightErrors.join("; ")}`;
+    window.__exportError = message;
+    reject(new Error(message));
+    return;
+  }
+  if (typeof MediaRecorder === "undefined" || !canvas.captureStream) {
+    reject(new Error("WebM recording unavailable")); return;
+  }
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+    .find(m => MediaRecorder.isTypeSupported(m));
+  if (!mime) { reject(new Error("WebM recording unavailable")); return; }
+  seek(0);
+  const stream = canvas.captureStream(60);
+  const chunks = [];
+  function release() {
+    stream.getTracks().forEach(track => track.stop());
+    recorder = null;
+    readAppearance();
+    draw();
+  }
+  function failed(error) {
+    // Recorder failures may be followed by a stop event with incomplete data.
+    if (recorder) recorder.onstop = null;
+    playing = false;
+    release();
+    reject(error);
+  }
+  try {
+    recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 14_000_000 });
+    recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+    recorder.onerror = e => failed(e.error || new Error("Recording failed"));
+    recorder.onstop = () => {
+      release();
+      try {
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        window.__exported = filename;
+        resolve(filename);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    recorder.start();
+    window.play(0);
+  } catch (error) {
+    failed(error);
+  }
+}).catch(error => {
+  if (ready && !recorder) {
+    hud.dataset.state = "error";
+    hud.setAttribute("role", "alert");
+    hud.textContent = error.message || "Recording failed";
+  }
+  throw error;
+});
+
+document.addEventListener("keydown", e => {
+  if (recorder || !ready || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === " ") { e.preventDefault(); playing ? pause() : play(); }
+  if (e.key === "ArrowRight") seek(playhead + (e.shiftKey ? 1 : 0.1));
+  if (e.key === "ArrowLeft") seek(playhead - (e.shiftKey ? 1 : 0.1));
+  if (e.key === "e" && !e.repeat) exportVideo().catch(() => {
+    // The preview already displays the error. Direct callers still receive a rejection.
+  });
+});
+</script>
+</body>
+</html>

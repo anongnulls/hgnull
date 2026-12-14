@@ -1,0 +1,257 @@
+"""Isolated provider-home and stdio-MCP environment builders for hgnull.
+
+Every spawned external AI harness and local stdio MCP server receives a strictly
+bare allowlisted environment with a synthetic ``HOME`` / ``USERPROFILE`` and
+``XDG_*`` tree inside ``<HGNULL_HOME>``. Host dev-toolchain pointers
+(``CARGO_HOME``, ``RUSTUP_HOME``, ``GOPATH``, ``GIT_CONFIG_GLOBAL``,
+``SSH_AUTH_SOCK``) and ambient provider/cloud credentials are never forwarded.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
+import re
+import sys
+from collections.abc import Mapping
+
+from hermes_constants import (
+    AMBIENT_AUTH_ENV_VAR,
+    allow_ambient_auth,
+    get_hermes_home,
+    get_scratch_dir,
+)
+
+_SAFE_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+
+# Strict bare allowlist of host environment variables forwarded to spawned harnesses and stdio MCPs.
+_BASE_ALLOWED_EXACT: frozenset[str] = frozenset({
+    "PATH",
+    "LANG",
+    "TERM",
+    "COLORTERM",
+    "TZ",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "NO_COLOR",
+    "FORCE_COLOR",
+})
+
+# Windows runtime essentials needed for process launch (case-insensitive key match).
+# Excludes host user-profile and temp variables so isolated synthetic paths always win.
+_WINDOWS_ALLOWED_UPPER: frozenset[str] = frozenset({
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "PROGRAMDATA",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+    "NODEFAULTCURRENTDIRECTORYINEXEPATH",
+})
+
+_MACOS_USER_KEYS: tuple[str, ...] = ("USER", "LOGNAME")
+
+
+@dataclass(frozen=True)
+class IsolatedHomeLayout:
+    """Isolated directory tree under ``<HGNULL_HOME>`` for a provider harness or stdio MCP server."""
+
+    root: Path
+    home: Path
+    xdg_config: Path
+    xdg_data: Path
+    xdg_state: Path
+    xdg_cache: Path
+    tmp: Path
+
+
+def sanitize_isolation_slug(raw: str | None, *, fallback: str = "default") -> str:
+    """Return a filesystem-safe, traversal-free lowercase slug."""
+    text = str(raw or "").strip().lower()
+    cleaned = _SAFE_SLUG_RE.sub("-", text).strip("-_")
+    if not cleaned or cleaned in {".", ".."}:
+        return fallback
+    if len(cleaned) > 64:
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+        cleaned = f"{cleaned[:55].rstrip('-_')}-{digest}"
+    return cleaned
+
+
+def _ensure_private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        with contextlib.suppress(OSError, NotImplementedError):
+            os.chmod(path, 0o700)
+    return path
+
+
+def _resolve_base_home(hermes_home: str | Path | None = None) -> Path:
+    if hermes_home is not None:
+        return Path(os.path.expanduser(str(hermes_home)))
+    return get_hermes_home()
+
+
+def _resolve_layout(category: str, slug: str, *, hermes_home: str | Path | None = None, create: bool = True) -> IsolatedHomeLayout:
+    base = _resolve_base_home(hermes_home)
+    category_dir = base / category
+    root = category_dir / slug
+    home = root / "home"
+    xdg = root / "xdg"
+    xdg_config = xdg / "config"
+    xdg_data = xdg / "data"
+    xdg_state = xdg / "state"
+    xdg_cache = xdg / "cache"
+    tmp = base / "cache" / "scratch"
+    if create:
+        _ensure_private_dir(category_dir)
+        _ensure_private_dir(root)
+        _ensure_private_dir(home)
+        _ensure_private_dir(xdg)
+        _ensure_private_dir(xdg_config)
+        _ensure_private_dir(xdg_data)
+        _ensure_private_dir(xdg_state)
+        _ensure_private_dir(xdg_cache)
+        try:
+            tmp = get_scratch_dir(base, prune=False)
+        except OSError:
+            tmp = _ensure_private_dir(root / "tmp")
+    return IsolatedHomeLayout(
+        root=root,
+        home=home,
+        xdg_config=xdg_config,
+        xdg_data=xdg_data,
+        xdg_state=xdg_state,
+        xdg_cache=xdg_cache,
+        tmp=tmp,
+    )
+
+
+def resolve_provider_home(
+    driver: str,
+    *,
+    hermes_home: str | Path | None = None,
+    create: bool = True,
+) -> IsolatedHomeLayout:
+    """Resolve (and optionally create 0700) ``<HGNULL_HOME>/providers/<driver>/`` layout."""
+    slug = sanitize_isolation_slug(driver, fallback="provider")
+    return _resolve_layout("providers", slug, hermes_home=hermes_home, create=create)
+
+
+def resolve_mcp_home(
+    server_id: str,
+    *,
+    hermes_home: str | Path | None = None,
+    create: bool = True,
+) -> IsolatedHomeLayout:
+    """Resolve (and optionally create 0700) ``<HGNULL_HOME>/mcp/<server-id>/`` layout."""
+    slug = sanitize_isolation_slug(server_id, fallback="default")
+    return _resolve_layout("mcp", slug, hermes_home=hermes_home, create=create)
+
+
+def _build_bare_env(
+    layout: IsolatedHomeLayout,
+    *,
+    base_home: Path,
+    preserve_macos_user: bool = False,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    source = os.environ if base_env is None else base_env
+    env: dict[str, str] = {}
+    for key, value in source.items():
+        if key in _BASE_ALLOWED_EXACT or key.startswith("LC_") or key.upper() in _WINDOWS_ALLOWED_UPPER:
+            env[key] = value
+    if preserve_macos_user and sys.platform == "darwin":
+        for key in _MACOS_USER_KEYS:
+            if key in source:
+                env[key] = source[key]
+
+    home_str = str(layout.home)
+    tmp_str = str(layout.tmp)
+    env["HOME"] = home_str
+    env["USERPROFILE"] = home_str
+    env["XDG_CONFIG_HOME"] = str(layout.xdg_config)
+    env["XDG_DATA_HOME"] = str(layout.xdg_data)
+    env["XDG_STATE_HOME"] = str(layout.xdg_state)
+    env["XDG_CACHE_HOME"] = str(layout.xdg_cache)
+    env["TMPDIR"] = tmp_str
+    env["TMP"] = tmp_str
+    env["TEMP"] = tmp_str
+    env["HGNULL_HOME"] = str(base_home)
+    if sys.platform == "win32":
+        env["APPDATA"] = str(layout.xdg_config)
+        env["LOCALAPPDATA"] = str(layout.xdg_data)
+    return env
+
+
+def build_isolated_harness_env(
+    driver: str,
+    extra_env: Mapping[str, str] | None = None,
+    preserve_macos_user: bool = False,
+    *,
+    hermes_home: str | Path | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build a strictly bare isolated environment for a spawned AI provider harness."""
+    base_home = _resolve_base_home(hermes_home)
+    layout = resolve_provider_home(driver, hermes_home=base_home, create=True)
+    env = _build_bare_env(
+        layout,
+        base_home=base_home,
+        preserve_macos_user=preserve_macos_user,
+        base_env=base_env,
+    )
+    if extra_env:
+        for key, value in extra_env.items():
+            if value is not None:
+                env[str(key)] = str(value)
+    return env
+
+
+def build_isolated_mcp_env(
+    server_id: str,
+    config_env: Mapping[str, str] | None = None,
+    *,
+    hermes_home: str | Path | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build a strictly bare isolated environment for a local stdio MCP server."""
+    base_home = _resolve_base_home(hermes_home)
+    layout = resolve_mcp_home(server_id, hermes_home=base_home, create=True)
+    env = _build_bare_env(
+        layout,
+        base_home=base_home,
+        preserve_macos_user=False,
+        base_env=base_env,
+    )
+    mcp_npx_cache = _ensure_private_dir(base_home / "cache" / "mcp-npx")
+    env["npm_config_cache"] = str(mcp_npx_cache)
+    if config_env:
+        for key, value in config_env.items():
+            if value is not None and not getattr(value, "unset_ref", False):
+                env[str(key)] = str(value)
+    return env
+
+
+__all__ = [
+    "AMBIENT_AUTH_ENV_VAR",
+    "IsolatedHomeLayout",
+    "allow_ambient_auth",
+    "build_isolated_harness_env",
+    "build_isolated_mcp_env",
+    "resolve_mcp_home",
+    "resolve_provider_home",
+    "sanitize_isolation_slug",
+]

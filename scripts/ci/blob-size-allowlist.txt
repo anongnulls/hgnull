@@ -1,0 +1,2 @@
+# Exact paths exempt from scripts/ci/check_blob_size.py, one per line.
+# The list is empty because no build assets are distributed here.

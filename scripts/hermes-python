@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run Python in this checkout's environment: `scripts/hermes-python ARGS...`.
+#
+# A GitHub Actions job runs the interpreter setup-pm exported as HGNULL_PYTHON,
+# so a recipe never re-runs setup on a runner. Anywhere else HGNULL_PYTHON may
+# be inherited from a wrapped `hermes` (a release venv without the dev tools),
+# so scripts/run-in-hermes-env applies (and if stale, syncs) the environment
+# `source ./activate` gives a shell.
+set -euo pipefail
+
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${HGNULL_INTERNAL_ACTIVATED:-}" ] && [ -n "${HGNULL_PYTHON:-}" ] \
+    && [ -x "$HGNULL_PYTHON" ]; then
+    exec "$HGNULL_PYTHON" "$@"
+fi
+exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-in-hermes-env" python "$@"

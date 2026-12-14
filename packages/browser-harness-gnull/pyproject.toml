@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "browser-harness"
+version = "0.1.13+hgnull.1"
+description = "Local browser automation, recording and video review over CDP."
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+  "cdp-use==1.4.5",
+  "Pillow>=12.3.0",
+  "websockets==15.0.1",
+]
+
+[project.scripts]
+browser-harness = "browser_harness.run:main"
+
+[tool.setuptools.packages.find]
+include = ["browser_harness*"]
+
+[tool.setuptools.package-data]
+browser_harness = ["SKILL.md", "video-template.html"]

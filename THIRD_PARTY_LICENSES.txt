@@ -1,0 +1,211 @@
+THIRD-PARTY LICENSES AND NOTICES FOR hgnull
+===========================================
+
+0. Source-Only Distribution Notice
+----------------------------------
+hgnull is distributed strictly in source form. The MIT License in `LICENSE`
+applies to hgnull's own source code and fork modifications. When you build
+hgnull from source using `uv sync --locked --no-dev` and
+`pnpm install --frozen-lockfile`, Python and JavaScript dependencies are fetched
+directly from their respective ecosystems under their own open-source licenses.
+
+1. Upstream Project (NousResearch/hermes-agent)
+-----------------------------------------------
+hgnull is an independent community fork of NousResearch/hermes-agent
+(baseline tag `hermes-baseline`, commit `7847a8e6cc455bc38641aa83813faa360976690b`).
+
+Copyright (c) 2025 Nous Research
+Copyright (c) 2026 hgnull contributors (fork modifications)
+
+Licensed under the MIT License. See `LICENSE` in the repository root.
+
+Third-Party Credentials and Fork Notice (preserved from upstream):
+Open-source forks and redistributions of Hermes Agent need their own Google
+Cloud OAuth client and must not reuse Nous Research's Google Cloud OAuth Client
+ID. A fork's or redistribution's own OAuth client will not get Connect with
+Gemini access unless it is approved by Google. The MIT License applies to the
+software source code and does not grant permission to reuse Nous Research's
+registered client credentials.
+
+hgnull removes Nous Research portal, relay, telemetry, and managed-gateway
+endpoints and strips residual upstream portal OAuth client constants.
+
+2. Vendored & Workspace Packages
+--------------------------------
+
+2a. packages/browser-harness-gnull (MIT)
+hgnull vendors a zero-egress, local-CDP fork of `browser-harness` (v0.1.13 base)
+at `packages/browser-harness-gnull`, with PostHog telemetry, PyPI update checks,
+and Browser Use cloud authentication/fetch endpoints removed, and filesystem
+paths confined inside `$HGNULL_HOME`.
+
+Copyright (c) 2026 Browser Use
+Licensed under the MIT License. Full license text is preserved verbatim in
+`packages/browser-harness-gnull/LICENSE`:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+2b. ui-tui/packages/hgnull-ink (@hgnull/ink — MIT)
+Clean-room MIT terminal UI compatibility layer (`ui-tui/packages/hgnull-ink`,
+licensed under MIT in `ui-tui/packages/hgnull-ink/LICENSE`) built on top of:
+- `ink` (`vadimdemedes/ink`) — Copyright (c) Vadim Demedes — MIT License
+- `yoga-layout` (`facebook/yoga`) — Copyright (c) Meta Platforms, Inc. — MIT License
+- `string-width`, `wrap-ansi`, `strip-ansi`, `ansi-styles` — MIT License
+
+3. Bundled Plugins & Skills
+---------------------------
+
+3a. plugins/security-guidance (Apache-2.0)
+Includes `plugins/security-guidance/patterns.py` derived from
+`anthropics/claude-plugins-official` (Copyright Anthropic, PBC.), licensed
+under the Apache License, Version 2.0. Full license text and attribution notice
+are preserved in `plugins/security-guidance/LICENSE` and
+`plugins/security-guidance/NOTICE`. Modified from upstream with updated module
+documentation and local plugin glue code.
+
+3b. skills/creative/humanizer (MIT)
+Copyright (c) 2025 Siqi Chen
+Licensed under the MIT License. Full license text is preserved verbatim in
+`skills/creative/humanizer/LICENSE`.
+
+4. Bundled Fonts
+----------------
+
+4a. JetBrains Mono (SIL Open Font License 1.1)
+Bundled in `web/public/fonts-terminal/JetBrainsMono-{Regular,Bold,Italic}.woff2`
+and copied into `hermes_cli/web_dist/fonts-terminal/` and
+`dist/hgnull.app/Contents/Resources/` during builds.
+Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono).
+Licensed under the SIL Open Font License, Version 1.1. The full OFL 1.1 license
+text is preserved verbatim in `web/public/fonts-terminal/JetBrainsMono-OFL.txt`
+and bundled alongside build outputs. `JetBrainsMono-OFL.txt` declares no
+Reserved Font Name; per SIL OFL 1.1, the fonts must not be sold standalone and
+must retain the copyright and OFL license text on redistribution.
+
+5. Ported Core Modules (Apache-2.0 & MIT Attributions)
+------------------------------------------------------
+Selected core utilities, provider adapters, and theme definitions in hgnull and
+its upstream baseline incorporate adapted patterns from open-source projects.
+The verbatim Apache License, Version 2.0 text is preserved in this repository
+at `plugins/security-guidance/LICENSE` (and applies to all Apache-2.0 adapted
+portions below). In accordance with Apache-2.0 §4(b), all adapted files in this
+repository (including `tools/file_tools_write_guards.py` and
+`tools/vision_tools_image_prep.py`) carry modifications for hgnull's local-first
+runtime and isolation boundaries:
+
+- `RooCodeInc/Roo-Code` — Apache License 2.0
+- `QwenLM/qwen-code` — Apache License 2.0
+- `block/goose` — Apache License 2.0
+- `cline/cline` — Apache License 2.0
+- `google-gemini/gemini-cli` — Apache License 2.0
+- `openai/codex` — Apache License 2.0
+- `Kilo-Org/kilocode` — Apache License 2.0 (signal-exit notes, context compression & model capability helpers)
+- `MoonshotAI/kimi-code` — Apache License 2.0 (UTF-16 decoding rescue & MCP schema/handler helpers)
+- `cloudflare/cloudflare-os` — Apache License 2.0 (skills index delta routing)
+- `Merit-Systems/OpenInstinct` — MIT License (opaque-handle browser vault design & login classifier)
+- `qwibitai/nanoclaw` — MIT License (command denial feedback note)
+- `paperclipai/paperclip` — MIT License (explicit skill merge-mode rule)
+- `tirith` — Retired/removed upstream scanner (only config migration cleanup remains)
+- `gastown` — Permissive open-source reference patterns
+- `github-vscode-theme` — MIT License
+- `pi` (`earendil-works/pi`) — MIT License
+- `opencode` (`anomalyco/opencode`) — MIT License
+- `openclaw` — MIT License
+- `ironclaw` (`nearai/ironclaw`) — MIT / Apache License 2.0 (binary-document write guard)
+- `grok-cli` — MIT License
+
+6. Weak-Copyleft & Asset Dependencies (Registered in strip-manifest.json)
+-------------------------------------------------------------------------
+The following weak-copyleft or asset-licensed dependencies are resolved in
+locked dependency graphs (`uv.lock` / `pnpm-lock.yaml`) and are explicitly
+disclosed under their respective license terms:
+
+Runtime Python Dependencies (MPL-2.0 / LGPL):
+- `certifi` — MPL-2.0 (source: https://github.com/certifi/python-certifi;
+  per MPL-2.0 §3.2(a), unmodified source is available from the upstream repo
+  and PyPI).
+- `pathspec` — MPL-2.0 (source: https://github.com/cpburnz/python-pathspec;
+  per MPL-2.0 §3.2(a), unmodified source is available from the upstream repo
+  and PyPI).
+- `pillow-heif` — BSD-3-Clause AND LGPL-3.0-or-later (bundles libheif; source:
+  https://github.com/bigcat88/pillow_heif and https://github.com/strukturag/libheif).
+- `resvg-py` — MIT AND MPL-2.0 (source: https://github.com/RazrFalcon/resvg
+  and PyPI `resvg-py`; per MPL-2.0 §3.2(a), unmodified source is available
+  from upstream).
+
+Optional Python Extras (installed only when explicitly selected):
+- `python-telegram-bot` — LGPL-3.0-only (optional `[messaging]` / `[telegram]`
+  extra; source: https://github.com/python-telegram-bot/python-telegram-bot)
+- `edge-tts` — LGPL-3.0-only (optional `[edge-tts]` extra; source:
+  https://github.com/rany2/edge-tts)
+- `num2words` — LGPL-2.1-or-later (optional extra dependency; source:
+  https://github.com/savoirfairelinux/num2words)
+- `mautrix` — MPL-2.0 (optional `[matrix]` extra on Linux; source:
+  https://github.com/mautrix/python; per MPL-2.0 §3.2(a), unmodified source is
+  available from the upstream repo and PyPI)
+- `tqdm` — MPL-2.0 AND MIT (transitive progress-bar dependency; source:
+  https://github.com/tqdm/tqdm; per MPL-2.0 §3.2(a), unmodified source is
+  available from the upstream repo and PyPI)
+
+JavaScript Lockfile Asset & Dev/Build-Only Dependencies:
+- `caniuse-lite` — CC-BY-4.0 (browser-feature database used during web CSS
+  builds; source: https://github.com/browserslist/caniuse-lite).
+- `lightningcss` and platform bindings `lightningcss-*` — MPL-2.0 (strictly
+  build-time CSS transformer via `@tailwindcss/vite`, not shipped at runtime;
+  source: https://github.com/parcel-bundler/lightningcss).
+
+7. Third-Party Provider OAuth Client IDs & Provider-ToS Boundaries
+------------------------------------------------------------------
+hgnull strips upstream-registered portal/guest OAuth credentials. For optional
+user-initiated subscription sign-in flows (`hermes_cli/auth_constants.py`),
+public provider OAuth client IDs may be used when explicitly invoked by the
+user and can be overridden via environment variables:
+- OpenAI Codex (`CODEX_OAUTH_CLIENT_ID`, override: `HGNULL_CODEX_OAUTH_CLIENT_ID`)
+- xAI / Grok (`XAI_OAUTH_CLIENT_ID`, override: `HGNULL_XAI_OAUTH_CLIENT_ID`)
+- MiniMax (`MINIMAX_OAUTH_CLIENT_ID`, override: `HGNULL_MINIMAX_OAUTH_CLIENT_ID`)
+- Qwen (`QWEN_OAUTH_CLIENT_ID`, override: `HGNULL_QWEN_OAUTH_CLIENT_ID`)
+
+Use of any third-party AI provider or subscription endpoint is governed by that
+provider's own Terms of Service and Acceptable Use Policy. hgnull makes no
+network calls to these providers unless explicitly configured and invoked by
+the user.
+
+8. Removed & Banned Dependencies
+--------------------------------
+Telemetry, analytics, desktop-shell, remote-relay, proprietary/non-OSI, and
+strong-copyleft dependencies are explicitly banned and excluded from hgnull
+(enforced by `strip-manifest.json` and `scripts/audit-privacy.py`), including:
+- Python: `nemo-relay`, `fetch-use`, `opentelemetry-*`,
+  `daytona-analytics-api-client*`, `vercel-internal-telemetry`,
+  `huggingface-hub`, `posthog`, `sentry-sdk`, `datadog`, `ddtrace`,
+  `piper-tts` (GPL-3.0-or-later), `pilk` (GPL-3.0)
+- JavaScript: `electron`, `electron-updater`, `electron-winstaller`,
+  `@photon-ai/otel`, `@opentelemetry/*`, `@sentry/*`, `posthog-*`, `@clerk/*`,
+  `@statsig/js-client`, `@docsearch/react`, `simple-update-notifier`,
+  `gsap` (proprietary/non-OSI)
+- Tool lockfile (`pm/lock.json`): static GPL FFmpeg builds, Windows
+  `PortableGit` (GPL-2.0), `bws` (`bitwarden/sdk-sm`), proprietary NVIDIA CUDA
+  runtime archives (`llamacpp-cuda` / `cudart-llama-*`), and unused Electron
+  `dmgbuild` (`electron-builder-binaries`).
+
+9. Complete Locked Dependency Graphs
+------------------------------------
+Exact pinned versions and hashes for all runtime dependencies are recorded in
+`uv.lock` (Python) and `pnpm-lock.yaml` (JavaScript).

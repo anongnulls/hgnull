@@ -1,0 +1,526 @@
+@import 'tailwindcss';
+/* The DS `fonts.css` is deliberately NOT imported: it would bundle the
+   Collapse and Rules faces. `globals.css` only declares the `--font-*`
+   variables, which are repointed below. */
+@import '@nous-research/ui/styles/globals.css';
+
+/* Scan the published design-system bundle so its utility classes survive
+   Tailwind's JIT purge. */
+@source '../node_modules/@nous-research/ui/dist';
+
+/* ------------------------------------------------------------------ */
+/* Local-only typography. Zero external font requests.                */
+/* ------------------------------------------------------------------ */
+
+:root {
+  --font-rules-compressed: var(--theme-font-sans);
+  --font-rules-expanded: var(--theme-font-sans);
+  --font-mondwest: var(--theme-font-sans);
+}
+
+/* ------------------------------------------------------------------ */
+/* JetBrains Mono — bundled for the embedded TUI (/chat tab).          */
+/* Gives the terminal a proper monospace font even on systems where    */
+/* the user doesn't have one installed locally; xterm.js picks it up   */
+/* via ChatPage's `fontFamily` option.                                 */
+/* SIL Open Font License 1.1 — see fonts-terminal/JetBrainsMono-OFL.txt. */
+/* ------------------------------------------------------------------ */
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts-terminal/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts-terminal/JetBrainsMono-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts-terminal/JetBrainsMono-Italic.woff2') format('woff2');
+}
+
+/* ------------------------------------------------------------------ */
+/* hgnull — Default monochrome palette (#000000 / #FFFFFF neutral grayscale) */
+/* ------------------------------------------------------------------ */
+
+:root {
+  color-scheme: dark light;
+  --bg: var(--background-base);
+  --fg: var(--midground-base);
+  --fg-strong: var(--midground-base);
+  --bg-subtle: color-mix(in srgb, var(--midground-base) 6%, var(--background-base));
+  --fg-secondary: color-mix(in srgb, var(--midground-base) 80%, var(--background-base));
+  --fg-muted: color-mix(in srgb, var(--midground-base) 64%, var(--background-base));
+  --pill-bg: color-mix(in srgb, var(--midground-base) 10%, transparent);
+  --selection-bg: var(--midground-base);
+  --selection-fg: var(--background-base);
+  --series-input-token: var(--midground-base);
+  --series-output-token: var(--fg-muted);
+}
+
+html[data-monochrome="dark"] {
+  --scrim: rgba(0, 0, 0, 0.68);
+  --bg: #000000;
+  --bg-subtle: #0d0d0d;
+  --fg-strong: #ffffff;
+  --fg: #ebebeb;
+  --fg-secondary: #b0b0b0;
+  --fg-muted: #787878;
+  --selection-bg: #ffffff;
+  --selection-fg: #000000;
+  --pill-bg: rgba(255, 255, 255, 0.10);
+  --surface-control: var(--bg-subtle);
+  --surface-control-hover: var(--pill-bg);
+
+}
+
+html[data-monochrome="light"] {
+  --bg: #ffffff;
+  --bg-subtle: #f5f5f5;
+  --fg-strong: #000000;
+  --fg: #141414;
+  --fg-secondary: #525252;
+  --fg-muted: #737373;
+  --selection-bg: #000000;
+  --selection-fg: #ffffff;
+  --pill-bg: rgba(0, 0, 0, 0.07);
+  --surface-control: var(--bg-subtle);
+  --surface-control-hover: var(--pill-bg);
+  --scrim: rgba(255, 255, 255, 0.72);
+}
+
+:root {
+  --foreground: color-mix(in srgb, #ffffff 0%, transparent);
+  --foreground-base: #ffffff;
+  --foreground-alpha: 0;
+  --midground: color-mix(in srgb, #ebebeb 100%, transparent);
+  --midground-base: #ebebeb;
+  --midground-alpha: 1;
+  --background: color-mix(in srgb, #000000 100%, transparent);
+  --background-base: #000000;
+  --background-alpha: 1;
+
+  /* Local system + tabular monospace stacks (zero external font egress). */
+  --theme-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  --theme-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo,
+    Consolas, monospace;
+  --theme-font-display: var(--theme-font-sans);
+  --theme-base-size: 15px;
+  --theme-line-height: 1.55;
+  --theme-letter-spacing: 0;
+
+  /* Layout tokens. */
+  --radius: 0.375rem;
+  --theme-radius: 0.375rem;
+  --theme-spacing-mul: 1;
+  --theme-density: comfortable;
+
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --background-base: #ffffff;
+    --background: #ffffff;
+    --midground-base: #141414;
+    --midground: #141414;
+  }
+}
+
+html, body {
+  background: var(--background);
+  color: var(--midground);
+}
+
+*::selection,
+::selection {
+  background: var(--selection-bg, #ffffff) !important;
+  color: var(--selection-fg, #000000) !important;
+}
+
+/* Theme tokens cascade into the document root so every descendant inherits
+   the font stack, base size, and letter spacing without explicit calls. */
+html {
+  font-family: var(--theme-font-sans);
+  font-size: var(--theme-base-size);
+  line-height: var(--theme-line-height);
+  letter-spacing: var(--theme-letter-spacing);
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--theme-font-sans);
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+code, kbd, pre, samp, .font-mono, .font-mono-ui {
+  font-family: var(--theme-font-mono);
+}
+
+/* Density: scale the shadcn spacing utilities via a multiplier. The DS
+   components use `p-N` / `gap-N` / `space-*` classes which resolve against
+   Tailwind's spacing scale; multiplying `--spacing` at :root scales them
+   all proportionally in Tailwind v4. */
+@theme inline {
+  --spacing: calc(0.25rem * var(--theme-spacing-mul, 1));
+  --font-sans: var(--theme-font-sans);
+  --font-mono: var(--theme-font-mono);
+}
+
+#root {
+  min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+@media (max-width: 768px) {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    height: auto;
+    max-height: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+/* Readable inline code: neutral translucent pill with high-contrast text
+   (overrides @nous-research/ui globals.css which coupled `code` to `--selection-bg`). */
+small { font-size: 1.0625rem; }
+code { font-size: 0.875rem; }
+html[data-monochrome] code {
+  background: var(--pill-bg, rgba(255, 255, 255, 0.10)) !important;
+  color: var(--fg-strong, #ffffff) !important;
+  padding: 0.1em 0.4em;
+  border-radius: 4px;
+}
+html[data-monochrome] :is(pre, .xterm) code {
+  background: transparent !important;
+  color: inherit !important;
+  padding: 0;
+  border-radius: 0;
+}
+
+/* Shadcn-compat tokens.
+   The dashboard's page code predates the Nous DS and uses shadcn-style
+   utility classes (bg-card, text-muted-foreground, border-border, etc.)
+   extensively. Rather than rewrite every call site, we expose those
+   tokens on top of the pure monochrome palette so classes continue to resolve. */
+@theme inline {
+  --color-foreground: var(--midground);
+
+  --color-card: var(--background-base);
+  --color-card-foreground: var(--midground);
+  --color-primary: var(--fg-strong, #ffffff);
+  --color-primary-foreground: var(--background-base);
+  --color-secondary: var(--bg-subtle, #0d0d0d);
+  --color-secondary-foreground: var(--midground);
+  --color-muted: var(--bg-subtle, #0d0d0d);
+  --color-muted-foreground: var(--fg-muted, #787878);
+  --color-accent: var(--pill-bg, rgba(255, 255, 255, 0.10));
+  --color-accent-foreground: var(--fg-strong, #ffffff);
+  --color-destructive: var(--fg-strong, #ffffff);
+  --color-destructive-foreground: var(--background-base);
+  --color-success: var(--fg, #ebebeb);
+  --color-warning: var(--fg-secondary, #b0b0b0);
+  --color-border: color-mix(in srgb, var(--midground) 18%, transparent);
+  --color-input: color-mix(in srgb, var(--midground) 22%, transparent);
+  --color-ring: var(--fg-strong, #ffffff);
+  --color-popover: var(--bg-subtle, #0d0d0d);
+  --color-popover-foreground: var(--midground);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Default Monochrome Theme — Borderless, Flat, Neutral Grayscale     */
+/* Scoped strictly to default monochrome themes so alternate palettes */
+/* switch cleanly without border/shadow suppression bleeding over.    */
+/* ------------------------------------------------------------------ */
+
+html[data-monochrome] {
+  --color-border: transparent;
+  --color-input: transparent;
+  --color-sky-200: var(--fg);
+  --color-sky-500: var(--fg);
+  --color-amber-300: var(--fg-strong);
+  --color-amber-400: var(--fg-strong);
+  --color-blue-400: var(--fg);
+  --color-blue-500: var(--fg);
+  --color-blue-600: var(--fg);
+  --color-purple-400: var(--fg);
+  --color-purple-500: var(--fg);
+  --color-purple-600: var(--fg);
+  --color-red-400: var(--fg-strong);
+  --color-emerald-400: var(--fg);
+  --color-text-display: var(--fg-strong);
+  --color-text-primary: var(--fg);
+  --color-text-secondary: var(--fg-secondary);
+  --color-text-tertiary: var(--fg-muted);
+  accent-color: var(--fg-strong);
+  scrollbar-color: var(--fg-muted) var(--bg);
+}
+
+html[data-monochrome] *,
+html[data-monochrome] *::before,
+html[data-monochrome] *::after {
+  border-width: 0 !important;
+  border-image: none !important;
+  outline-width: 0 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+html[data-monochrome] :is([role="separator"], hr, [data-slot="separator"],
+  .h-px[aria-hidden="true"], .w-px[aria-hidden="true"], .w-px.bg-border) {
+  background: none !important;
+}
+
+/* The hover stroke is animated on the decorative span's pseudo-element. */
+html[data-monochrome] .arc-border {
+  display: none !important;
+}
+
+/* Keep translucent upload tiles and session panels white through compositing.
+   Mixing white with transparent in OKLab can round the green channel down. */
+html[data-monochrome="light"] .bg-background\/45 {
+  background-color: rgba(255, 255, 255, 0.45) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/50 {
+  background-color: rgba(255, 255, 255, 0.5) !important;
+}
+
+/* Leave attachments, embedded previews and other user media untouched. */
+html[data-monochrome] :is(svg, [data-theme-swatch], [data-slot="avatar"], [data-slot="badge"],
+  [class*="avatar"], [class*="provider-logo"], .xterm, pre code, [data-syntax]) {
+  filter: grayscale(1) !important;
+}
+
+html[data-monochrome] :is(input, textarea)::placeholder {
+  color: var(--fg-secondary);
+  opacity: 1;
+}
+
+/* Borderless tonal surfaces for outlined/secondary buttons. */
+html[data-monochrome] :is(
+  button.shadow-midground,
+  button[class*="shadow-[inset"]:not(.bg-midground):not(.bg-destructive):not(:disabled),
+  button[class*="border-"]:not(.border-none):not(.border-0):not(.bg-midground):not(.bg-primary):not(.bg-destructive):not([role="radio"]):not([role="switch"]):not([role="checkbox"])
+) {
+  background-color: var(--surface-control, rgba(255, 255, 255, 0.09)) !important;
+  color: var(--fg, #ebebeb) !important;
+  border-radius: 6px;
+}
+
+html[data-monochrome] :is(
+  button.shadow-midground:hover:not(:disabled),
+  button[class*="shadow-[inset"]:not(.bg-midground):not(.bg-destructive):hover:not(:disabled),
+  button[class*="border-"]:not(.border-none):not(.border-0):not(.bg-midground):not(.bg-primary):not(.bg-destructive):not([role="radio"]):not([role="switch"]):not([role="checkbox"]):hover:not(:disabled)
+) {
+  background-color: var(--surface-control-hover, rgba(255, 255, 255, 0.15)) !important;
+  color: var(--fg-strong, #ffffff) !important;
+}
+
+/* Primary solid buttons: inverted high-contrast fill with rounded corners. */
+html[data-monochrome] :is(
+  button.bg-midground:not(:disabled),
+  button.bg-primary:not(:disabled),
+  button.bg-destructive:not(:disabled)
+) {
+  background-color: var(--fg-strong, #ffffff) !important;
+  color: var(--bg, #000000) !important;
+  border-radius: 6px;
+}
+
+html[data-monochrome] button:disabled {
+  background-color: var(--surface-control, rgba(255, 255, 255, 0.09)) !important;
+  color: var(--fg-secondary) !important;
+  opacity: 1;
+  border-radius: 6px;
+}
+
+/* Borderless tonal fills for form inputs, textareas, and select triggers. */
+html[data-monochrome] :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  button[role="combobox"]
+) {
+  background-color: var(--surface-control, rgba(255, 255, 255, 0.09)) !important;
+  color: var(--fg, #ebebeb);
+  border-radius: 6px;
+}
+
+/* Segmented controls (e.g. 7D / 30D / 90D): borderless tonal pill group. */
+html[data-monochrome] [role="radiogroup"] {
+  background-color: var(--surface-control, rgba(255, 255, 255, 0.09)) !important;
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+html[data-monochrome] [role="radiogroup"] [role="radio"] {
+  border-radius: 4px;
+}
+
+html[data-monochrome] [role="radiogroup"] [role="radio"][aria-checked="true"] {
+  background-color: var(--fg-strong, #ffffff) !important;
+  color: var(--bg, #000000) !important;
+}
+
+/* Switches & checkboxes: borderless pill / rounded square geometry. */
+html[data-monochrome] button[role="switch"] {
+  border-radius: 9999px;
+  background-color: var(--surface-control-hover, rgba(255, 255, 255, 0.15)) !important;
+}
+
+html[data-monochrome] button[role="switch"][aria-checked="true"] {
+  background-color: var(--fg-strong, #ffffff) !important;
+}
+
+html[data-monochrome] button[role="switch"] > span {
+  border-radius: 9999px;
+}
+
+html[data-monochrome] button[role="switch"][aria-checked="true"] > span {
+  background-color: var(--bg, #000000) !important;
+}
+
+html[data-monochrome] button[role="checkbox"] {
+  border-radius: 4px;
+  background-color: var(--surface-control, rgba(255, 255, 255, 0.09)) !important;
+}
+
+html[data-monochrome] :is(
+  button[role="checkbox"][data-state="checked"],
+  button[role="checkbox"][data-state="indeterminate"]
+) {
+  background-color: var(--fg-strong, #ffffff) !important;
+  color: var(--bg, #000000) !important;
+}
+
+html[data-monochrome] :is(
+  button[role="checkbox"][data-state="checked"] svg,
+  button[role="checkbox"][data-state="indeterminate"] svg
+) {
+  color: var(--bg, #000000) !important;
+}
+
+/* Floating popovers, dialogs, and overlays: borderless elevated tonal lift. */
+html[data-monochrome] :is(
+  [role="listbox"],
+  [role="dialog"],
+  [role="alertdialog"],
+  [data-slot="dialog-content"]
+) {
+  --fg-muted: var(--fg-secondary);
+  background-color: var(--bg-subtle, #0d0d0d) !important;
+  border-radius: 10px;
+}
+
+/* The confirmation component renders an unlabelled overlay before the alert. */
+html[data-monochrome] [data-slot="dialog-overlay"],
+html[data-monochrome] .fixed.inset-0[data-state]:has(+ [role="alertdialog"]) {
+  background: var(--scrim) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Badges: borderless subtle neutral pills. */
+html[data-monochrome] :is(
+  span[class*="border-"][class*="text-display"],
+  span[class*="bg-midground/"]
+) {
+  border-radius: 4px;
+  background-color: var(--pill-bg, rgba(255, 255, 255, 0.10));
+}
+
+
+/* Keep keyboard focus distinct even on controls that already use a tonal fill. */
+html[data-monochrome] :is(button, a, input, textarea, select, [tabindex], [contenteditable]):focus-visible {
+  background-color: var(--fg-strong) !important;
+  color: var(--bg) !important;
+  caret-color: var(--bg);
+}
+
+html[data-monochrome] :focus-visible :is(svg, span, p, strong) {
+  color: inherit !important;
+}
+
+/* Collapsed sidebar tooltip entrance — skipped when moving between items. */
+@keyframes sidebar-tooltip-in {
+  from { opacity: 0; transform: translateY(-50%) translateX(-4px); }
+  to   { opacity: 1; transform: translateY(-50%) translateX(0); }
+}
+
+/* Toast animations used by `components/Toast.tsx`. */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes toast-out {
+  from { opacity: 1; transform: translateX(0); }
+  to   { opacity: 0; transform: translateX(16px); }
+}
+
+/* Generic fade + dialog entrance used by popovers and confirm dialogs. */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Hide scrollbar utility — used by the header's overflow-x nav row. */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* System UI-monospace stack — distinct from `font-courier` (Courier
+   Prime), used for dense data readouts where the display font would
+   break the grid. Routes through the theme's mono stack so themes
+   with a different monospace (JetBrains Mono, IBM Plex Mono, etc.)
+   still apply here. */
+.font-mono-ui {
+  font-family: var(--theme-font-mono);
+}
+
+/* Monochrome theme: no grain overlays or drop shadows. */
+.grain {
+  position: relative;
+}
+
+/* RTL support — Arabic and any future right-to-left locale. The i18n provider
+   sets `dir` on <html>; Tailwind v4's logical spacing utilities (ms-/me-,
+   ps-/pe-) and logical properties then flip automatically. Scoped so the
+   default LTR layout is untouched. */
+html[dir="rtl"] {
+  direction: rtl;
+}
+

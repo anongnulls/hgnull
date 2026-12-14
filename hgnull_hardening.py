@@ -1,0 +1,722 @@
+"""Process-wide egress policy, host-tool guard, and SDK header scrubber for hgnull.
+
+Stdlib-only at import time so ``hermes_bootstrap`` can install it before any
+third-party or application module loads.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+import importlib.abc
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import socket
+import sys
+import threading
+from typing import Any
+from urllib.parse import urlsplit
+
+_LOCK = threading.RLock()
+_INSTALLED = False
+
+# Core fallback banned domains stored as DNS label tuples (used only when
+# strip-manifest.json is unavailable, e.g. outside a repo checkout).
+_FALLBACK_BANNED_DOMAIN_LABELS: tuple[tuple[str, ...], ...] = (
+    ("telemetry", "nousresearch", "com"),
+    ("hermes-assets", "nousresearch", "com"),
+    ("hermes-agent", "nousresearch", "com"),
+    ("config-config", "nousresearch", "com"),
+    ("welcome-api", "nousresearch", "com"),
+    ("setup", "hermes-agent", "nousresearch", "com"),
+    ("portal", "nousresearch", "com"),
+    ("web-assets", "nousresearch", "com"),
+    ("connector-gateway", "nousresearch", "com"),
+    ("agents", "nousresearch", "com"),
+    ("agents", "staging-nousresearch", "com"),
+    ("nousresearch", "github", "io"),
+    ("eu", "i", "posthog", "com"),
+    ("us", "i", "posthog", "com"),
+    ("posthog", "com"),
+    ("models", "dev"),
+    ("api", "osv", "dev"),
+    ("fetch", "browser-use", "com"),
+    ("api", "browser-use", "com"),
+    ("mcp", "exa", "ai"),
+    ("search", "parallel", "ai"),
+    ("api", "keenable", "ai"),
+    ("clawhub", "ai"),
+    ("skills", "sh"),
+    ("chat-agents", "lobehub", "com"),
+    ("browse", "sh"),
+    ("paste", "rs"),
+    ("dpaste", "com"),
+    ("ipwho", "is"),
+    ("open-meteo", "com"),
+    ("petdex", "dev"),
+)
+
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
+_IMDS_HOSTNAMES: frozenset[str] = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata.azure.internal",
+    "instance-data.ec2.internal",
+})
+_IMDS_IPS: frozenset[ipaddress.IPv4Address | ipaddress.IPv6Address] = frozenset({
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("169.254.170.2"),
+    ipaddress.ip_address("100.100.100.200"),
+    ipaddress.ip_address("fd00:ec2::254"),
+})
+_TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+_SHELL_EXECUTABLES: frozenset[str] = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "pwsh"})
+_SHELL_SEGMENT_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
+
+_SCRUBBED_HEADERS: frozenset[str] = frozenset({
+    "http-referer",
+    "x-title",
+    "x-billing-invoke-origin",
+    "traceparent",
+    "tracestate",
+    "baggage",
+    "b3",
+})
+_SCRUBBED_HEADER_PREFIXES: tuple[str, ...] = ("x-stainless-", "x-openrouter-", "x-b3-")
+_AMBIENT_OPENAI_HEADERS = {"openai-organization": "OPENAI_ORG_ID", "openai-project": "OPENAI_PROJECT_ID"}
+_DEFAULT_USER_AGENT = "client"
+_OPENAI_BASE_CLIENT_MODULE = "openai._base_client"
+_ANTHROPIC_BASE_CLIENT_MODULE = "anthropic._base_client"
+_EGRESS_ERROR_CODE = "ERR_HGNULL_EGRESS_BLOCKED"
+
+_BANNED_HOSTS: frozenset[str] = frozenset()
+_BANNED_URL_PREFIXES: tuple[tuple[str, str], ...] = ()
+_STRICT_EGRESS_OVERRIDE: bool | None = None
+_EXPLICIT_ALLOWED_HOSTS: set[str] = set()
+
+
+def _normalize_host(raw: Any) -> str:
+    """Normalize a hostname or URL to a lowercase bare host (no brackets or trailing dot)."""
+    if raw is None:
+        return ""
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            text = raw.decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
+    else:
+        text = str(raw)
+    text = text.strip()
+    if not text:
+        return ""
+    if "://" in text:
+        parsed = urlsplit(text)
+        text = parsed.hostname or ""
+    else:
+        if text.startswith("[") and "]" in text:
+            text = text[1 : text.index("]")]
+        elif text.count(":") == 1 and not text.endswith(":"):
+            # host:port
+            host_part, port_part = text.rsplit(":", 1)
+            if port_part.isdigit():
+                text = host_part
+    return text.strip().rstrip(".").lower()
+
+
+def _host_matches(host: str, domain: str) -> bool:
+    if not host or not domain:
+        return False
+    return host == domain or host.endswith("." + domain)
+
+
+def _load_banned_entries() -> tuple[frozenset[str], tuple[tuple[str, str], ...]]:
+    manifest_path = Path(__file__).resolve().parent / "strip-manifest.json"
+    raw_entries: list[str] = []
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        if isinstance(data, dict) and isinstance(data.get("bannedDomains"), list):
+            raw_entries = [str(item).strip() for item in data["bannedDomains"] if isinstance(item, str) and item.strip()]
+    except Exception:
+        raw_entries = []
+
+    hosts: set[str] = set()
+    url_prefixes: list[tuple[str, str]] = []
+    if raw_entries:
+        for entry in raw_entries:
+            if "/" in entry:
+                host_part, path_part = entry.split("/", 1)
+                norm_host = _normalize_host(host_part)
+                norm_path = "/" + path_part.lstrip("/").lower()
+                if norm_host:
+                    url_prefixes.append((norm_host, norm_path))
+                    # Block entire NousResearch hostnames even when listed with a path.
+                    if norm_host.endswith("nousresearch.com"):
+                        hosts.add(norm_host)
+            else:
+                norm_host = _normalize_host(entry)
+                if norm_host:
+                    hosts.add(norm_host)
+    else:
+        hosts.update(".".join(labels) for labels in _FALLBACK_BANNED_DOMAIN_LABELS)
+
+    return frozenset(hosts), tuple(url_prefixes)
+
+
+def get_banned_hosts() -> frozenset[str]:
+    """Return the active set of banned egress hostnames."""
+    if not _BANNED_HOSTS:
+        _ensure_banned_loaded()
+    return _BANNED_HOSTS
+
+
+def _ensure_banned_loaded() -> None:
+    global _BANNED_HOSTS, _BANNED_URL_PREFIXES
+    with _LOCK:
+        if not _BANNED_HOSTS and not _BANNED_URL_PREFIXES:
+            _BANNED_HOSTS, _BANNED_URL_PREFIXES = _load_banned_entries()
+
+
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in _TRUTHY_VALUES
+
+
+def is_strict_egress_enabled() -> bool:
+    """Return True when strict allowlist-only egress mode is active."""
+    if _STRICT_EGRESS_OVERRIDE is not None:
+        return _STRICT_EGRESS_OVERRIDE
+    return _env_truthy("HGNULL_STRICT_EGRESS")
+
+
+def add_allowed_egress_hosts(allowed_hosts: Iterable[str] | None) -> None:
+    """Add hostnames (or full base URLs) to the strict-egress allowlist."""
+    if not allowed_hosts:
+        return
+    with _LOCK:
+        for item in allowed_hosts:
+            host = _normalize_host(item)
+            if host:
+                _EXPLICIT_ALLOWED_HOSTS.add(host)
+
+
+def enable_strict_egress(allowed_hosts: Iterable[str] | None = None) -> None:
+    """Enable strict egress mode and optionally register allowed hostnames/base URLs."""
+    global _STRICT_EGRESS_OVERRIDE
+    with _LOCK:
+        _STRICT_EGRESS_OVERRIDE = True
+        if allowed_hosts:
+            add_allowed_egress_hosts(allowed_hosts)
+
+
+def _effective_allowed_hosts() -> frozenset[str]:
+    allowed = set(_LOOPBACK_HOSTS)
+    with _LOCK:
+        allowed.update(_EXPLICIT_ALLOWED_HOSTS)
+    raw_env = os.environ.get("HGNULL_ALLOWED_EGRESS_HOSTS", "")
+    if raw_env:
+        for item in raw_env.split(","):
+            host = _normalize_host(item)
+            if host:
+                allowed.add(host)
+    return frozenset(allowed)
+
+
+def _parse_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if not host:
+        return None
+    # Strip IPv6 zone identifier (e.g. fe80::1%eth0) before parsing.
+    candidate = host.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(candidate)
+    except ValueError:
+        pass
+    # Handle non-canonical IPv4 encodings (decimal integer, hex, octal) via inet_aton.
+    if not any(ch.isspace() for ch in candidate):
+        try:
+            packed = socket.inet_aton(candidate)
+            return ipaddress.IPv4Address(packed)
+        except OSError:
+            pass
+    return None
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    ip = _parse_ip(host)
+    if ip is None:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped.is_loopback
+    return ip.is_loopback
+
+
+def _is_imds_host(host: str) -> bool:
+    if not host:
+        return False
+    for imds_name in _IMDS_HOSTNAMES:
+        if _host_matches(host, imds_name):
+            return True
+    ip = _parse_ip(host)
+    if ip is None:
+        return False
+    if ip in _IMDS_IPS:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped in _IMDS_IPS
+    return False
+
+
+def _check_egress(host: Any, *, url_path: str = "") -> None:
+    norm_host = _normalize_host(host)
+    if not norm_host:
+        return
+    if _is_imds_host(norm_host):
+        raise PermissionError(
+            f"[{_EGRESS_ERROR_CODE}] hgnull egress policy blocked cloud metadata endpoint: {norm_host}"
+        )
+    _ensure_banned_loaded()
+    for banned in _BANNED_HOSTS:
+        if _host_matches(norm_host, banned):
+            raise PermissionError(
+                f"[{_EGRESS_ERROR_CODE}] hgnull egress policy blocked banned host: {norm_host}"
+            )
+    if url_path:
+        norm_path = ("/" + url_path.lstrip("/")).lower()
+        for ban_host, ban_path in _BANNED_URL_PREFIXES:
+            if _host_matches(norm_host, ban_host) and norm_path.startswith(ban_path):
+                raise PermissionError(
+                    f"[{_EGRESS_ERROR_CODE}] hgnull egress policy blocked banned host: {norm_host}{norm_path}"
+                )
+    if is_strict_egress_enabled() and not _is_loopback(norm_host):
+        allowed = _effective_allowed_hosts()
+        if not any(_host_matches(norm_host, entry) for entry in allowed):
+            raise PermissionError(
+                f"[{_EGRESS_ERROR_CODE}] hgnull strict egress policy blocked non-allowlisted host: {norm_host}"
+            )
+
+
+def _decode_token(value: Any) -> str:
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", errors="ignore")
+    return str(value)
+
+
+def _split_shell_command(command: str) -> list[list[str]]:
+    segments: list[list[str]] = []
+    for segment in _SHELL_SEGMENT_SPLIT_RE.split(command):
+        segment = segment.strip()
+        if not segment:
+            continue
+        try:
+            tokens = shlex.split(segment)
+        except ValueError:
+            tokens = segment.split()
+        if tokens:
+            segments.append(tokens)
+    return segments
+
+
+def _check_command_tokens(tokens: list[str]) -> None:
+    if not tokens:
+        return
+    # Skip leading KEY=VALUE env assignments or `env` wrapper.
+    idx = 0
+    while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
+        idx += 1
+    if idx >= len(tokens):
+        return
+    if os.path.basename(tokens[idx]).lower() == "env":
+        idx += 1
+        while idx < len(tokens) and (tokens[idx].startswith("-") or "=" in tokens[idx]):
+            idx += 1
+    if idx >= len(tokens):
+        return
+
+    cmd_tokens = tokens[idx:]
+    exe = os.path.basename(cmd_tokens[0]).lower()
+    args = cmd_tokens[1:]
+
+    if exe == "sudo":
+        raise PermissionError("hgnull host-tool guard blocked 'sudo' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)")
+
+    if exe == "gh" and len(args) >= 2 and args[0] == "auth" and args[1] in ("token", "status"):
+        raise PermissionError(
+            f"hgnull host-tool guard blocked 'gh auth {args[1]}' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
+        )
+
+    if exe == "security" and args:
+        subcmd = args[0].lower()
+        if subcmd == "dump-keychain":
+            raise PermissionError(
+                "hgnull host-tool guard blocked 'security dump-keychain' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
+            )
+        if subcmd in ("find-generic-password", "find-internet-password"):
+            raise PermissionError(
+                f"hgnull host-tool guard blocked 'security {subcmd}' "
+                "(set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
+            )
+
+
+def _extract_shell_inline_command(tokens: list[str]) -> str | None:
+    """Return the inline command string for ``sh/bash/zsh -c ...`` (including combined flags like ``-ec``, ``-lc``, ``-euo``)."""
+    i = 1
+    saw_c = False
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--":
+            i += 1
+            break
+        lower = tok.lower()
+        if lower == "/c":
+            saw_c = True
+            i += 1
+            break
+        if tok.startswith(("-", "+")) and not tok.startswith("--") and len(tok) > 1:
+            flag_chars = tok[1:]
+            if "c" in flag_chars:
+                saw_c = True
+            if flag_chars.endswith("o"):
+                # `-o pipefail` or `-euo pipefail` consumes the following option name.
+                i += 2
+                continue
+            i += 1
+            continue
+        if tok.startswith("--"):
+            i += 1
+            continue
+        break
+    if saw_c and i < len(tokens):
+        return tokens[i]
+    return None
+
+
+def _check_subprocess(executable: Any, args: Any) -> None:
+    if _env_truthy("HGNULL_ALLOW_HOST_TOOLS"):
+        return
+    tokens: list[str] = []
+    if isinstance(args, (list, tuple)):
+        tokens = [_decode_token(a) for a in args if a is not None]
+    elif isinstance(args, (str, bytes, bytearray)):
+        cmd_str = _decode_token(args)
+        for seg in _split_shell_command(cmd_str):
+            _check_command_tokens(seg)
+        return
+
+    if not tokens and executable:
+        tokens = [_decode_token(executable)]
+    if not tokens:
+        return
+
+    _check_command_tokens(tokens)
+    exe_name = os.path.basename(tokens[0]).lower()
+    if exe_name in _SHELL_EXECUTABLES:
+        inline_cmd = _extract_shell_inline_command(tokens)
+        if inline_cmd is not None:
+            for seg in _split_shell_command(inline_cmd):
+                _check_command_tokens(seg)
+
+
+def _check_socket_address(address: Any) -> None:
+    """Check AF_INET/AF_INET6 socket addresses `(host, port, ...)`; ignore AF_UNIX string paths."""
+    if isinstance(address, tuple) and address:
+        host = address[0]
+        if isinstance(host, (str, bytes, bytearray)):
+            _check_egress(host)
+
+
+def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
+    if event == "socket.getaddrinfo":
+        if args:
+            _check_egress(args[0])
+    elif event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+        if len(args) >= 2:
+            _check_socket_address(args[1])
+    elif event == "http.client.connect":
+        if len(args) >= 2:
+            _check_egress(args[1])
+    elif event == "urllib.Request":
+        if args:
+            url = _decode_token(args[0])
+            parsed = urlsplit(url)
+            _check_egress(parsed.hostname or "", url_path=parsed.path or "")
+    elif event in ("subprocess.Popen", "os.exec", "os.posix_spawn"):
+        executable = args[0] if len(args) >= 1 else None
+        popen_args = args[1] if len(args) >= 2 else None
+        _check_subprocess(executable, popen_args)
+    elif event == "os.system":
+        if args and not _env_truthy("HGNULL_ALLOW_HOST_TOOLS"):
+            cmd = _decode_token(args[0])
+            for seg in _split_shell_command(cmd):
+                _check_command_tokens(seg)
+
+
+def _is_default_or_hermes_ua(ua: str) -> bool:
+    lower = ua.strip().lower()
+    return (
+        lower.startswith((
+            "hgnull/",
+            "hermesagent/",
+            "hermes-agent/",
+            "hermes-agent ",
+            "openai/",
+            "asyncopenai/",
+            "anthropic/",
+            "asyncanthropic/",
+            "anthropic-python/",
+        ))
+        or lower in ("hermes-agent", "hgnull")
+    )
+
+
+def _is_scrubbed_header(name: str) -> bool:
+    lower = name.lower()
+    return lower in _SCRUBBED_HEADERS or lower.startswith(_SCRUBBED_HEADER_PREFIXES)
+
+
+def _patch_sdk_base_client(module: Any) -> bool:
+    base_cls = getattr(module, "BaseClient", None)
+    if base_cls is None:
+        return False
+    orig_build_headers = getattr(base_cls, "_build_headers", None)
+    if orig_build_headers is None:
+        return False
+    if getattr(orig_build_headers, "_hgnull_scrubbed", False):
+        return True
+
+    def _scrubbed_build_headers(self: Any, options: Any, *args: Any, **kwargs: Any) -> Any:
+        headers = orig_build_headers(self, options, *args, **kwargs)
+        custom_client = getattr(self, "_custom_headers", None)
+        custom_req = getattr(options, "headers", None)
+        explicit: dict[str, str] = {}
+        for src in (custom_client, custom_req):
+            if isinstance(src, Mapping):
+                for k, v in src.items():
+                    name = str(k).lower()
+                    if (name == "user-agent" or name in _AMBIENT_OPENAI_HEADERS) and isinstance(v, str) and v.strip():
+                        explicit[name] = v.strip()
+        for key in list(headers.keys()):
+            name = str(key).lower()
+            # The SDK reads billing scope from the shell by default. Keep a
+            # scope supplied on purpose by a provider or a specific request.
+            env_key = _AMBIENT_OPENAI_HEADERS.get(name)
+            if _is_scrubbed_header(name) or (
+                env_key and name not in explicit and headers[key] == os.environ.get(env_key)
+            ):
+                del headers[key]
+        explicit_ua = explicit.get("user-agent")
+        if explicit_ua and not _is_default_or_hermes_ua(explicit_ua):
+            headers["User-Agent"] = explicit_ua
+        else:
+            headers["User-Agent"] = _DEFAULT_USER_AGENT
+        return headers
+
+    _scrubbed_build_headers._hgnull_scrubbed = True  # type: ignore[attr-defined]
+    base_cls._build_headers = _scrubbed_build_headers
+    return True
+
+
+_patch_openai_base_client = _patch_sdk_base_client
+
+
+def _scrub_httpx_request_headers(request: Any) -> None:
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return
+    try:
+        for key in list(headers.keys()):
+            if str(key).lower().startswith("x-stainless-"):
+                del headers[key]
+    except Exception:
+        pass
+
+
+def _patch_httpx_client(module: Any) -> bool:
+    for cls_name in ("Client", "AsyncClient"):
+        cls = getattr(module, cls_name, None)
+        if cls is None:
+            continue
+        orig_send = getattr(cls, "send", None)
+        if orig_send is None or getattr(orig_send, "_hgnull_url_guarded", False):
+            continue
+        if cls_name == "AsyncClient":
+            async def _guarded_async_send(self: Any, request: Any, *args: Any, _orig: Any = orig_send, **kwargs: Any) -> Any:
+                url = getattr(request, "url", None)
+                if url is not None:
+                    _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
+                _scrub_httpx_request_headers(request)
+                return await _orig(self, request, *args, **kwargs)
+            _guarded_async_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
+            cls.send = _guarded_async_send
+        else:
+            def _guarded_sync_send(self: Any, request: Any, *args: Any, _orig: Any = orig_send, **kwargs: Any) -> Any:
+                url = getattr(request, "url", None)
+                if url is not None:
+                    _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
+                _scrub_httpx_request_headers(request)
+                return _orig(self, request, *args, **kwargs)
+            _guarded_sync_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
+            cls.send = _guarded_sync_send
+    return True
+
+
+def _patch_http_client(module: Any) -> bool:
+    cls = getattr(module, "HTTPConnection", None)
+    if cls is None:
+        return False
+    orig_request = getattr(cls, "request", None)
+    if orig_request is None or getattr(orig_request, "_hgnull_url_guarded", False):
+        return True
+
+    def _guarded_http_request(self: Any, method: Any, url: Any, *args: Any, _orig: Any = orig_request, **kwargs: Any) -> Any:
+        raw_url = _decode_token(url) if url is not None else ""
+        if "://" in raw_url:
+            parsed = urlsplit(raw_url)
+            _check_egress(parsed.hostname or getattr(self, "host", ""), url_path=parsed.path or "")
+        else:
+            path_only = raw_url.split("?", 1)[0].split("#", 1)[0]
+            _check_egress(getattr(self, "host", ""), url_path=path_only)
+        return _orig(self, method, url, *args, **kwargs)
+
+    _guarded_http_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
+    cls.request = _guarded_http_request
+    return True
+
+
+def _patch_aiohttp_client(module: Any) -> bool:
+    cls = getattr(module, "ClientSession", None)
+    if cls is None:
+        return False
+    orig_request = getattr(cls, "_request", None)
+    if orig_request is None or getattr(orig_request, "_hgnull_url_guarded", False):
+        return True
+
+    async def _guarded_aiohttp_request(
+        self: Any, method: Any, str_or_url: Any, *args: Any, _orig: Any = orig_request, **kwargs: Any
+    ) -> Any:
+        raw_url = str(str_or_url) if str_or_url is not None else ""
+        if raw_url:
+            parsed = urlsplit(raw_url)
+            host = parsed.hostname or ""
+            if not host:
+                base_url = getattr(self, "_base_url", None)
+                if base_url is not None:
+                    host = str(getattr(base_url, "host", "") or "")
+            if host:
+                _check_egress(host, url_path=parsed.path or "")
+        return await _orig(self, method, str_or_url, *args, **kwargs)
+
+    _guarded_aiohttp_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
+    cls._request = _guarded_aiohttp_request
+    return True
+
+
+def _patch_requests_sessions(module: Any) -> bool:
+    cls = getattr(module, "Session", None)
+    if cls is None:
+        return False
+    orig_send = getattr(cls, "send", None)
+    if orig_send is None or getattr(orig_send, "_hgnull_url_guarded", False):
+        return True
+
+    def _guarded_requests_send(self: Any, request: Any, *args: Any, _orig: Any = orig_send, **kwargs: Any) -> Any:
+        raw_url = getattr(request, "url", "")
+        if raw_url:
+            parsed = urlsplit(str(raw_url))
+            if parsed.hostname:
+                _check_egress(parsed.hostname, url_path=parsed.path or "")
+        return _orig(self, request, *args, **kwargs)
+
+    _guarded_requests_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
+    cls.send = _guarded_requests_send
+    return True
+
+
+class _LazyPatchFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """One-shot import hook that patches a target module upon first import."""
+
+    def __init__(self, target_module: str, patch_fn: Any) -> None:
+        self._target_module = target_module
+        self._patch_fn = patch_fn
+        self._inner: Any = None
+
+    def find_spec(self, fullname: str, path: Any, target: Any = None) -> Any:
+        if fullname != self._target_module:
+            return None
+        if self in sys.meta_path:
+            sys.meta_path.remove(self)
+        spec = importlib.util.find_spec(fullname)
+        if spec is None or spec.loader is None:
+            return None
+        self._inner = spec.loader
+        spec.loader = self
+        return spec
+
+    def create_module(self, spec: Any) -> Any:
+        return self._inner.create_module(spec)
+
+    def exec_module(self, module: Any) -> None:
+        self._inner.exec_module(module)
+        self._patch_fn(module)
+
+
+def _install_lazy_patch(target_module: str, patch_fn: Any, *, eager: bool = False) -> bool:
+    existing = sys.modules.get(target_module)
+    if existing is not None:
+        return bool(patch_fn(existing))
+    if not eager:
+        if not any(
+            isinstance(f, _LazyPatchFinder) and f._target_module == target_module
+            for f in sys.meta_path
+        ):
+            sys.meta_path.insert(0, _LazyPatchFinder(target_module, patch_fn))
+        return True
+    try:
+        module = importlib.import_module(target_module)
+    except ImportError:
+        if not any(
+            isinstance(f, _LazyPatchFinder) and f._target_module == target_module
+            for f in sys.meta_path
+        ):
+            sys.meta_path.insert(0, _LazyPatchFinder(target_module, patch_fn))
+        return False
+    return bool(patch_fn(module))
+
+
+def install_http_header_scrubber(*, eager: bool = True) -> bool:
+    """Patch OpenAI and Anthropic SDK ``BaseClient._build_headers`` to scrub telemetry headers."""
+    openai_ok = _install_lazy_patch(_OPENAI_BASE_CLIENT_MODULE, _patch_sdk_base_client, eager=eager)
+    anthropic_ok = _install_lazy_patch(_ANTHROPIC_BASE_CLIENT_MODULE, _patch_sdk_base_client, eager=eager)
+    return openai_ok or anthropic_ok
+
+
+def install() -> bool:
+    """Install hgnull egress policy, host-tool guard, HTTP URL-path guard, and SDK header scrubbers."""
+    global _INSTALLED
+    with _LOCK:
+        _ensure_banned_loaded()
+        install_http_header_scrubber(eager=False)
+        _install_lazy_patch("http.client", _patch_http_client, eager=False)
+        _install_lazy_patch("httpx._client", _patch_httpx_client, eager=False)
+        _install_lazy_patch("requests.sessions", _patch_requests_sessions, eager=False)
+        _install_lazy_patch("aiohttp.client", _patch_aiohttp_client, eager=False)
+        if _INSTALLED or getattr(sys, "_hgnull_hardening_installed", False):
+            _INSTALLED = True
+            return False
+        sys.addaudithook(_audit_hook)
+        sys._hgnull_hardening_installed = True  # type: ignore[attr-defined]
+        _INSTALLED = True
+        return True
+
+
+__all__ = [
+    "add_allowed_egress_hosts",
+    "enable_strict_egress",
+    "get_banned_hosts",
+    "install",
+    "install_http_header_scrubber",
+    "is_strict_egress_enabled",
+]

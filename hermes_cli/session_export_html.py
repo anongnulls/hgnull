@@ -1,0 +1,784 @@
+"""Standalone single-file HTML export (single or multi-session with sidebar); no remote deps."""
+
+import datetime
+import secrets
+from typing import Any, Dict, List
+from urllib.parse import quote
+
+from hermes_cli.timefmt import coerce_epoch
+
+# --- Icons (Lucide-style SVGs) ---
+ICON_USER = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-user"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+ICON_BOT = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>'
+ICON_TERMINAL = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-terminal"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>'
+ICON_WRENCH = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-wrench"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>'
+ICON_SPARKLES = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sparkles"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>'
+ICON_CHEVRON_RIGHT = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right"><path d="m9 18 6-6-6-6"/></svg>'
+ICON_SEARCH = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>'
+ICON_SHIELD = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shield"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/></svg>'
+ICON_HERMES = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>'
+
+HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{script_nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'">
+    <title>{page_title}</title>
+    <style>
+        :root {{
+            --bg-color: #FFFFFF;
+            --text-color: #141414;
+            --secondary-text: #525252;
+            --user-bg: #FFFFFF;
+            --assistant-bg: #F5F5F5;
+            --border-color: rgba(0, 0, 0, 0.12);
+            --accent-color: #000000;
+            --accent-foreground: #FFFFFF;
+            --code-bg: #F5F5F5;
+            --code-text: #141414;
+            --reasoning-bg: #F5F5F5;
+            --reasoning-border: rgba(0, 0, 0, 0.12);
+            --tool-bg: #F5F5F5;
+            --tool-border: rgba(0, 0, 0, 0.12);
+            --sidebar-bg: #FFFFFF;
+            --sidebar-width: 320px;
+        }}
+
+        @media (prefers-color-scheme: dark) {{
+            :root {{
+                --bg-color: #000000;
+                --text-color: #EBEBEB;
+                --secondary-text: #B0B0B0;
+                --user-bg: #000000;
+                --assistant-bg: #0D0D0D;
+                --border-color: rgba(255, 255, 255, 0.14);
+                --accent-color: #FFFFFF;
+                --accent-foreground: #000000;
+                --code-bg: #0D0D0D;
+                --code-text: #EBEBEB;
+                --reasoning-bg: #0D0D0D;
+                --reasoning-border: rgba(255, 255, 255, 0.14);
+                --tool-bg: #0D0D0D;
+                --tool-border: rgba(255, 255, 255, 0.14);
+                --sidebar-bg: #000000;
+            }}
+        }}
+
+        * {{
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }}
+
+        body {{
+            font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            line-height: 1.6;
+            color: var(--text-color);
+            background-color: var(--bg-color);
+            -webkit-font-smoothing: antialiased;
+            overflow-x: hidden;
+        }}
+
+        .layout {{
+            display: flex;
+            min-height: 100vh;
+        }}
+
+        /* Sidebar */
+        .sidebar {{
+            width: var(--sidebar-width);
+            background-color: var(--sidebar-bg);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            position: fixed;
+            height: 100vh;
+            z-index: 100;
+            transition: transform 0.3s ease;
+        }}
+
+        @media (max-width: 768px) {{
+            .sidebar {{
+                transform: translateX(-100%);
+            }}
+            .sidebar.open {{
+                transform: translateX(0);
+            }}
+            .main-content {{
+                margin-left: 0 !important;
+            }}
+        }}
+
+        .sidebar-header {{
+            padding: 1.5rem;
+            border-bottom: 1px solid var(--border-color);
+        }}
+
+        .sidebar-brand {{
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            font-weight: 700;
+            font-size: 1.25rem;
+            color: var(--accent-color);
+            margin-bottom: 1rem;
+        }}
+
+        .search-container {{
+            position: relative;
+        }}
+
+        .search-container input {{
+            width: 100%;
+            padding: 0.5rem 1rem 0.5rem 2.25rem;
+            border-radius: 0.5rem;
+            border: 1px solid var(--border-color);
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-size: 0.875rem;
+            outline: none;
+        }}
+
+        .search-container svg {{
+            position: absolute;
+            left: 0.75rem;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--secondary-text);
+        }}
+
+        .session-list {{
+            flex: 1;
+            overflow-y: auto;
+            padding: 1rem;
+        }}
+
+        .session-item {{
+            display: block;
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            margin-bottom: 0.5rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-decoration: none;
+            color: inherit;
+            border: 1px solid transparent;
+        }}
+
+        .session-item:hover {{
+            background-color: rgba(0, 0, 0, 0.05);
+        }}
+
+        @media (prefers-color-scheme: dark) {{
+            .session-item:hover {{
+                background-color: rgba(255, 255, 255, 0.05);
+            }}
+        }}
+
+        .session-item.active {{
+            background-color: var(--accent-color);
+            color: var(--accent-foreground);
+            border-color: var(--accent-color);
+        }}
+
+        .session-item-title {{
+            font-weight: 600;
+            font-size: 0.875rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            margin-bottom: 0.25rem;
+        }}
+
+        .session-item-meta {{
+            font-size: 0.75rem;
+            color: var(--secondary-text);
+            display: flex;
+            justify-content: space-between;
+        }}
+
+        /* Main Content */
+        .main-content {{
+            flex: 1;
+            margin-left: {main_margin};
+            padding: 3rem 2rem;
+            max-width: 100%;
+            transition: margin-left 0.3s ease;
+        }}
+
+        .session-view {{
+            display: none;
+            width: 100%;
+            margin: 0 auto;
+        }}
+
+        .layout-single .session-view {{
+            max-width: 90%;
+            margin: 0 auto;
+        }}
+
+        .layout-multi .session-view {{
+            max-width: 100%;
+            margin: 0;
+        }}
+
+        .layout-multi .main-content {{
+            width: 0;
+        }}
+
+        .session-view.active {{
+            display: block;
+        }}
+
+        header {{
+            margin-bottom: 3rem;
+            text-align: center;
+        }}
+
+        .meta {{
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 1.5rem;
+            margin-top: 1rem;
+            font-size: 0.875rem;
+            color: var(--secondary-text);
+         }}
+
+        .meta-item strong {{
+            color: var(--text-color);
+        }}
+
+        /* Messages */
+        .message {{
+            margin-bottom: 1.5rem;
+            border-radius: 0;
+            background-color: var(--user-bg);
+            border: 1px solid var(--border-color);
+            overflow: hidden;
+        }}
+
+        .message-user {{
+            background-color: var(--user-bg);
+        }}
+
+        .message-assistant {{
+            background-color: var(--assistant-bg);
+            border-left: 3px solid var(--accent-color);
+        }}
+
+        .message-system {{
+            background-color: var(--bg-color);
+            border-left: 3px solid var(--secondary-text);
+            opacity: 0.9;
+        }}
+
+        .message-tool {{
+            background-color: var(--tool-bg);
+            border-style: dotted;
+        }}
+
+        .message-header {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem 1.5rem;
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.2s ease;
+        }}
+
+        .message-header:hover {{
+            background-color: rgba(0,0,0,0.02);
+        }}
+
+        .message-header svg.chevron {{
+            transition: transform 0.2s ease;
+            color: var(--secondary-text);
+        }}
+
+        .message.active svg.chevron {{
+            transform: rotate(90deg);
+        }}
+
+        .role-badge {{
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--secondary-text);
+        }}
+
+        .role-badge svg {{
+            color: var(--accent-color);
+        }}
+
+        .timestamp {{
+            font-size: 0.75rem;
+            color: var(--secondary-text);
+            font-variant-numeric: tabular-nums;
+        }}
+
+        .message-body {{
+            display: none;
+            padding: 0 1.5rem 1.5rem 1.5rem;
+            border-top: 1px solid var(--border-color);
+            padding-top: 1.5rem;
+        }}
+
+        .message.active .message-body {{
+            display: block;
+        }}
+
+        .content {{
+            white-space: pre-wrap;
+            word-break: break-word;
+            font-size: 1rem;
+        }}
+
+        /* Code Blocks */
+        code {{
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            background-color: rgba(0,0,0,0.05);
+            padding: 0.2rem 0.4rem;
+            border-radius: 0.375rem;
+            font-size: 0.9em;
+        }}
+
+        pre {{
+            background-color: var(--code-bg);
+            color: var(--code-text);
+            padding: 1.25rem;
+            border: 1px solid var(--border-color);
+            border-radius: 0;
+            overflow-x: auto;
+            margin: 1.25rem 0;
+            font-size: 0.9rem;
+            line-height: 1.5;
+        }}
+
+        pre code {{
+            background-color: transparent;
+            padding: 0;
+            border-radius: 0;
+            color: inherit;
+        }}
+
+        /* Tool Calls */
+        .tool-call {{
+            margin: 1rem 0;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            border: 1px solid var(--tool-border);
+            background-color: var(--tool-bg);
+        }}
+
+        .tool-call-header {{
+            padding: 0.75rem 1rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            user-select: none;
+            font-size: 0.875rem;
+            font-weight: 600;
+        }}
+
+        .tool-call-header:hover {{
+            background-color: rgba(0,0,0,0.03);
+        }}
+
+        .tool-call-header svg.chevron {{
+            transition: transform 0.2s ease;
+            color: var(--secondary-text);
+        }}
+
+        .tool-call.active svg.chevron {{
+            transform: rotate(90deg);
+        }}
+
+        .tool-call-content {{
+            display: none;
+            padding: 0 1rem 1rem 1rem;
+        }}
+
+        .tool-call.active .tool-call-content {{
+            display: block;
+        }}
+
+        /* Reasoning */
+        .reasoning {{
+            margin-top: 1.5rem;
+            border-radius: 0.75rem;
+            border: 1px solid var(--reasoning-border);
+            background-color: var(--reasoning-bg);
+            overflow: hidden;
+        }}
+
+        .reasoning-header {{
+            padding: 0.75rem 1rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            user-select: none;
+            font-size: 0.875rem;
+            font-weight: 600;
+        }}
+
+        .reasoning-header:hover {{
+            background-color: rgba(0,0,0,0.02);
+        }}
+
+        .reasoning-header svg.chevron {{
+            transition: transform 0.2s ease;
+            color: var(--secondary-text);
+        }}
+
+        .reasoning.active svg.chevron {{
+            transform: rotate(90deg);
+        }}
+
+        .reasoning-content {{
+            display: none;
+            padding: 0 1rem 1rem 1rem;
+            font-size: 0.925rem;
+            color: var(--secondary-text);
+            border-top: 1px solid var(--reasoning-border);
+            padding-top: 1rem;
+        }}
+
+        .reasoning.active .reasoning-content {{
+            display: block;
+        }}
+
+        /* System Prompt Section */
+        .system-prompt-section {{
+            margin-top: 2rem;
+            border-radius: 0.75rem;
+            border: 1px solid var(--border-color);
+            background-color: var(--user-bg);
+            overflow: hidden;
+            text-align: left;
+            max-width: 800px;
+            margin-left: auto;
+            margin-right: auto;
+        }}
+
+        .system-prompt-header {{
+            padding: 0.75rem 1.25rem;
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            cursor: pointer;
+            user-select: none;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--secondary-text);
+        }}
+
+        .system-prompt-header:hover {{
+            background-color: rgba(0,0,0,0.02);
+        }}
+
+        .system-prompt-header svg.chevron {{
+            transition: transform 0.2s ease;
+        }}
+
+        .system-prompt-section.active svg.chevron {{
+            transform: rotate(90deg);
+        }}
+
+        .system-prompt-content {{
+            display: none;
+            padding: 0 1.25rem 1.25rem 1.25rem;
+            font-size: 0.9rem;
+            border-top: 1px solid var(--border-color);
+            padding-top: 1rem;
+        }}
+
+        .system-prompt-section.active .system-prompt-content {{
+            display: block;
+        }}
+
+        footer {{
+            margin-top: 5rem;
+            padding-top: 2rem;
+            border-top: 1px solid var(--border-color);
+            text-align: center;
+            font-size: 0.875rem;
+            color: var(--secondary-text);
+        }}
+
+        /* Animation */
+        .fade-in {{
+            animation: fadeIn 0.4s ease-out backwards;
+        }}
+
+        @keyframes fadeIn {{
+            from {{ opacity: 0; transform: translateY(10px); }}
+            to {{ opacity: 1; transform: translateY(0); }}
+        }}
+
+        /* Utilities */
+        .hidden {{ display: none !important; }}
+    </style>
+</head>
+<body>
+    <div class="layout {layout_class}">
+        {sidebar_html}
+        
+        <div class="main-content">
+            {sessions_html}
+            
+            <footer>
+                Exported by hgnull • Generated on {generated_at}
+            </footer>
+        </div>
+    </div>
+
+    <script nonce="{script_nonce}">
+        // Session Switching
+        function showSession(id) {{
+            // Update Sidebar
+            document.querySelectorAll('.session-item').forEach(el => {{
+                el.classList.toggle('active', el.dataset.id === id);
+            }});
+
+            // Update View
+            document.querySelectorAll('.session-view').forEach(el => {{
+                el.classList.remove('active');
+            }});
+            const activeView = document.getElementById(`view-${{id}}`);
+            if (activeView) activeView.classList.add('active');
+
+            // Store in URL hash
+            window.location.hash = encodeURIComponent(id);
+        }}
+
+        document.querySelectorAll('.session-item').forEach(item => {{
+            item.addEventListener('click', (e) => {{
+                e.preventDefault();
+                showSession(item.dataset.id || '');
+            }});
+        }});
+
+        // Search Filter
+        const searchInput = document.getElementById('session-search');
+        if (searchInput) {{
+            searchInput.addEventListener('input', (e) => {{
+                const term = e.target.value.toLowerCase();
+                document.querySelectorAll('.session-item').forEach(item => {{
+                    const text = item.innerText.toLowerCase();
+                    if (text.includes(term)) {{
+                        item.classList.remove('hidden');
+                    }} else {{
+                        item.classList.add('hidden');
+                    }}
+                }});
+            }});
+        }}
+
+        // Card Toggles
+        document.addEventListener('click', function(e) {{
+            const header = e.target.closest('.message-header, .tool-call-header, .reasoning-header, .system-prompt-header');
+            if (header) {{
+                header.parentElement.classList.toggle('active');
+            }}
+        }});
+
+        // Initialization
+        window.addEventListener('load', () => {{
+            const hash = decodeURIComponent(window.location.hash.slice(1));
+            if (hash) {{
+                showSession(hash);
+            }} else {{
+                // Show first session by default if none selected
+                const first = document.querySelector('.session-item');
+                if (first) showSession(first.getAttribute('data-id'));
+            }}
+        }});
+
+        // Intersection Observer for scroll animations
+        if ('IntersectionObserver' in window) {{
+            var observer = new IntersectionObserver(function(entries) {{
+                entries.forEach(function(entry) {{
+                    if (entry.isIntersecting) {{
+                        entry.target.classList.add('fade-in');
+                        observer.unobserve(entry.target);
+                    }}
+                }});
+            }}, {{ threshold: 0.1 }});
+
+            document.querySelectorAll('.message').forEach(function(m) {{ observer.observe(m); }});
+        }}
+    </script>
+</body>
+</html>
+"""
+
+
+def _escape_html(text: Any) -> str:
+    return (
+        str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace('"', "&quot;").replace("'", "&#39;")
+    )
+
+
+def _format_timestamp(ts: Any) -> str:
+    # A corrupt cell renders as N/A; never raw text (a TEXT timestamp would otherwise reach an HTML sink).
+    return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts and (ts := coerce_epoch(ts)) else "N/A"
+
+
+_ROLE_ICONS = {"user": ICON_USER, "assistant": ICON_BOT, "system": ICON_SHIELD}
+_CHEVRON_HTML = ICON_CHEVRON_RIGHT.replace('class="', 'class="chevron ')
+
+
+def _content_text(content: Any) -> str:
+    """Flatten multimodal/complex content parts into display text."""
+    if not isinstance(content, list):
+        return content
+    parts = []
+    for part in content:
+        if not isinstance(part, dict):
+            parts.append(str(part))
+        elif part.get("type") == "text":
+            parts.append(part.get("text", ""))
+        elif part.get("type") == "image_url":
+            parts.append("[Image Attachment]")
+    return "\n".join(parts)
+
+
+def _collapsible(kind: str, icon: str, title: str, inner: str, indent: str, outer_class: str = "") -> str:
+    """A chevron-headed collapsible block (tool-call / reasoning / system-prompt)."""
+    return f"""
+{indent}<div class="{outer_class or kind}">
+{indent}    <div class="{kind}-header">
+{indent}        {_CHEVRON_HTML}
+{indent}        {icon} {title}
+{indent}    </div>
+{indent}    <div class="{kind}-content">
+{indent}        {inner}
+{indent}    </div>
+{indent}</div>
+{indent}"""
+
+
+def _generate_messages_html(messages: list[dict[str, Any]]) -> str:
+    html_list = []
+    for i, msg in enumerate(messages):
+        role = msg.get("role", "unknown")
+        if role == "session_meta":  # internal metadata, never rendered
+            continue
+        content = _content_text(msg.get("content") or "")
+        # The role feeds two sinks and is externally influenced for tool/MCP messages: HTML-escape
+        # the display text; reduce the class token to alnum/-/_ so a crafted role can neither break
+        # out of the attribute nor split into extra classes (real roles keep matching `.message-<role>`).
+        role_class = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(role).lower())
+        delay_style = f' style="animation-delay: {min(i * 0.05, 1.0)}s"' if i < 10 else ""  # stagger first items
+        html = (
+            f'<div class="message message-{role_class} active"{delay_style}>'
+            f'  <div class="message-header">'
+            f'    <div class="role-badge">{_CHEVRON_HTML} {_ROLE_ICONS.get(role, ICON_TERMINAL)} {_escape_html(role)}</div>'
+            f'    <div class="timestamp">{_format_timestamp(msg.get("timestamp", 0))}</div>'
+            '  </div>'
+            '  <div class="message-body">'
+        )
+        for tc in msg.get("tool_calls") or ():
+            fn = tc.get("function", {})
+            html += _collapsible(
+                "tool-call", ICON_WRENCH, f"Tool Call: {_escape_html(fn.get('name', 'unknown'))}",
+                f"<pre><code>{_escape_html(fn.get('arguments', '{}'))}</code></pre>", " " * 16,
+            )
+        if content:
+            escaped = _escape_html(content)
+            html += f'  <div class="content">{f"<pre><code>{escaped}</code></pre>" if role == "tool" else escaped}</div>'
+        if reasoning := msg.get("reasoning") or msg.get("reasoning_content"):
+            html += _collapsible(
+                "reasoning", ICON_SPARKLES, "Reasoning", f'<div class="content">{_escape_html(reasoning)}</div>', " " * 12,
+            )
+        html_list.append(html + "  </div></div>")
+    return "\n".join(html_list)
+
+
+def _sidebar_item_html(s: dict[str, Any]) -> str:
+    sid = str(s.get("id", "N/A"))
+    title = s.get("title") or s.get("preview") or "Untitled Session"
+    title = title[:47] + "..." if len(title) > 50 else title
+    return f"""
+            <a class="session-item" data-id="{_escape_html(sid)}" href="#{quote(sid, safe='')}">
+                <div class="session-item-title">{_escape_html(title)}</div>
+                <div class="session-item-meta">
+                    <span>{_escape_html(sid[:8])}</span>
+                    <span>{_format_timestamp(s.get("started_at", 0)).split(" ")[0]}</span>
+                </div>
+            </a>
+            """
+
+
+def _sidebar_html(sessions: list[dict[str, Any]]) -> str:
+    return f"""
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-brand">
+                    {ICON_HERMES} hgnull sessions
+                </div>
+                <div class="search-container">
+                    {ICON_SEARCH}
+                    <input type="text" id="session-search" placeholder="Search sessions...">
+                </div>
+            </div>
+            <div class="session-list">
+                {"".join(_sidebar_item_html(s) for s in sessions)}
+            </div>
+        </aside>
+        """
+
+
+def _session_view_html(s: dict[str, Any], is_multi: bool) -> str:
+    escaped_sid = _escape_html(str(s.get("id", "N/A")))
+    system_html = _collapsible(
+        "system-prompt", ICON_SHIELD, "System Prompt (Persona)",
+        f'<div class="content">{_escape_html(s["system_prompt"])}</div>', " " * 12,
+        outer_class="system-prompt-section active",
+    ) if s.get("system_prompt") else ""
+    return f"""
+        <div class="{"session-view" if is_multi else "session-view active"}" id="view-{escaped_sid}">
+            <header class="fade-in">
+                <h1>{_escape_html(s.get("title") or "hgnull session")}</h1>
+                <div class="meta">
+                    <div class="meta-item"><strong>ID:</strong> {escaped_sid}</div>
+                    <div class="meta-item"><strong>Model:</strong> {_escape_html(s.get("model") or "Unknown")}</div>
+                    <div class="meta-item"><strong>Started:</strong> {_format_timestamp(s.get("started_at", 0))}</div>
+                </div>
+                {system_html}
+            </header>
+            <main>
+                {_generate_messages_html(s.get("messages", []))}
+            </main>
+        </div>
+        """
+
+
+def generate_multi_session_html_export(sessions: list[dict[str, Any]]) -> str:
+    if not sessions:
+        return "<html><body><h1>No sessions to export.</h1></body></html>"
+    is_multi = len(sessions) > 1
+    return HTML_TEMPLATE.format(
+        page_title="hgnull session export" if is_multi else _escape_html(sessions[0].get("title") or "hgnull session"),
+        sidebar_html=_sidebar_html(sessions) if is_multi else "",
+        sessions_html="\n".join(_session_view_html(s, is_multi) for s in sessions),
+        main_margin="var(--sidebar-width)" if is_multi else "0",
+        layout_class="layout-multi" if is_multi else "layout-single",
+        generated_at=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        script_nonce=secrets.token_urlsafe(16),
+    )
+
+
+def generate_html_export(session_data: dict[str, Any]) -> str:
+    """Single-session export (legacy entry point)."""
+    return generate_multi_session_html_export([session_data])

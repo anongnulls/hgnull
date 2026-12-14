@@ -1,0 +1,5 @@
+# hgnull git hooks — runs static zero-egress privacy audit on commit.
+pre-commit:
+  commands:
+    audit-privacy:
+      run: python3 scripts/audit-privacy.py --allow-missing-dist
