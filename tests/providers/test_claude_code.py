@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shlex
 import sys
 import tempfile
 import unittest
@@ -42,6 +41,7 @@ class ClaudeCodeTests(unittest.TestCase):
         self.bin.chmod(0o700)
 
     def test_listing_and_routing_need_no_native_login_or_launch(self):
+        from agent.turn_failure_copy import relogin_command_hint
         from hermes_cli.auth import get_external_process_provider_status, resolve_provider
         from hermes_cli.inventory import _filter_explicit_provider_rows
         from hermes_cli.models import normalize_provider, provider_model_ids
@@ -54,11 +54,14 @@ class ClaudeCodeTests(unittest.TestCase):
             self.assertEqual(normalize_provider("claude-code"), "claude-code")
             self.assertEqual(resolve_provider("claude-code"), "claude-code")
             self.assertEqual(provider_model_ids("claude-code"), ["sonnet", "opus", "haiku", "fable"])
+            self.assertEqual(self.profile.login_args, ())
+            self.assertIn("hgnull auth add claude-code", self.profile.missing_credentials_hint())
+            self.assertTrue(relogin_command_hint("claude-code").startswith("hgnull auth add claude-code"))
             cards = [c for c in _build_oauth_catalog() if c["id"] == "claude-code"]
             self.assertEqual(len(cards), 1)
             self.assertEqual(cards[0]["flow"], "external")
             login = _external_process_cli_command("claude-code", cards[0]["cli_command"])
-            self.assertEqual(shlex.split(login), [str(self.bin), "auth", "login"])
+            self.assertEqual(login, "hgnull auth add claude-code")
             self.assertTrue(cards[0]["status_fn"]()["configured"])
             self.assertFalse(cards[0]["status_fn"]()["logged_in"])
             self.assertFalse(get_external_process_provider_status("claude-code")["auth_verified"])
@@ -123,6 +126,10 @@ assert os.environ["CLAUDE_CONFIG_DIR"] == expected_provider_root
 assert os.environ["HOME"] == os.path.join(expected_provider_root, "home")
 assert os.environ["XDG_CONFIG_HOME"] == os.path.join(expected_provider_root, "xdg", "config")
 assert os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+assert os.environ["DISABLE_TELEMETRY"] == "1"
+assert os.environ["DISABLE_ERROR_REPORTING"] == "1"
+assert os.environ["DISABLE_AUTOUPDATER"] == "1"
+assert os.environ["DO_NOT_TRACK"] == "1"
 if sys.platform == "darwin":
     assert os.environ["USER"] == "example"
 else:
@@ -201,3 +208,119 @@ print(json.dumps(dict(type="result", subtype="success", is_error=False, result=r
         with self.assertRaises(TimeoutError):
             client.chat.completions.create(timeout=0.1)
         self.assertFalse(client._active_processes)
+
+    def test_auth_handler_runs_isolated_cli_for_add_status_logout_and_handles_refresh(self):
+        import io
+
+        capture = self.root / "auth-capture.json"
+        self.install(f"""
+open({str(capture)!r}, "w", encoding="utf-8").write(json.dumps({{
+    "argv": sys.argv[1:],
+    "cwd": os.getcwd(),
+    "env": dict(os.environ),
+}}))
+""")
+        expected_root = (self.root / "app" / "providers" / "claude").resolve()
+        expected_home = (expected_root / "home").resolve()
+
+        for action, expected_subcmd in (
+            ("add", "login"),
+            ("login", "login"),
+            ("status", "status"),
+            ("logout", "logout"),
+            ("disconnect", "logout"),
+        ):
+            with self.subTest(action=action):
+                if capture.exists():
+                    capture.unlink()
+                self.assertTrue(self.profile.auth_handler(action, None))
+                recorded = json.loads(capture.read_text(encoding="utf-8"))
+                self.assertEqual(recorded["argv"], ["auth", expected_subcmd])
+                self.assertEqual(Path(recorded["cwd"]).resolve(), expected_home)
+                child_env = recorded["env"]
+                self.assertEqual(Path(child_env["CLAUDE_CONFIG_DIR"]).resolve(), expected_root)
+                self.assertEqual(Path(child_env["HOME"]).resolve(), expected_home)
+                self.assertEqual(
+                    Path(child_env["XDG_CONFIG_HOME"]).resolve(),
+                    (expected_root / "xdg" / "config").resolve(),
+                )
+                self.assertEqual(child_env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+                self.assertEqual(child_env["DISABLE_TELEMETRY"], "1")
+                self.assertEqual(child_env["DISABLE_ERROR_REPORTING"], "1")
+                self.assertEqual(child_env["DISABLE_AUTOUPDATER"], "1")
+                self.assertEqual(child_env["DO_NOT_TRACK"], "1")
+                self.assertNotIn("UNRELATED_VARIABLE", child_env)
+                if sys.platform == "darwin":
+                    self.assertEqual(child_env.get("USER"), "example")
+                    self.assertTrue((expected_home / "Library" / "Keychains" / "isolated.keychain-db").is_file())
+                    self.assertTrue((expected_home / "Library" / "Keychains" / ".keychain-pass").is_file())
+                    self.assertTrue((expected_home / "Library" / "Preferences" / "com.apple.security.plist").is_file())
+                else:
+                    self.assertNotIn("USER", child_env)
+
+        # Refresh never launches the external CLI.
+        self.install('raise SystemExit("unexpected refresh launch")')
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout), patch("subprocess.run", side_effect=AssertionError("unexpected run")):
+            self.assertTrue(self.profile.auth_handler("refresh", None))
+        self.assertIn("automatically", stdout.getvalue())
+
+    def test_auth_handler_strict_egress_missing_binary_and_nonzero_exit(self):
+        from hermes_cli.auth_plugin_providers import dispatch_plugin_auth
+
+        with patch("subprocess.run", side_effect=AssertionError("unexpected run")):
+            with patch.dict(os.environ, HGNULL_STRICT_EGRESS="1"):
+                for action in ("add", "login", "status", "logout", "disconnect"):
+                    with self.subTest(strict_action=action):
+                        with self.assertRaisesRegex(PermissionError, "ERR_HGNULL_EGRESS_BLOCKED"):
+                            self.profile.auth_handler(action, None)
+
+            with patch.dict(os.environ, {"HGNULL_CLAUDE_CODE_PATH": "", "PATH": str(self.root / "empty")}):
+                with self.assertRaises(SystemExit) as missing_exc:
+                    self.profile.auth_handler("add", None)
+                self.assertIn("Install Claude Code", str(missing_exc.exception))
+
+        self.install("sys.exit(2)")
+        with self.assertRaises(SystemExit) as exit_exc:
+            dispatch_plugin_auth("add", None, "claude-code")
+        self.assertEqual(exit_exc.exception.code, 2)
+
+    def test_auth_handler_rejects_incompatible_flags_before_launch(self):
+        from types import SimpleNamespace
+
+        self.install('raise SystemExit("unexpected launch")')
+        with patch("subprocess.run", side_effect=AssertionError("unexpected run")):
+            for action, bad_args, expected_fragment in (
+                ("add", SimpleNamespace(api_key="sk-ant-test"), "--api-key"),
+                ("add", SimpleNamespace(auth_type="api-key"), "--type api-key"),
+                ("add", SimpleNamespace(auth_type="api_key"), "--type api_key"),
+                ("add", SimpleNamespace(no_browser=True), "--no-browser"),
+                ("logout", SimpleNamespace(sub="acct-1"), "--sub"),
+                ("disconnect", SimpleNamespace(sub="acct-1"), "--sub"),
+            ):
+                with self.subTest(action=action, expected=expected_fragment):
+                    with self.assertRaises(SystemExit) as exc:
+                        self.profile.auth_handler(action, bad_args)
+                    self.assertIn(expected_fragment, str(exc.exception))
+
+        # `--type oauth` remains accepted (used by generic oauth_relogin_command hints).
+        self.install("sys.exit(0)")
+        self.assertTrue(self.profile.auth_handler("add", SimpleNamespace(auth_type="oauth")))
+
+    def test_darwin_keychain_failure_fails_closed_for_auth_and_client(self):
+        client = self.profile.create_client()
+        self.addCleanup(client.close)
+        client_mod = sys.modules[type(client).__module__]
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("agent.isolation.ensure_isolated_macos_keychain", return_value=False),
+            patch.object(client_mod, "ensure_isolated_macos_keychain", return_value=False),
+            patch("subprocess.run", side_effect=AssertionError("unexpected auth launch")),
+            patch("subprocess.Popen", side_effect=AssertionError("unexpected client launch")),
+        ):
+            with self.assertRaises(SystemExit) as auth_exc:
+                self.profile.auth_handler("add", None)
+            self.assertIn("isolated macOS keychain", str(auth_exc.exception))
+
+            with self.assertRaisesRegex(RuntimeError, "isolated macOS keychain"):
+                client.chat.completions.create()

@@ -506,6 +506,9 @@ def test_setup_tcc_identity_creates_cert_imports_trusts_and_configures(tmp_path,
     assert "codeSign" in trust_call and "trustRoot" in trust_call
     # Temp files cleaned up.
     assert not list(tmp_path.glob("hermes-tcc-*"))
+    out = capsys.readouterr().out
+    assert "tccutil reset All dev.hgnull.app" in out
+    assert "com.nousresearch.hermes" not in out
 
 
 @pytest.mark.platforms("macos")

@@ -1614,8 +1614,22 @@ claude_env = json.loads(claude_capture.read_text(encoding="utf-8"))
 check_isolated("claude-code", claude_env, hgnull_home / "providers" / "claude")
 assert Path(claude_env["CLAUDE_CONFIG_DIR"]).resolve() == (hgnull_home / "providers" / "claude").resolve()
 assert claude_env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+assert claude_env["DISABLE_TELEMETRY"] == "1"
+assert claude_env["DISABLE_ERROR_REPORTING"] == "1"
+assert claude_env["DISABLE_AUTOUPDATER"] == "1"
+assert claude_env["DO_NOT_TRACK"] == "1"
 if sys.platform == "darwin":
     assert claude_env.get("USER") == "sentinel-user"
+    claude_kc_home = (hgnull_home / "providers" / "claude" / "home").resolve()
+    assert (claude_kc_home / "Library" / "Keychains" / "isolated.keychain-db").is_file(), (
+        "Claude isolated.keychain-db missing under synthetic HOME"
+    )
+    assert (claude_kc_home / "Library" / "Keychains" / ".keychain-pass").is_file(), (
+        "Claude .keychain-pass missing under synthetic HOME"
+    )
+    assert (claude_kc_home / "Library" / "Preferences" / "com.apple.security.plist").is_file(), (
+        "Claude com.apple.security.plist missing under synthetic HOME"
+    )
 else:
     assert "USER" not in claude_env
 
@@ -1638,6 +1652,13 @@ finally:
 codex_env = json.loads(codex_capture.read_text(encoding="utf-8"))
 check_isolated("codex-app-server", codex_env, hgnull_home / "providers" / "codex")
 assert Path(codex_env["CODEX_HOME"]).resolve() == (hgnull_home / "providers" / "codex").resolve()
+codex_kc_home = (hgnull_home / "providers" / "codex" / "home").resolve()
+assert not (codex_kc_home / "Library" / "Keychains" / "isolated.keychain-db").exists(), (
+    "Codex synthetic HOME unexpectedly created isolated.keychain-db"
+)
+assert not (codex_kc_home / "Library" / "Preferences" / "com.apple.security.plist").exists(), (
+    "Codex synthetic HOME unexpectedly created com.apple.security.plist"
+)
 
 # 5c. Generic ACP external provider
 acp_env = build_acp_env("demo-acp", extra_env={"ACP_CFG_KEY": "explicit-only"})

@@ -18,6 +18,15 @@ import re
 import sys
 from collections.abc import Mapping
 
+from agent.isolated_macos_keychain import (
+    ISOLATED_MACOS_KEYCHAIN_FILENAME,
+    ISOLATED_MACOS_KEYCHAIN_PASS_FILENAME,
+    IsolatedMacOsKeychainPaths,
+    ensure_isolated_macos_keychain,
+    invalidate_isolated_macos_keychain_cache,
+    reset_isolated_macos_keychain_cache,
+    resolve_isolated_macos_keychain_paths,
+)
 from hermes_constants import (
     AMBIENT_AUTH_ENV_VAR,
     allow_ambient_auth,
@@ -177,6 +186,7 @@ def _build_bare_env(
         for key in _MACOS_USER_KEYS:
             if key in source:
                 env[key] = source[key]
+        ensure_isolated_macos_keychain(layout.home, create_home_dir=True)
 
     home_str = str(layout.home)
     tmp_str = str(layout.tmp)
@@ -247,10 +257,17 @@ def build_isolated_mcp_env(
 
 __all__ = [
     "AMBIENT_AUTH_ENV_VAR",
+    "ISOLATED_MACOS_KEYCHAIN_FILENAME",
+    "ISOLATED_MACOS_KEYCHAIN_PASS_FILENAME",
     "IsolatedHomeLayout",
+    "IsolatedMacOsKeychainPaths",
     "allow_ambient_auth",
     "build_isolated_harness_env",
     "build_isolated_mcp_env",
+    "ensure_isolated_macos_keychain",
+    "invalidate_isolated_macos_keychain_cache",
+    "reset_isolated_macos_keychain_cache",
+    "resolve_isolated_macos_keychain_paths",
     "resolve_mcp_home",
     "resolve_provider_home",
     "sanitize_isolation_slug",

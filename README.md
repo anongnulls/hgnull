@@ -42,7 +42,7 @@ See [docs/INSTALL.md](docs/INSTALL.md) for full build, uninstall, and troublesho
 
 The [static provider catalog](hermes_cli/models_catalog_static.py) lists supported providers including Claude Code, ChatGPT/Codex, Grok, and MiniMax. Confirm your account eligibility and billing route before running tasks.
 
-- **Claude subscription:** Sign in with an isolated Claude Code profile (`CLAUDE_CONFIG_DIR="${HGNULL_HOME:-$HOME/.hgnull}/providers/claude" claude auth login`), then select Claude Code in `hgnull model` or run `.venv/bin/hgnull --provider claude-code --model sonnet`. Set `HGNULL_CLAUDE_CODE_PATH` to target a specific binary. The separate Anthropic API provider bills per API token.
+- **Claude subscription:** Sign in with `hgnull auth add claude-code` (check status with `hgnull auth status claude-code` or sign out with `hgnull auth logout claude-code`), then select Claude Code in `hgnull model` or run `.venv/bin/hgnull --provider claude-code --model sonnet`. Set `HGNULL_CLAUDE_CODE_PATH` to target a specific binary. The separate Anthropic API provider bills per API token.
 - **Google AI Ultra:** Provide your own Google-approved OAuth desktop client via `HGNULL_GOOGLE_OAUTH_CLIENT_ID` and `HGNULL_GOOGLE_OAUTH_CLIENT_SECRET`, then run `hgnull auth add google-ai-ultra` and pick it in `hgnull model`. No shared client credentials are bundled.
 - **Optional custom portal:** Configuring [hermes_cli/auth_nous.py](hermes_cli/auth_nous.py) requires explicit `NOUS_PORTAL_BASE_URL`, `NOUS_INFERENCE_BASE_URL`, and `HGNULL_PORTAL_CLIENT_ID` values.
 

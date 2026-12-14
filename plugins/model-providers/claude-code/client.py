@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,11 @@ from agent.acp_openai_bridge import (
     TOOL_CALL_BLOCK_RE, completion_to_stream_chunks, extract_tool_calls_from_text,
     render_tool_bridge_sections, tool_specs_from_openai_tools,
 )
-from agent.isolation import build_isolated_harness_env, resolve_provider_home
+from agent.isolation import (
+    build_isolated_harness_env,
+    ensure_isolated_macos_keychain,
+    resolve_provider_home,
+)
 from hermes_cli._subprocess_compat import windows_hide_flags
 from hermes_constants import get_hermes_home
 from hgnull_hardening import is_strict_egress_enabled
@@ -23,8 +28,8 @@ from utils.text import sanitize_display_text
 
 _ERROR = (
     "Claude Code could not complete this request. Check the installed version, "
-    "model availability and sign-in with "
-    '`CLAUDE_CONFIG_DIR="${HGNULL_HOME:-$HOME/.hgnull}/providers/claude" claude auth status`.'
+    "model availability and sign-in with `hgnull auth status claude-code` or "
+    "`hgnull auth add claude-code`."
 )
 
 
@@ -104,9 +109,19 @@ class ClaudeCodeClient(ACPClient):
             extra_env={
                 "CLAUDE_CONFIG_DIR": str(layout.root),
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                "DISABLE_TELEMETRY": "1",
+                "DISABLE_ERROR_REPORTING": "1",
+                "DISABLE_AUTOUPDATER": "1",
+                "DO_NOT_TRACK": "1",
             },
             preserve_macos_user=True,
         )
+        if sys.platform == "darwin" and not ensure_isolated_macos_keychain(
+            layout.home, force_unlock=True, create_home_dir=True
+        ):
+            raise ClaudeCodeRunError(
+                "Could not initialize or unlock the isolated macOS keychain for Claude Code."
+            )
         # No project configuration or git metadata from the caller's working directory.
         run = get_hermes_home() / "run"
         run.mkdir(mode=0o700, parents=True, exist_ok=True)

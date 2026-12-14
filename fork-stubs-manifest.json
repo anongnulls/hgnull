@@ -3,6 +3,7 @@
   "description": "Protected fork modules, repository instructions, and theme overrides preserved across upstream merges and verified by scripts/audit-privacy.py.",
   "protectedStubs": [
     "AGENTS.md",
+    "PRIVACY_AUDIT.md",
     "README.md",
     "SECURITY.md",
     "LICENSE",
@@ -10,6 +11,7 @@
     "THIRD_PARTY_LICENSES.txt",
     "web/public/fonts-terminal/JetBrainsMono-OFL.txt",
     "ui-tui/packages/hgnull-ink",
+    "agent/isolated_macos_keychain.py",
     "agent/isolation.py",
     "agent/models_dev.py",
     "agent/monitoring/gateway_health_export.py",
@@ -54,6 +56,7 @@
     "cli-config.yaml.example",
     "scripts/ci/run-workspace-checks.mjs",
     "scripts/audit-repository.test.mjs",
+    "scripts/test-egress.py",
     "scripts/ci/blob-size-allowlist.txt",
     "scripts/ci/prune-pm-cache.mjs",
     "tests/fixtures/ci",
@@ -62,6 +65,7 @@
     "packages/browser-harness-gnull/browser_harness/_unix.py",
     "tests/hermes_cli/test_native_desktop_command.py",
     "tests/test_privacy_audit.py",
+    "tests/test_isolated_macos_keychain.py",
     "tests/test_harness_isolation.py",
     "plugins/model-providers/google",
     "skills/creative/popular-web-designs/templates/claude.ai.md",
@@ -73,6 +77,7 @@
     "tests/providers/test_claude_code.py",
     "web/src/components/OAuthProvidersCard.test.tsx",
     "hermes_cli/main.py",
+    "hermes_cli/main_desktop_tcc.py",
     "hermes_cli/gateway_chat_startup.py",
     "hermes_cli/auth.py",
     "hermes_cli/auth_external_process.py",
@@ -155,11 +160,11 @@
     "macos/resources/hgnull.svg",
     "web/index.html",
     "web/public/apple-touch-icon.png",
-    "web/public/favicon.ico"
+    "web/public/favicon.ico",
+    "tests/hermes_cli/test_gui_command.py"
   ],
   "preserveUntouched": [
     "Justfile",
-    "PRIVACY_AUDIT.md",
     "README.md",
     "SECURITY.md",
     "fork-stubs-manifest.json",
@@ -171,7 +176,6 @@
     "scripts/audit-privacy.py",
     "scripts/build-macos-app.mjs",
     "scripts/sync-upstream.py",
-    "scripts/test-egress.py",
     "strip-manifest.json"
   ],
   "themeOverrides": [
