@@ -112,12 +112,13 @@ jobs:
           .venv/bin/python tests/test_privacy_audit.py
           .venv/bin/python tests/test_sync_upstream.py
 
-      - name: Verify the managed Node runtime and optional npm tool
+      - name: Verify the managed browser, Node runtime and optional npm tool
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/pm-tests
           HGNULL_HOME: ${{ runner.temp }}/pm-test-home
         run: |
           uv run --locked --group dev python -m pytest -q \
+            tests/pm/test_chromium.py \
             tests/pm/test_npm_self_install.py \
             tests/pm/test_pm_core.py::test_runtime_roots_include_node_but_leave_npm_opt_in \
             tests/pm/test_pm_core.py::test_store_path_dirs_include_node_npm_when_installed \

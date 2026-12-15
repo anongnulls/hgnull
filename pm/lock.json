@@ -3,31 +3,31 @@
     "chromium": {
       "artifacts": {
         "darwin-arm64": {
-          "sha256": "6caf16b007aafaf6d4a4db252262be8ebbf0d91a2af005257e388996dbe463d6",
-          "url": "https://cdn.playwright.dev/builds/cft/158.0.8127.88/mac-arm64/chrome-mac-arm64.zip"
+          "sha256": "f5ee4cd641f1c3b0b15ec3f5126881fc08a9bf61a35c84b869379c842b6da0b4",
+          "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.59/mac-arm64/chrome-mac-arm64.zip"
         },
         "darwin-x64": {
-          "sha256": "4529a2bdbea10cf69f79b8b0ff43a5a23e8dc8b033da85cbe873afb81855579a",
-          "url": "https://cdn.playwright.dev/builds/cft/158.0.8127.88/mac-x64/chrome-mac-x64.zip"
+          "sha256": "e1d5e822c1d4041ca189a316996476d88f1925169d6f8398e1d2234f55eece05",
+          "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.59/mac-x64/chrome-mac-x64.zip"
         },
         "linux-arm64": {
-          "sha256": "91669b5de79af808d498037dd974e4b09461776a1b5240b3bb656abd17e5d3ab",
-          "url": "https://cdn.playwright.dev/builds/cft/158.0.8127.88/linux-arm64/chrome-linux-arm64.zip"
+          "sha256": "fe56e982b4c76a71884a0ebc624ad8c0e47a8b64675bca90e588036adfac3fe9",
+          "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.59/linux-arm64/chrome-linux-arm64.zip"
         },
         "linux-x64": {
-          "sha256": "59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e",
-          "url": "https://cdn.playwright.dev/builds/cft/158.0.8127.88/linux64/chrome-linux64.zip"
+          "sha256": "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423",
+          "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.59/linux64/chrome-linux64.zip"
         },
         "win32-arm64": {
-          "sha256": "fda73ca9ffc7f02c5c85165cb472152540a76a7cecd8ec11314ea781e4454109",
-          "url": "https://cdn.playwright.dev/builds/cft/158.0.8127.88/win64/chrome-win64.zip"
+          "sha256": "111c3b64dde36b711af2b676d7a36ed224f7de9cce7f59690b272e5809b7716d",
+          "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.59/win64/chrome-win64.zip"
         },
         "win32-x64": {
-          "sha256": "fda73ca9ffc7f02c5c85165cb472152540a76a7cecd8ec11314ea781e4454109",
-          "url": "https://cdn.playwright.dev/builds/cft/158.0.8127.88/win64/chrome-win64.zip"
+          "sha256": "111c3b64dde36b711af2b676d7a36ed224f7de9cce7f59690b272e5809b7716d",
+          "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.59/win64/chrome-win64.zip"
         }
       },
-      "version": "1254+158.0.8127.88"
+      "version": "1254+159.0.8154.59"
     },
     "cua-driver": {
       "artifacts": {
