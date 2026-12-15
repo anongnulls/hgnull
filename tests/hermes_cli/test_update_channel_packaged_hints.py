@@ -84,7 +84,7 @@ class TestPackagedChannelRefusalHints:
         assert "hgnull Canary" in message
         assert "hermes-canary" in message
         assert "nightly preview builds" in message
-        assert not mentions_host(message, "https://hermes-assets.nousresearch.com/")
+        assert not mentions_host(message, "hermes-assets.nousresearch.com")
         assert "hermesagent.com/docs/getting-started/updating#canary-nightly-builds" not in message
         assert cfg.read_bytes() == before
 
@@ -633,8 +633,8 @@ class TestPackagedChannelRefusalCLI:
                     "tag": "v1.0.0",
                 },
                 "canary",
-                "https://hermes-assets.nousresearch.com/releases/canary/index.html",
-                "hermesagent.com/docs/getting-started/updating#canary-nightly-builds",
+                None,
+                "https://",
             ),
             (
                 {
