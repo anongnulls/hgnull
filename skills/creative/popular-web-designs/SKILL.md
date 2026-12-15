@@ -41,7 +41,7 @@ system, shadows, responsive behavior, and practical agent prompts with exact CSS
 3. Use the design tokens and component specs when generating HTML
 4. Pair with the `generative-widgets` skill to serve the result via cloudflared tunnel
 
-Each template includes a **Hermes Implementation Notes** block at the top with:
+Each template includes a **hgnull Implementation Notes** block at the top with:
 - Local system font stacks (avoid external font CDN `<link>` requests)
 - CSS font-family stacks for primary and monospace
 - Reminders to use `write_file` for HTML creation and `browser_exec` (`capture_screenshot()`) for verification

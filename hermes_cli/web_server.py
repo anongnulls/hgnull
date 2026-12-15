@@ -1023,17 +1023,17 @@ def _no_auth_provider_message(host: str) -> str:
         fix_hint = ""
 
     oauth_hint = (
-        "  • OAuth: run `hermes webapp register` (Custom Portal) or "
+        "  • OAuth: run `hgnull webapp register` (Custom Portal) or "
         "install a DashboardAuthProvider plugin.\n"
         if own_url is not None
         else "  • OAuth: set dashboard.oauth.client_id / HGNULL_DASHBOARD_OAUTH_CLIENT_ID "
         "(or run `hgnull dashboard register` for the legacy standalone dashboard, or "
-        "`hermes webapp register` for the gateway Webapp), or install a "
+        "`hgnull webapp register` for the gateway Webapp), or install a "
         "DashboardAuthProvider plugin.\n"
     )
     fix_hint += (
         "Configure an auth provider before exposing the Webapp or dashboard:\n"
-        "  • Password: run `hermes webapp password` (stores a password hash "
+        "  • Password: run `hgnull webapp password` (stores a password hash "
         "under dashboard.basic_auth in config.yaml).\n"
         + oauth_hint
         + "  • Deployment token: provision HGNULL_DASHBOARD_SESSION_TOKEN "

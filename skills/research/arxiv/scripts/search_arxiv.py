@@ -14,7 +14,7 @@ import sys
 import urllib.request
 import urllib.parse
 
-try:  # hardened parser wherever defusedxml is installed (every Hermes environment)
+try:  # hardened parser wherever defusedxml is installed (every hgnull environment)
     from defusedxml.ElementTree import fromstring as _xml_fromstring
 except ImportError:  # a bare Python: stdlib, which never fetches external entities
     from xml.etree.ElementTree import fromstring as _xml_fromstring

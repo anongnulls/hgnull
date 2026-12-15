@@ -887,6 +887,21 @@ assert_perm_error(
     require_code=False,
 )
 assert_perm_error(
+    "subprocess env -S sudo",
+    lambda: subprocess.run(["/usr/bin/env", "-S", "sudo id"], capture_output=True),
+    require_code=False,
+)
+assert_perm_error(
+    "subprocess env --split-string sudo",
+    lambda: subprocess.run(["/usr/bin/env", "--split-string=FOO=1 sudo id"], capture_output=True),
+    require_code=False,
+)
+assert_perm_error(
+    "subprocess env -iS sh -c sudo",
+    lambda: subprocess.run(["/usr/bin/env", "-iS", "sh -c 'sudo id'"], capture_output=True),
+    require_code=False,
+)
+assert_perm_error(
     "subprocess security find-generic-password (any keychain item)",
     lambda: subprocess.run(["security", "find-generic-password", "-s", "any-service"], capture_output=True),
     require_code=False,
@@ -1866,6 +1881,18 @@ for (const target of [
   let blocked = false;
   try { checkEgressHost(target); } catch (e) { blocked = e?.code === "ERR_HGNULL_EGRESS_BLOCKED"; }
   if (!blocked) throw new Error(`Expected egress block for ${target}`);
+}
+
+// Path-prefix bans must hold even with HGNULL_STRICT_EGRESS=0 when options.path overrides the URL
+// or when options.hostname is empty and falls back to options.host / URL host.
+for (const fn of [
+  () => http.request("http://api.github.com/ok", { path: "/repos/nousresearch/foo" }),
+  () => http.request({ hostname: "", host: "api.github.com", path: "/repos/nousresearch/foo" }),
+  () => http.request("http://api.github.com/ok", { hostname: "", path: "/repos/nousresearch/foo" }),
+]) {
+  let blocked = false;
+  try { fn(); } catch (e) { blocked = e?.code === "ERR_HGNULL_EGRESS_BLOCKED"; }
+  if (!blocked) throw new Error(`Expected path-prefix egress block for ${fn.toString()}`);
 }
 
 process.env.HGNULL_STRICT_EGRESS = "1";

@@ -317,6 +317,38 @@ class PrivacyAuditTests(unittest.TestCase):
         self.assertTrue(any("apps.googleusercontent.com" in f.detail for f in oauth_findings))
         self.assertTrue(any("unregistered-id-999" in f.detail for f in oauth_findings))
 
+    def test_branding_audit_flags_nous_cli_locale_and_skill_leaks(self):
+        cases = (
+            ("hermes_cli/subcommands/auth.py", 'help="Sign in with a Nous account"\n'),
+            ("hermes_cli/subcommands/cloud.py", 'description="Uses Nous sign-in"\n'),
+            ("hermes_cli/web_server.py", 'hint = "run `hermes webapp register`"\n'),
+            ("locales/en.yaml", 'header: "Nous balance"\n'),
+            ("locales/en.yaml", 'hint: "run `hgnull debug share --nous`"\n'),
+            ("skills/productivity/pdf/SKILL.md", "if command -v hermes >/dev/null; then\n"),
+            ("skills/productivity/pdf/SKILL.md", 'PY="$HOME/.cache/hermes-docs-venv/bin/python"\n'),
+            ("skills/creative/humanizer/SKILL.md", "## How to use it in Hermes\n"),
+        )
+        for rel, content in cases:
+            with self.subTest(rel=rel, content=content.strip()):
+                findings = []
+                audit._audit_branding(rel, content, findings, frontend=False)
+                self.assertTrue(
+                    any(f.rule == "upstream-brand-leak" for f in findings),
+                    f"Expected upstream-brand-leak for {rel}: {content!r}",
+                )
+
+    def test_release_bundle_scripts_and_legacy_skill_dir_in_delete_paths(self):
+        manifest = json.loads((ROOT / "strip-manifest.json").read_text(encoding="utf-8"))
+        delete_paths = set(manifest.get("deletePaths", []))
+        for required in (
+            "scripts/release.py",
+            "scripts/releases",
+            "scripts/bundles",
+            "skills/autonomous-ai-agents/hermes-agent",
+        ):
+            self.assertIn(required, delete_paths)
+            self.assertFalse((ROOT / required).exists(), f"Expected deleted path to be absent: {required}")
+
 
 if __name__ == "__main__":
     unittest.main()

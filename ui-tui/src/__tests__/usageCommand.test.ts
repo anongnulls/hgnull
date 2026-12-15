@@ -113,7 +113,7 @@ describe('/usage slash command', () => {
     const lines = ['Nous balance: $50.00', '', 'Top up: https://portal.example/billing?topup=open']
     const { panel, run } = buildCtx({ 'session.usage': baseUsage({ calls: 0, credits_lines: lines }) })
     await run('')
-    expect(panel).toHaveBeenCalledWith('Nous balance', [{ text: lines.join('\n') }])
+    expect(panel).toHaveBeenCalledWith('Account balance', [{ text: lines.join('\n') }])
   })
 
   it('renders the dollar two-bar model (no "credits" wording) when available', async () => {

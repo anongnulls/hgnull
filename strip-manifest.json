@@ -89,11 +89,14 @@
     "scripts/ci/skills_index_probe.py",
     "tests/ci/test_codeql_maintenance.py",
     "nix/tests/desktop-backend.py",
+    "scripts/bundles",
     "scripts/e2e_shared_metrics_staging.py",
     "scripts/gen-bootstrap-pins.py",
     "scripts/install.cmd",
     "scripts/install.ps1",
     "scripts/install.sh",
+    "scripts/release.py",
+    "scripts/releases",
     "scripts/whatsapp-bridge",
     "setup-hermes.ps1",
     "setup-hermes.sh",
@@ -124,8 +127,7 @@
     "speech/wake_word/wakewords/hey_hermes.tflite",
     "tests/fixtures/audio/voice_note.ogg",
     "hermes",
-    "skills/autonomous-ai-agents/hermes-agent/references/petdex.md",
-    "skills/autonomous-ai-agents/hermes-agent/references/portal-auth-for-third-party-apps.md"
+    "skills/autonomous-ai-agents/hermes-agent"
   ],
   "deleteWorkflowGlobs": [
     ".github/workflows/*.yml",

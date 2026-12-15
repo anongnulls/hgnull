@@ -2369,7 +2369,7 @@ def logout_command(args) -> None:
     should_reset_config = _should_reset_config_provider_on_logout(target)
     provider_name = get_auth_provider_display_name(target)
     from hermes_cli.auth_plugin_providers import dispatch_plugin_auth
-    if dispatch_plugin_auth(target, "logout", args):
+    if dispatch_plugin_auth("logout", args, target):
         clear_provider_auth(target)
         if should_reset_config:
             _reset_config_provider()

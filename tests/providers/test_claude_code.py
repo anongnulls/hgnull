@@ -324,3 +324,19 @@ open({str(capture)!r}, "w", encoding="utf-8").write(json.dumps({{
 
             with self.assertRaisesRegex(RuntimeError, "isolated macOS keychain"):
                 client.chat.completions.create()
+
+    def test_logout_command_dispatches_plugin_and_builtin_without_typeerror(self):
+        import argparse
+        import io
+        from hermes_cli.auth import logout_command
+
+        self.install('print("CLAUDE_LOGOUT_INVOKED")')
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            logout_command(argparse.Namespace(provider="claude-code"))
+
+        # Built-in provider with no stored auth state must also exit cleanly without TypeError.
+        codex_out = io.StringIO()
+        with patch("sys.stdout", codex_out):
+            logout_command(argparse.Namespace(provider="openai-codex"))
+        self.assertIn("No auth state found", codex_out.getvalue())

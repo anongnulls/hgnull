@@ -1,121 +1,64 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { computeWheelStep, initWheelAccel } from '../lib/wheelAccel.js'
+import { computeWheelStep, initWheelAccel, readScrollSpeedBase } from '../lib/wheelAccel.js'
 
-describe('wheelAccel — native path', () => {
-  it('first click after init returns base', () => {
-    const s = initWheelAccel(false, 1)
+describe('wheelAccel', () => {
+  const originalSpeed = process.env.HGNULL_TUI_SCROLL_SPEED
 
-    expect(computeWheelStep(s, 1, 1000)).toBe(1)
-  })
-
-  it('gap beyond window resets mult to base', () => {
-    const s = initWheelAccel(false, 1)
-
-    for (let t = 1000; t < 1100; t += 20) {
-      computeWheelStep(s, 1, t)
-    }
-
-    expect(computeWheelStep(s, 1, 2000)).toBe(1)
-  })
-
-  it('direction flip defers one event for bounce detection', () => {
-    const s = initWheelAccel(false, 1)
-
-    computeWheelStep(s, 1, 1000)
-
-    expect(computeWheelStep(s, -1, 1050)).toBe(0)
-  })
-
-  it('flip-back within bounce window engages wheelMode', () => {
-    const s = initWheelAccel(false, 1)
-
-    computeWheelStep(s, 1, 1000)
-    computeWheelStep(s, -1, 1050)
-    computeWheelStep(s, 1, 1100)
-
-    expect(s.wheelMode).toBe(true)
-  })
-
-  it('flip-back outside bounce window is a real reversal (no wheelMode)', () => {
-    const s = initWheelAccel(false, 1)
-
-    computeWheelStep(s, 1, 1000)
-    computeWheelStep(s, -1, 1050)
-    computeWheelStep(s, 1, 1400)
-
-    expect(s.wheelMode).toBe(false)
-  })
-
-  it('5 consecutive sub-5ms events disengage wheelMode (trackpad signature)', () => {
-    const s = initWheelAccel(false, 1)
-    s.wheelMode = true
-    s.dir = 1
-    s.time = 1000
-
-    for (let t = 1002; t <= 1010; t += 2) {
-      computeWheelStep(s, 1, t)
-    }
-
-    expect(s.wheelMode).toBe(false)
-  })
-
-  it('1.5s idle disengages wheelMode', () => {
-    const s = initWheelAccel(false, 1)
-    s.wheelMode = true
-    s.dir = 1
-    s.time = 1000
-
-    computeWheelStep(s, 1, 3000)
-
-    expect(s.wheelMode).toBe(false)
-  })
-})
-
-describe('wheelAccel — xterm.js path', () => {
-  it('sub-5ms burst returns 1 (same-direction, same-batch)', () => {
-    const s = initWheelAccel(true, 1)
-
-    computeWheelStep(s, 1, 1000)
-
-    expect(computeWheelStep(s, 1, 1002)).toBe(1)
-  })
-
-  it('slow steady scroll stays in precision range', () => {
-    const s = initWheelAccel(true, 1)
-
-    for (let t = 1000; t < 2000; t += 33) {
-      const r = computeWheelStep(s, 1, t)
-
-      expect(r).toBeGreaterThanOrEqual(1)
-      expect(r).toBeLessThanOrEqual(6)
+  afterEach(() => {
+    if (originalSpeed === undefined) {
+      delete process.env.HGNULL_TUI_SCROLL_SPEED
+    } else {
+      process.env.HGNULL_TUI_SCROLL_SPEED = originalSpeed
     }
   })
 
-  it('direction reversal resets mult', () => {
-    const s = initWheelAccel(true, 1)
-
-    for (let t = 1000; t < 1100; t += 20) {
-      computeWheelStep(s, 1, t)
-    }
-
-    const beforeFlip = s.mult
-
-    computeWheelStep(s, -1, 1200)
-
-    expect(s.mult).toBeLessThanOrEqual(beforeFlip)
-    expect(s.mult).toBe(2)
+  it('returns configured base lines on the first tick', () => {
+    const state = initWheelAccel(2)
+    expect(computeWheelStep(state, 1, 1000)).toBe(2)
   })
 
-  it('frac stays in [0,1) across events', () => {
-    const s = initWheelAccel(true, 1)
-
-    // Correctness invariant of fractional carry: never negative, never reaches 1.
-    for (let t = 1000; t < 1200; t += 30) {
-      computeWheelStep(s, 1, t)
-
-      expect(s.frac).toBeGreaterThanOrEqual(0)
-      expect(s.frac).toBeLessThan(1)
+  it('steps up monotonically during sustained rapid scrolling and respects cap', () => {
+    const state = initWheelAccel(1)
+    const steps: number[] = []
+    for (let i = 0; i < 16; i += 1) {
+      steps.push(computeWheelStep(state, 1, 1000 + i * 25))
     }
+    expect(steps[0]).toBe(1)
+    expect(steps[steps.length - 1]).toBeGreaterThan(steps[0]!)
+    expect(steps[steps.length - 1]).toBeLessThanOrEqual(5)
+    for (let i = 1; i < steps.length; i += 1) {
+      expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1]!)
+    }
+  })
+
+  it('resets streak after an idle pause', () => {
+    const state = initWheelAccel(1)
+    for (let i = 0; i < 10; i += 1) {
+      computeWheelStep(state, 1, 1000 + i * 20)
+    }
+    expect(computeWheelStep(state, 1, 2000)).toBe(1)
+  })
+
+  it('resets streak immediately on direction reversal without dropping the tick', () => {
+    const state = initWheelAccel(1)
+    for (let i = 0; i < 10; i += 1) {
+      computeWheelStep(state, 1, 1000 + i * 20)
+    }
+    expect(computeWheelStep(state, -1, 1210)).toBe(1)
+  })
+
+  it('reads and clamps HGNULL_TUI_SCROLL_SPEED', () => {
+    delete process.env.HGNULL_TUI_SCROLL_SPEED
+    expect(readScrollSpeedBase()).toBe(1)
+
+    process.env.HGNULL_TUI_SCROLL_SPEED = '4'
+    expect(readScrollSpeedBase()).toBe(4)
+
+    process.env.HGNULL_TUI_SCROLL_SPEED = '999'
+    expect(readScrollSpeedBase()).toBe(20)
+
+    process.env.HGNULL_TUI_SCROLL_SPEED = '-2'
+    expect(readScrollSpeedBase()).toBe(1)
   })
 })

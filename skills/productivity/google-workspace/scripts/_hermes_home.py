@@ -1,6 +1,6 @@
 """Resolve HGNULL_HOME for standalone skill scripts.
 
-Skill scripts may run outside the Hermes process (e.g. system Python,
+Skill scripts may run outside the hgnull process (e.g. system Python,
 nix env, CI) where ``hermes_constants`` is not importable.  This module
 provides the same ``get_hermes_home()`` and ``display_hermes_home()``
 contracts as ``hermes_constants`` without requiring it on ``sys.path``.
@@ -25,7 +25,7 @@ try:
 except (ModuleNotFoundError, ImportError):
 
     def get_hermes_home() -> Path:
-        """Return the Hermes home directory (default: ~/.hgnull).
+        """Return the hgnull home directory (default: ~/.hgnull).
 
         Mirrors ``hermes_constants.get_hermes_home()``."""
         val = os.environ.get("HGNULL_HOME", "").strip()

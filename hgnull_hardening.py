@@ -93,7 +93,7 @@ _TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 _SHELL_EXECUTABLES: frozenset[str] = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "pwsh"})
 _SHELL_SEGMENT_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
 _WRAPPER_EXECUTABLES: frozenset[str] = frozenset({"env", "command", "exec", "nohup", "nice", "time", "builtin"})
-_ENV_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-u", "--unset", "-c", "-s", "--split-string", "--chdir"})
+_ENV_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-u", "--unset", "-c", "--chdir", "-p"})
 _GH_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-r", "--repo", "-h", "--hostname", "--host"})
 _SECURITY_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-l", "-p"})
 
@@ -397,8 +397,35 @@ def _extract_command_substitutions(command: str) -> list[str]:
     return extracted
 
 
+def _extract_env_split_string(tokens: list[str], idx: int) -> tuple[str | None, int]:
+    """Return ``(payload, consumed_tokens)`` if ``tokens[idx]`` is ``env -S`` / ``--split-string``."""
+    tok = tokens[idx]
+    lower_tok = tok.lower()
+    if lower_tok in ("-s", "--split-string"):
+        if idx + 1 < len(tokens):
+            return tokens[idx + 1], 2
+        return None, 0
+    if lower_tok.startswith("--split-string="):
+        return tok.split("=", 1)[1], 1
+    if tok.startswith("-") and not tok.startswith("--") and len(tok) > 1:
+        flags = tok[1:]
+        for pos, ch in enumerate(flags):
+            low = ch.lower()
+            if low in ("u", "c", "p"):
+                return None, 0
+            if low == "s":
+                rest = flags[pos + 1 :]
+                if rest:
+                    return rest, 1
+                if idx + 1 < len(tokens):
+                    return tokens[idx + 1], 2
+                return None, 0
+    return None, 0
+
+
 def _unwrap_command_tokens(tokens: list[str]) -> list[str]:
     """Strip leading KEY=VALUE assignments and wrapper executables (env, command, exec, nohup, nice, timeout)."""
+    tokens = list(tokens)
     idx = 0
     while idx < len(tokens):
         while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
@@ -408,11 +435,21 @@ def _unwrap_command_tokens(tokens: list[str]) -> list[str]:
         base = os.path.basename(tokens[idx]).lower()
         if base == "env":
             idx += 1
+            split_expansions = 0
             while idx < len(tokens):
                 tok = tokens[idx]
                 if tok == "--":
                     idx += 1
                     break
+                split_payload, advance = _extract_env_split_string(tokens, idx)
+                if split_payload is not None and split_expansions < 8:
+                    split_expansions += 1
+                    try:
+                        expanded = shlex.split(split_payload)
+                    except ValueError:
+                        expanded = split_payload.split()
+                    tokens = tokens[:idx] + expanded + tokens[idx + advance :]
+                    continue
                 if tok.lower() in _ENV_FLAGS_WITH_VALUE:
                     idx += 2
                     continue

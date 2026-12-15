@@ -18,7 +18,7 @@ const ROUTES = new Map<string, SlashCommand | undefined>([
  *  The topup and subscription handlers are reached only through here (their bare names are retired). */
 export const billingCommands: SlashCommand[] = [
   {
-    help: 'Your Nous balance and plan — `topup` adds credits, `upgrade` changes your plan',
+    help: 'Your provider balance and plan — `topup` adds credits, `upgrade` changes your plan',
     name: 'billing',
     run: (arg, ctx, cmd) => {
       const target = ROUTES.get(arg.trim().split(/\s+/)[0]?.toLowerCase() ?? '')

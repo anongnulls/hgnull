@@ -742,7 +742,7 @@ def _ensure_fhs_path_guard() -> None:
                 "bash",
                 "-i",
                 "-c",
-                "command -v hermes",
+                "command -v hgnull",
             ],
             # Fallback: blunt systemctl restart. This is what the old code always did; we get here only when
             # the graceful path failed (unit missing SIGUSR1 wiring, drain exceeded the budget,

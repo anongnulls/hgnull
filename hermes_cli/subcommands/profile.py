@@ -44,7 +44,7 @@ def build_profile_parser(subparsers, *, cmd_profile: Callable) -> None:
         help="Copy the logins (auth.json) once instead of sharing the default profile's, like unticking "
              "\"Share keys & accounts\" on the Desktop bot page. Single-use OAuth logins are left out of the "
              "copy and read from the default profile, unless the copy's saved logins kept another "
-             "credential for that provider (an API key, or for Nous an agent key). From a named profile "
+             "credential for that provider (an API key or provider token). From a named profile "
              "its logins are always copied this way.")
     profile_create.add_argument(
         "--no-credentials", action="store_true",

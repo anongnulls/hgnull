@@ -131,7 +131,7 @@ runtime and isolation boundaries:
 - `Merit-Systems/OpenInstinct` — MIT License (opaque-handle browser vault design & login classifier)
 - `qwibitai/nanoclaw` — MIT License (command denial feedback note)
 - `paperclipai/paperclip` — MIT License (explicit skill merge-mode rule)
-- `tirith` — Retired/removed upstream scanner (only config migration cleanup remains; payload checks in `approval/detection/patterns.py` are clean-room MIT implementations)
+- `tirith` — Retired/removed upstream scanner (only config migration cleanup remains; payload checks in `approval/detection/content_guards.py` are clean-room MIT implementations)
 - `OpenAI hatch-pet` — Apache License 2.0 (spritesheet segmentation/fit logic adapted in `agent/pet/generate/atlas.py`; modified for hgnull)
 - `obra/superpowers` — MIT License (plan authoring rules adapted in `agent/plan_prompt.py`)
 - `gastown` — Permissive open-source reference patterns

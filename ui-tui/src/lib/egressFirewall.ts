@@ -355,6 +355,14 @@ export function checkEgressHost(rawHost: unknown, rawPath = ''): void {
   }
 }
 
+function nonEmptyHostCandidate(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+  const text = String(value).trim()
+  return text.length > 0 ? text : null
+}
+
 function checkRequestArgs(args: unknown[]): void {
   const first = args[0]
   const second = args[1]
@@ -366,12 +374,13 @@ function checkRequestArgs(args: unknown[]): void {
     if (parsed.host) {
       checkEgressHost(String(first))
     }
-    // http.request(url, options, cb): options.hostname / options.host overrides URL host
+    // http.request(url, options, cb): options.hostname / options.host / options.path can override URL components
     if (second && typeof second === 'object') {
       const opts = second as { host?: unknown; hostname?: unknown; path?: unknown }
       const optPath = typeof opts.path === 'string' ? opts.path : urlPath
-      if (opts.hostname !== undefined || opts.host !== undefined) {
-        checkEgressHost(opts.hostname ?? opts.host ?? '', optPath)
+      if (opts.hostname !== undefined || opts.host !== undefined || opts.path !== undefined) {
+        const effectiveHost = nonEmptyHostCandidate(opts.hostname) ?? nonEmptyHostCandidate(opts.host) ?? parsed.host
+        checkEgressHost(effectiveHost, optPath)
       }
     }
     return
@@ -380,7 +389,8 @@ function checkRequestArgs(args: unknown[]): void {
   if (first && typeof first === 'object') {
     const opts = first as { host?: unknown; hostname?: unknown; path?: unknown }
     const optPath = typeof opts.path === 'string' ? opts.path : ''
-    checkEgressHost(opts.hostname ?? opts.host ?? '', optPath)
+    const effectiveHost = nonEmptyHostCandidate(opts.hostname) ?? nonEmptyHostCandidate(opts.host) ?? ''
+    checkEgressHost(effectiveHost, optPath)
   }
 }
 

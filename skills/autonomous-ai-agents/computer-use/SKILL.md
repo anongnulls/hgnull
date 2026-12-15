@@ -24,11 +24,11 @@ Everything here works with any tool-capable model — Claude, GPT, Gemini,
 or an open model on a local OpenAI-compatible endpoint. There is no
 Anthropic-native schema to learn.
 
-Hermes drives [cua-driver](https://github.com/trycua/cua) under the hood.
-This skill teaches the Hermes `computer_use` **action vocabulary**, which is
+hgnull drives [cua-driver](https://github.com/trycua/cua) under the hood.
+This skill teaches the hgnull `computer_use` **action vocabulary**, which is
 NOT the driver's raw MCP vocabulary. Call the actions documented below and
-never the driver's tools by name: `capture` is a Hermes action that maps to
-the driver's `get_window_state`; `element=N` is a Hermes argument that the
+never the driver's tools by name: `capture` is a hgnull action that maps to
+the driver's `get_window_state`; `element=N` is a hgnull argument that the
 wrapper translates into the driver's `element_token` handle. If you see a
 driver-side error mentioning `snapshot_id`, `element_token`, or "no reviewed
 risk classification", you (or a stale description) called the raw driver
@@ -87,12 +87,12 @@ computer_use(action="click", element=7, capture_after=True)
 | `ax` | Element list only, no image | Text-only models, or when you don't need to see pixels |
 
 Current drivers always return the screenshot AND the tree in one call;
-`mode` decides what Hermes hands back to you, not what the driver does.
+`mode` decides what hgnull hands back to you, not what the driver does.
 There is no numbered overlay burned into the screenshot — the index list is
 the map; ground on both and cross-check (the tree lies on some surfaces).
 
 **No vision model?** If your main model can't read images (or the provider
-rejects image tool results), Hermes routes the screenshot through the
+rejects image tool results), hgnull routes the screenshot through the
 auxiliary vision model and you get a text description instead of pixels.
 Configure `auxiliary.vision` in `config.yaml` to pick that model, or use
 `mode="ax"` and drive by element index without a screenshot at all.
@@ -335,7 +335,7 @@ cua-driver team ships and maintains for every other agent harness.
 cua-driver skills install
 ```
 
-links the pack into `~/.hgnull/skills/cua-driver` (Hermes is a detected
+links the pack into `~/.hgnull/skills/cua-driver` (hgnull is a detected
 agent; `cua-driver skills status` shows the link state). You'll then have:
 
 - `SKILL.md` — the cross-platform core (snapshot invariant, no-
@@ -352,4 +352,4 @@ agent; `cua-driver skills status` shows the link state). You'll then have:
 
 Those files describe the driver's OWN MCP tools (`get_window_state`,
 `element_token`, `snapshot_id`, …). Read them for platform context; keep
-calling the Hermes actions from this file — the wrapper does the translation.
+calling the hgnull actions from this file — the wrapper does the translation.

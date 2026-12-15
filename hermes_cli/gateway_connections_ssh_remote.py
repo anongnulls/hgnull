@@ -210,13 +210,12 @@ def locate_hermes(ssh: SshConnection, remote_hermes_path: str) -> str:
                    "to auto-detect.")
     candidates: list[str] = []
     try:
-        found = ssh.exec(f"bash -lc {shq('command -v hermes')}").strip()
+        found = ssh.exec(f"bash -lc {shq('command -v hgnull')}").strip()
         if found:
             candidates.append(found.split("\n")[-1].strip())
     except SshReachError:
         pass
-    # The installer's command locations (scripts/install.sh): per-user, root/FHS, legacy venv.
-    candidates += ["~/.local/bin/hermes", "/usr/local/bin/hermes", "~/.hgnull/hermes-agent/venv/bin/hermes"]
+    candidates += ["~/.local/bin/hgnull", "/usr/local/bin/hgnull"]
     for candidate in candidates:
         if candidate and _is_executable(ssh, candidate):
             return candidate

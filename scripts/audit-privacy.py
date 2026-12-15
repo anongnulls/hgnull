@@ -49,7 +49,6 @@ DOMAIN_ALLOWLIST_FILES: frozenset[str] = frozenset(
 PERSONAL_CHECK_ALLOWLIST_FILES: frozenset[str] = frozenset(
     {
         "scripts/audit-privacy.py",
-        "scripts/releases/authors_legacy.py",
         "nix/checks.nix",
         "ui-tui/scripts/visual/render.tsx",
         "tests/gateway/test_status.py",
@@ -457,7 +456,12 @@ CLI_SOURCES = (
     "tools/", "gateway/", "SOUL.md", "docker/SOUL.md", "locales/", "skills/",
 )
 PRODUCT_NAME = re.compile(r"\bHermes Agent\b", re.I)
-UPSTREAM_SURFACE_BRAND = re.compile(r"\b(?:Nous Research|Nous Portal|Hermes Kanban)\b|hermesagent\.com", re.I)
+UPSTREAM_SURFACE_BRAND = re.compile(
+    r"\b(?:Nous Research|Nous Portal|Nous account|Nous sign-in|Nous balance|Nous subscription|Private Nous uploads|Hermes Kanban)\b"
+    r"|hermesagent\.com|command -v hermes|hermes-docs-venv|`hermes (?:webapp|doctor)\b|--nous\b",
+    re.I,
+)
+SKILL_PRODUCT_NAME = re.compile(r"\bHermes\b")
 
 
 def _docstring_lines(text: str) -> set[int]:
@@ -472,32 +476,45 @@ def _docstring_lines(text: str) -> set[int]:
 
 
 def _audit_branding(rel: str, text: str, findings: list[Finding], *, frontend: bool) -> None:
+    is_skill = rel.startswith("skills/")
     if not (
         PRODUCT_NAME.search(text)
         or UPSTREAM_SURFACE_BRAND.search(text)
+        or (is_skill and SKILL_PRODUCT_NAME.search(text))
         or "BROWSER_USE_API_KEY" in text
     ):
         return
     docs = _docstring_lines(text) if rel.endswith(".py") and not frontend else set()
     is_code_file = rel.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".py"))
+    is_markdown = rel.endswith(".md")
+    is_generated_contract = rel.startswith("apps/shared/src/gateway-contract.")
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
-        if lineno in docs or (not frontend and stripped.startswith("#")):
+        if lineno in docs or (not frontend and not is_markdown and stripped.startswith("#")):
             continue
         # A legacy author value rejected by the metadata linter is input, not display text.
         if rel == "tools/skill_linter.py" and stripped.startswith("if author and author.strip().lower() in ("):
             continue
+        # Hidden argparse.SUPPRESS compatibility flag in debug subcommand.
+        if rel == "hermes_cli/subcommands/debug.py" and "argparse.SUPPRESS" in line:
+            continue
         is_comment = is_code_file and stripped.startswith(("//", "/*", "*", "#"))
-        if PRODUCT_NAME.search(line) and not (rel.startswith("skills/") and is_comment):
+        if PRODUCT_NAME.search(line) and not (is_skill and is_comment):
             findings.append(Finding("upstream-brand-leak", rel, "Upstream branding in product text", lineno))
+        elif is_skill and SKILL_PRODUCT_NAME.search(line) and not is_comment:
+            findings.append(Finding("upstream-brand-leak", rel, "Upstream branding in bundled skill", lineno))
         elif frontend and "BROWSER_USE_API_KEY" in line:
             findings.append(Finding("upstream-brand-leak", rel, "Upstream branding in product text", lineno))
         elif (
             UPSTREAM_SURFACE_BRAND.search(line)
             and not is_comment
+            and not is_generated_contract
             and (
                 frontend
                 or "Nous Portal" in line
+                or "`hermes " in line
+                or "command -v hermes" in line
+                or "hermes-docs-venv" in line
                 or rel.startswith(("hermes_cli/subcommands/", "locales/", "skills/"))
             )
         ):

@@ -34,7 +34,12 @@ from approval.detection.windows_hardline import whatif_preview_is_real, windows_
 from approval.detection.applescript import OSASCRIPT_OPAQUE_DESCRIPTION, OSASCRIPT_RISKY_DESCRIPTION, classify_osascript
 from approval.detection.quoted_args import unquoted_word_variant
 from approval.detection.quoted_newlines import _mask_quoted_newlines
-from approval.detection.variation_selectors import _EMOJI_RANGE, _HIDDEN_VARIATION_SELECTOR_RE
+from approval.detection.content_guards import (
+    CredentialUploadMatcher,
+    InvisibleUnicodeMatcher,
+    PipeCredentialUploadMatcher,
+)
+from approval.detection.variation_selectors import _HIDDEN_VARIATION_SELECTOR_RE
 from approval.detection.wmic import WmicShadowDeleteMatcher
 
 
@@ -60,17 +65,9 @@ _PROJECT_CONFIG_PATH = r'(?:(?:/|\.{1,2}/)?(?:[^\s/"\'`]+/)*config\.yaml)'
 _SHELL_RC_FILES = rf"(?:~|\$home|\$\{{home\}})/(?:{'|'.join(re.escape(f) for f in SHELL_RC_FILES)})\b"
 _CREDENTIAL_FILES = r'(?:~|\$home|\$\{home\})/\.' r'(?:netrc|pgpass|npmrc|pypirc)\b'
 _HOME_PREFIX = r'(?:~|\$home|\$\{home\})/'
-_SECRET_FILE = (
-    rf'(?:{_SSH_SENSITIVE_PATH}|{_HERMES_ENV_PATH}|{_CREDENTIAL_FILES}|{_PROJECT_ENV_PATH}(?![\w-])'
-    rf'|{_HOME_PREFIX}\.(?:aws/credentials|git-credentials|config/gh/hosts\.yml|docker/config\.json|kube/config)\b'
-    r'|/etc/(?:shadow|passwd)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b)'
-)
-_SECRET_VAR = r'\$\{?\w*(?:key|token|secret|passwd|password|credential)\w*\}?'
-# Flags whose argument becomes a request body / uploaded file. Case-sensitive: curl -D dumps headers, -f fails.
-_UPLOAD_FLAG = (r'(?<!\S)(?:(?-i:-[a-zA-Z]*[dFT])|--data(?:-binary|-raw|-urlencode|-ascii)?|--form(?:-string)?'
-                r'|--upload-file|--json|--post-(?:data|file)|--body-(?:data|file))')
 _INVISIBLE_UNICODE_DESCRIPTION = "invisible or bidirectional Unicode control character (possible obfuscation)"
 _CREDENTIAL_UPLOAD_DESCRIPTION = "upload a secret or credential file via curl/wget (possible exfiltration)"
+_PIPE_CREDENTIAL_UPLOAD_DESCRIPTION = "pipe a credential file into a curl/wget upload (possible exfiltration)"
 # Global flags before a subcommand, each with an optional value. Every flag has one parse ('-' plus
 # its possessive remainder, so '--x' and '--x=v' never split two ways) and a value cannot itself be a
 # flag, so a long run that never reaches the subcommand fails in linear time instead of holding the
@@ -684,18 +681,12 @@ DANGEROUS_PATTERNS = [
     (rf'\becho\b[^|]*\|\s*\btr\b[^|]*\|\s*\b(?:{_SHELL_NAMES_RE})\b', "pipe tr-transformed output to shell (possible command obfuscation)"),
     (rf'\bopenssl\b.*\b(?:base64|enc)\b[^|]*\s+-[dD]\b[^|]*\|\s*\b(?:{_SHELL_NAMES_RE})\b',
      "pipe openssl-decoded content to shell (possible command obfuscation)"),
-    # Exfiltration checks: HTTP upload bodies carrying secret env vars or sensitive
-    # credential paths, or credential paths piped into curl/wget upload flags.
-    (rf'{_UPLOAD_FLAG}(?:\s+|=|(?=[@"\'$]))(?:"[^"]*(?:{_SECRET_VAR}|{_SECRET_FILE})|\'[^\']*{_SECRET_FILE}'
-     rf'|\$\([^)]*{_SECRET_FILE}|[^\s]*(?:{_SECRET_VAR}|{_SECRET_FILE}))',
-     _CREDENTIAL_UPLOAD_DESCRIPTION),
-    (rf'{_SECRET_FILE}[^|;&\n]*\|[^|;&\n]*\b(?:curl|wget)\b[^|;&\n]*{_UPLOAD_FLAG}',
-     "pipe a credential file into a curl/wget upload (possible exfiltration)"),
-    # Trojan-Source / invisible Unicode controls (CVE-2021-42574 bidi overrides,
-    # zero-width joiners outside emoji sequences, tag characters, BOM/format chars).
-    (rf'[\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]'
-     rf'|(?<![{_EMOJI_RANGE}\ufe0f])\u200d|\u200d(?![{_EMOJI_RANGE}])',
-     _INVISIBLE_UNICODE_DESCRIPTION),
+    # Structured content-level guards (swapped into DANGEROUS_PATTERNS_COMPILED via _CUSTOM_MATCHERS
+    # from approval/detection/content_guards.py): secret/credential upload body checks, piped
+    # credential upload checks, and Unicode Cf invisible/bidirectional control checks.
+    ("", _CREDENTIAL_UPLOAD_DESCRIPTION),
+    ("", _PIPE_CREDENTIAL_UPLOAD_DESCRIPTION),
+    ("", _INVISIBLE_UNICODE_DESCRIPTION),
     (rf'\btee\b.*["\']?{_SENSITIVE_WRITE_TARGET}', "overwrite system file via tee"),
     (rf'>>?\s*["\']?{_SENSITIVE_WRITE_TARGET}', "overwrite system file via redirection"),
     (rf'\btee\b.*["\']?{_PROJECT_SENSITIVE_WRITE_TARGET}["\']?{_WRITE_TARGET_BOUNDARY}', "overwrite project env/config via tee"),
@@ -887,6 +878,9 @@ _CUSTOM_MATCHERS = {
     _WMIC_SHADOW_DELETE_DESCRIPTION: WmicShadowDeleteMatcher,
     _DEV_TCP_REDIRECT_DESCRIPTION: _DevSocketRedirectMatcher,
     _DOWNLOAD_THEN_RUN_DESCRIPTION: lambda: DownloadThenRunMatcher(_SHELL_NAMES_RE),
+    _CREDENTIAL_UPLOAD_DESCRIPTION: CredentialUploadMatcher,
+    _PIPE_CREDENTIAL_UPLOAD_DESCRIPTION: PipeCredentialUploadMatcher,
+    _INVISIBLE_UNICODE_DESCRIPTION: InvisibleUnicodeMatcher,
 }
 DANGEROUS_PATTERNS_COMPILED = [
     (_CUSTOM_MATCHERS[d]() if d in _CUSTOM_MATCHERS else re.compile(p, _RE_FLAGS), d)
@@ -930,7 +924,9 @@ _REMOVED_PATTERN_KEY_ALIASES = {
 # with stored allowlist/session entries), both ways.
 _PATTERN_KEY_ALIASES: dict[str, set[str]] = {}
 for _canonical_key, _legacy_key in [
-    (d, p.split(r'\b')[1] if r'\b' in p else p[:20]) for p, d in ((p.replace(_GIT, r'\bgit\s+'), d) for p, d in DANGEROUS_PATTERNS)
+    (d, p.split(r'\b')[1] if r'\b' in p else p[:20])
+    for p, d in ((p.replace(_GIT, r'\bgit\s+'), d) for p, d in DANGEROUS_PATTERNS)
+    if p
 ] + list(_REMOVED_PATTERN_KEY_ALIASES.items()):
     _PATTERN_KEY_ALIASES.setdefault(_canonical_key, set()).update({_canonical_key, _legacy_key})
     _PATTERN_KEY_ALIASES.setdefault(_legacy_key, set()).update({_legacy_key, _canonical_key})
@@ -1727,66 +1723,6 @@ def _is_shell_token_spliced_gateway_lifecycle(command: str) -> bool:
     return contains_gateway_lifecycle_command(command)
 
 
-def _upload_flag_owner_ranges(command: str) -> tuple[list[int], list[int]]:
-    """Merged ``(starts, ends)`` of the ranges where an upload flag may belong to curl/wget.
-    ``awk -F``, ``cut -d`` and ``sort -t`` share the flag letters but take a delimiter and upload
-    nothing. A range runs from a curl/wget word (``xargs curl``, ``ssh host curl``) or a word that
-    may expand to one to the end of its simple command, and covers the inside of a quoted word
-    (``eval "curl -d …"``, ``ssh host "curl …"``) that another program may re-parse as a command.
-    Built once per command, so many delimiter flags cost one parse instead of one parse each."""
-    ranges = []
-    for start, _, _ in _iter_shell_command_word_spans(command):
-        end = start + len(_shell_command_segment(command, start))
-        pos = start
-        while pos < end:
-            redirect = _SHELL_REDIRECTION_RE.match(command, _skip_shell_whitespace(command, pos))
-            if redirect:  # ``ssh host >/dev/null curl …``: a redirection does not end the command
-                _, pos, _ = _read_shell_word(command, redirect.end())
-                continue
-            word_start, pos, word = _read_shell_word(command, pos)
-            if word_start == pos:
-                break
-            if _word_may_run_curl_or_wget(word):
-                ranges.append((word_start, end))
-                break
-            if any(ch.isspace() for ch in command[word_start:pos]):
-                ranges.append((word_start + 1, pos))
-    starts: list[int] = []
-    ends: list[int] = []
-    for range_start, range_end in sorted(ranges):
-        if ends and range_start <= ends[-1]:
-            ends[-1] = max(ends[-1], range_end)
-        else:
-            starts.append(range_start)
-            ends.append(range_end)
-    return starts, ends
-
-
-def _upload_flag_owned_by_curl_or_wget(owner_ranges: tuple[list[int], list[int]], flag_start: int) -> bool:
-    """True when the upload flag at *flag_start* lies in a range from :func:`_upload_flag_owner_ranges`."""
-    starts, ends = owner_ranges
-    index = bisect.bisect_right(starts, flag_start) - 1
-    return index >= 0 and flag_start < ends[index]
-
-
-def _word_may_run_curl_or_wget(word: str) -> bool:
-    """True for a curl/wget word (also ``curl.exe``, ``C:\\tools\\curl.exe``) or a word whose command
-    name holds an unresolved expansion (``$CURL``, ``"$(which curl)"``, ``/usr/bin/$CURL``,
-    ``c${suffix}``): what it runs is unknown without executing the shell."""
-    names = (os.path.basename(_deobfuscate_shell_word_for_detection(word)), re.split(r"[\\/]", word)[-1])
-    if any(name.lower().removesuffix(".exe") in ("curl", "wget") for name in names):
-        return True
-    # A glob in the name (``/usr/bin/cur[l]``, ``wge*``) may match curl/wget.
-    if any(fnmatch.fnmatchcase(tool, name.lower()) for name in names if any(c in name for c in "*?[")
-           for tool in ("curl", "wget", "curl.exe", "wget.exe")):
-        return True
-    unquoted = word.lstrip("'\"")
-    if unquoted.startswith(("$", "`")):
-        return True
-    # An option (``-d``) or assignment (``x="$A"``) cannot name the command being run; ``c${s:=url}`` can.
-    return not unquoted.startswith("-") and not _ENV_ASSIGNMENT_RE.fullmatch(word) and ("$" in word or "`" in word)
-
-
 def _quoted_text_is_executed(variant: str, pattern_re: "re.Pattern[str] | _PipeRemoteToShellMatcher") -> bool:
     """Whether a launcher (ssh, cmd /c, iex, a shell carrier, pwsh) at command position runs the quoted
     delete as code: the delete must sit in that launcher's own command, or be piped into a PowerShell
@@ -1842,11 +1778,6 @@ def _iter_dangerous_descriptions(command: str, only: frozenset[str] | None = Non
                     description == _PS_PIPE_ALIAS_DESCRIPTION and pattern_re.search(command_lower)
                     and _quoted_text_is_executed(command_variant, pattern_re)
                 ):
-                    yield description
-            elif description == _CREDENTIAL_UPLOAD_DESCRIPTION:
-                matches = list(pattern_re.finditer(command_lower))
-                owner_ranges = _upload_flag_owner_ranges(command_lower) if matches else ([], [])
-                if any(_upload_flag_owned_by_curl_or_wget(owner_ranges, match.start()) for match in matches):
                     yield description
             elif pattern_re.search(command_lower):
                 yield description

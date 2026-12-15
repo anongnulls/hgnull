@@ -795,7 +795,7 @@ def cmd_webapp_register(args) -> int:
     from hermes_constants import get_hermes_home
 
     if is_managed():
-        print("✗ `hermes webapp register` is not available in a managed/hosted install.\n"
+        print("✗ `hgnull webapp register` is not available in a managed/hosted install.\n"
               "  The Webapp OAuth client is provisioned by the hosting platform.")
         return 1
     home = get_hermes_home()

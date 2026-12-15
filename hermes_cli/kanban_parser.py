@@ -473,7 +473,7 @@ def build_parser(parent_subparsers: argparse._SubParsersAction) -> argparse.Argu
     kanban_parser.add_argument("--board", default=None, metavar="<slug>",
                                help="Board slug to operate on. Defaults to the current board (set "
                                     "via `hgnull kanban boards switch <slug>` or the "
-                                    "HGNULL_KANBAN_BOARD env var). Use `hermes kanban boards "
+                                    "HGNULL_KANBAN_BOARD env var). Use `hgnull kanban boards "
                                     "list` to see all boards.")
     _add_commands(kanban_parser.add_subparsers(dest="kanban_action"), _SPECS)
     kanban_parser.set_defaults(_kanban_parser=kanban_parser)

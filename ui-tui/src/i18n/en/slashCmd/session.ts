@@ -92,7 +92,7 @@ export const slashCmdSessionEn = {
       lowBalanceFallback: 'under $5',
       lowNote: (left: string) => `! Low balance · ${left} left. Run /billing topup or /billing upgrade.`,
       noCalls: 'no API calls yet',
-      nousBalanceTitle: 'Nous balance',
+      nousBalanceTitle: 'Account balance',
       plan: (plan: string) => `Plan: ${plan}`,
       // {0}=plan name, {1}=renewal date display
       planRenews: (plan: string, renews: string) => `Plan: ${plan} · renews ${renews}`,

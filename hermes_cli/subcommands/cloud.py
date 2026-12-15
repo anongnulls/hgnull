@@ -14,7 +14,7 @@ def build_cloud_parser(subparsers) -> None:
     parser = subparsers.add_parser(
         "cloud", help="Move this hgnull into a hgnull Cloud agent",
         description="List your hgnull Cloud agents, move this hgnull into one (replacing it, or a new one "
-        "created for it), and undo a move. Uses this install's Nous sign-in (hgnull auth add nous).")
+        "created for it), and undo a move. Uses this install's configured cloud provider sign-in.")
     actions = parser.add_subparsers(dest="cloud_action")
     actions.add_parser("list", help="List your hgnull Cloud agents")
 
@@ -22,7 +22,7 @@ def build_cloud_parser(subparsers) -> None:
         "transfer", help="Replace a cloud agent with this hgnull, or create a new one for it",
         description="Back up this hgnull and restore it on a hgnull Cloud agent with hgnull import --keep-host: "
         "memory, persona, skills, conversations, scheduled jobs, agents, settings and API keys come over; the "
-        "cloud agent keeps its Nous sign-in, model and provider and hgnull Cloud tools. Messaging bots arrive "
+        "cloud agent keeps its configured sign-in, model and provider and hgnull Cloud tools. Messaging bots arrive "
         "switched off and scheduled jobs paused, so this machine keeps running them until you move each one. "
         "The cloud agent backs itself up first; the command prints how to undo.")
     target = move.add_mutually_exclusive_group()

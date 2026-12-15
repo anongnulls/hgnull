@@ -813,7 +813,6 @@ export function useInputHandlers(ctx: InputHandlerContext): InputHandlerResult {
         return precision.rows ? scrollTranscript(dir * wheelStep) : undefined
       }
 
-      // 0 = direction-flip bounce deferred; skip the no-op scroll.
       const rows = computeWheelStep(wheelAccelRef.current, dir, now)
 
       return rows ? scrollTranscript(dir * rows * wheelStep) : undefined

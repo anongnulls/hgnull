@@ -167,13 +167,13 @@ gateway:
     upload_failed: "✗ Failed to upload debug report: {error}"
     header: "**Debug report uploaded:**"
     auto_delete: "⏱ Pastes will auto-delete in 6 hours."
-    full_logs_hint: "This summary has no log lines. If support needs full logs, run `hgnull debug share --nous` from the CLI (private storage)."
-    share_hint: "Share these links with the hgnull team for support."
+    full_logs_hint: "This summary has no log lines. Run `hgnull doctor` locally on the host to inspect full logs."
+    share_hint: "Share this local report only with people you trust."
     report_label: "Report"
-    local_refused: "`/debug local` keeps the report on the machine running hgnull, so it isn't available from a chat. Send `/debug upload` to upload the summary report."
-    upload_hint: "Nothing was uploaded. Send `/debug upload` to upload the summary report."
-    upload_hint_local: "Nothing was uploaded. Send `/debug upload` to upload the summary report, or `/debug local` to view it here."
-    nous_refused: "Nothing was uploaded. Private Nous uploads aren't available from here: run `hgnull debug share --nous` in a terminal, or use Send diagnostics in the desktop app. `/debug upload` uploads the summary to a public paste instead."
+    local_refused: "`/debug local` keeps the report on the machine running hgnull, so it isn't available from a chat."
+    upload_hint: "Nothing was uploaded. Remote debug uploads are disabled in hgnull."
+    upload_hint_local: "Nothing was uploaded. Run `/debug local` to view the report locally."
+    nous_refused: "Nothing was uploaded. Remote debug uploads are disabled in hgnull; run `hgnull doctor` locally instead."
   deny:
     stale: "❌ Command denied (approval was stale)."
     no_pending: "No pending command to deny."
@@ -925,7 +925,7 @@ gateway:
     db_then_restart: "{action} Then `hgnull {profile_arg}gateway restart`."
     db_unavailable: "⚠️ Session database unavailable — messages may not be saved and /resume will be empty. Cause: {cause}. {action}"
   nous_grant:
-    expiring: "! This gateway's OAuth portal sign-in expires {when} (about {days} day(s) from now). After that, portal models and Tool Gateway tools stop working here. To renew it, send /login to me in a direct message, or run `hgnull auth add nous --type oauth` on the host."
+    expiring: "! This gateway's OAuth portal sign-in expires {when} (about {days} day(s) from now). After that, portal models and Tool Gateway tools stop working here. To renew it, send /login to me in a direct message, or run `hgnull auth add <provider> --type oauth` on the host."
   cron_store:
     unwritable: "⚠️ Cron store {store} is not writable ({error}) since {since}. Scheduled jobs are being skipped until it accepts writes again. Fix: {fix}."
     recovered: "✅ Cron store {store} is writable again; {skipped} skipped run(s), catching up once per job."
@@ -1031,7 +1031,7 @@ gateway:
     upgrade_link: "Change your plan on the portal: {url}"
     billing_unreachable: "Could not reach the billing service — check your connection, then retry."
     team_account: "This account is on {org}. Teams share one balance · use /billing topup to add funds."
-    header: "💳 **Nous balance**"
+    header: "💳 **Account balance**"
     portal_link: "Manage billing on the portal: {url}"
     hint: "Top up and manage billing in the browser — your balance updates here after."
 
@@ -1741,11 +1741,11 @@ slash:
   usage:
     description: "Show token usage and rate limits; `reset` redeems a banked Codex limit reset"
   login:
-    description: "Sign in with a Nous account (keeps your connectors)"
+    description: "Sign in with a provider account (keeps your connectors)"
   backup:
     description: "State snapshots and shareable profile archives (snapshot, export, import)"
   billing:
-    description: "Your Nous balance and plan; `topup` adds credits, `upgrade` changes your plan"
+    description: "Your provider balance and plan; `topup` adds credits, `upgrade` changes your plan"
   platforms:
     description: "Show messaging platform status; pause or resume a failing platform's reconnects"
   copy:
@@ -1757,7 +1757,7 @@ slash:
   version:
     description: "Show hgnull version"
   debug:
-    description: "Debug report (versions, config keys, error counts; no log text): shows the privacy notice; /debug upload shares links"
+    description: "Local debug report (versions, config keys, error counts; no log text)"
   quit:
     description: "Exit the CLI (use --delete to also remove session history)"
 cli:
@@ -3887,7 +3887,7 @@ tips:
   t209: "Custom providers: save named endpoints in config.yaml under custom_providers."
   t210: "HGNULL_EPHEMERAL_SYSTEM_PROMPT injects a system prompt that's never persisted to history."
   t211: "credential_pool_strategies supports fill_first, round_robin, least_used, and random rotation."
-  t212: "hgnull auth add nous or hgnull auth add openai-codex sets up OAuth-based providers."
+  t212: "hgnull auth add openai-codex or hgnull auth add anthropic sets up OAuth- and key-based providers."
   t213: "The API server supports both Chat Completions and Responses API with server-side state."
   t214: "tool_preview_length: 0 in config shows full file paths in the spinner's activity feed."
   t215: "hgnull status --deep runs deeper diagnostic checks across all components."
@@ -3983,7 +3983,7 @@ tips:
   t305: "hgnull curator rollback restores skills from a pre-run snapshot — backups live under skills/.curator_backups/."
   t306: "hgnull auth reset <provider> [target] clears cooldowns and exhaustion flags on a whole credential pool, or on one credential by index, id, or label."
   t307: "credential_pool_strategies.<provider>: round_robin cycles keys evenly instead of the fill_first default."
-  t308: "use_gateway: true per-tool routes web, image, tts, or browser through your Nous subscription — no extra keys."
+  t308: "use_gateway: true per-tool routes web, image, tts, or browser through your configured gateway provider — no extra keys."
   t309: "provider_routing.data_collection: deny excludes data-storing providers on OpenRouter."
   t310: "provider_routing.require_parameters: true only routes to providers that support every param in your request."
   t311: "HGNULL_TUI_RESUME=1 auto-re-attaches to the most recent TUI session on launch — handy after SSH drops."
@@ -4053,7 +4053,7 @@ tips:
   t375: "API_SERVER_MODEL_NAME customizes the model name on /v1/models — essential for multi-profile Open WebUI setups."
   t376: "Dashboard plugins are served from /dashboard-plugins/<name>/ — drop files into ~/.hgnull/dashboard-plugins/."
   t377: "--source tool chats are excluded from hgnull sessions list by default — set --source explicitly to see them."
-  # Empty-composer example prompts (TUI). Generic on purpose: Hermes is not coding-only.
+  # Empty-composer example prompts (TUI). Generic on purpose: hgnull is not coding-only.
   placeholder:
     p01: "Ask anything, or type / for commands…"
     p02: "Summarize what's in this folder"
@@ -4067,7 +4067,7 @@ tips:
     p10: "Set a reminder or schedule a recurring task"
     p11: "Type / to browse commands, or Ctrl+P for the palette"
 
-# Window plans (Nous subscription with included usage): picker chips (Free, the 1× basis line), limit lines.
+# Window plans (provider subscription with included usage): picker chips (Free, the 1× basis line), limit lines.
 plan_usage:
   level_free: "Free"
   basis_line: "1× = {model} price"
