@@ -2,7 +2,7 @@
 
 ## Build, install, and verify
 
-Toolchain: Git, Bash, `just` 1.59.0, Python 3.14, `uv` 0.13.14, Node.js 26.15.0, `pnpm` 12.26.0.
+Toolchain: Git, Bash, `just` 1.59.0, Python 3.14.11, `uv` 0.13.15, Node.js 26.15.0, `pnpm` 12.29.0.
 macOS 14+ additionally requires Xcode Command Line Tools and `sandbox-exec`.
 Linux checks require GCC, `iproute2`, `util-linux`, `strace`, and unprivileged user/network namespaces.
 

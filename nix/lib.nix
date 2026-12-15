@@ -22,50 +22,29 @@
   stdenv,
   fetchPnpmDeps,
   pnpmConfigHook,
+  pnpm-fixup-state-db,
   nodejs-slim,
   writeShellScriptBin,
   writeShellScript,
   coreutils,
   callPackage,
-  runCommand,
-  # pm/lock.json pins, used for node, npm and pnpm.
+  # pm/lock.json pins, used for node and pnpm.
   pmPackages,
 }:
 let
   repoRoot = ./..;
 
-  # Every JS tool comes from pm/lock.json — the node the builds and the
-  # shipped app run on, npm wrapped onto it, and the pnpm that installs the
-  # workspaces. nixpkgs supplies nothing here; node/npm/pnpm have Linux
-  # artifacts in the lock.
-  pmNode = pmPackages.node;
-  npm12 = callPackage ./npm-pinned.nix { nodejs = pmNode; };
+  # The managed Node package omits bundled npm and npx.
+  nodejs = pmPackages.node // { meta.mainProgram = "node"; };
   # nixpkgs' pnpm packages build from the `pnpm` npm package, which since
   # pnpm 11 is only a launcher that downloads the native executable, and the
   # pinned nixpkgs has no pnpm_12 anyway; pm's pnpm is that executable.
-  # fetchPnpmDeps runs its store normalizer (pnpm-fixup-state-db) on
-  # `pnpm.nodejs-slim`, which only nixpkgs' pnpm carries. That helper only
-  # rewrites the fetched store's index, so nixpkgs' node runs it.
   pnpm = pmPackages.pnpm // {
     inherit nodejs-slim;
   };
-  node_gyp_11_4_0 = callPackage ./node-gyp-11-4-0.nix { nodejs = nodejs; };
-  # bin/npm and bin/npx are the pinned npm; the rest of the tree (node,
-  # include/node headers, lib/node_modules/node's own bundled npm) is the
-  # pinned node. A plain symlinkJoin cannot express that: both paths carry
-  # bin/npm, so assemble it explicitly.
-  nodejs = runCommand "nodejs-26-npm-12" {
-    # lib.getExe reads meta.mainProgram; the pm derivation carries no meta.
-    meta.mainProgram = "node";
-  } ''
-    cp -rs ${pmNode} $out
-    # cp -r copies the store's read-only directory modes; make the farm's own
-    # directories writable so bin/npm and bin/npx can be replaced. Only real
-    # directories are chmodded, never the symlink targets.
-    find $out -type d -exec chmod u+w {} +
-    rm -f $out/bin/npm $out/bin/npx
-    ln -s ${npm12}/bin/npm $out/bin/npm
-    ln -s ${npm12}/bin/npx $out/bin/npx
+  # Run the packaged store normalizer with the workspace Node, too.
+  normalizer = writeShellScriptBin "pnpm-fixup-state-db" ''
+    exec ${nodejs}/bin/node ${pnpm-fixup-state-db}/lib/node_modules/pnpm-fixup-state-db "$@"
   '';
 
   # ── pnpm workspace discovery ───────────────────────────────────────
@@ -269,7 +248,7 @@ let
     # pinned node every build uses.
     prePnpmInstall = ''
       export NIX_NPM_REGISTRY=''${NIX_NPM_REGISTRY:-https://registry.npmjs.org/}
-      export PATH=${pmNode}/bin:$PATH
+      export PATH=${normalizer}/bin:${nodejs}/bin:$PATH
     '';
     hash = lib.fileContents ./pnpm-deps-hash;
   };
@@ -353,7 +332,7 @@ let
 in
 {
   inherit pythonSrc nodejs pnpm pnpmDeps;
-  node-gyp = node_gyp_11_4_0;
+  node-gyp = callPackage ./node-gyp.nix { runtimeNode = nodejs; };
 
   # Bring the shared root lockfile up to date with the manifests, refresh
   # the pnpmDeps hash for it, and verify all pnpm packages still build.

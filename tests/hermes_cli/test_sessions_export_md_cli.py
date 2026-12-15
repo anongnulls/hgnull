@@ -67,7 +67,7 @@ def test_sessions_export_redact_scrubs_secrets(monkeypatch, tmp_path):
     import hermes_cli.main as main_mod
 
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
-    secret = "sk-proj-Zz12345678901234567890123456789012345678"
+    secret = "sk-proj-" + "ExportTest" * 4
     path = tmp_path / "state.db"
     with open_persistence(profile_scope(home=tmp_path)) as db:
         seed_session(db, "s1", "cli")

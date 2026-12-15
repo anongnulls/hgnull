@@ -31,7 +31,7 @@ def home(tmp_path, monkeypatch):
 
 _SAMPLES = {
     "OPENAI_API_KEY": REAL,
-    "TELEGRAM_BOT_TOKEN": "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+    "TELEGRAM_BOT_TOKEN": "123456789:" + "SampleBot" * 4,
     "SLACK_BOT_TOKEN": "xo" + "xb-1234567890-1234567890-abcdefghijABCDEFGHIJ",
     "GITHUB_TOKEN": "ghp_" + "abcdefghij" * 3 + "abcdef",
 }
@@ -63,7 +63,7 @@ def _masks():
 def test_human_passwords_are_not_masks():
     from hermes_cli.config_credential_values import is_redacted_credential_value
     for pw in ("Hello...World1", "a.b.c...defgh", "correct horse battery", "Bearer-token-2024!",
-               "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "${OPENAI_API_KEY}", REAL,
+               _SAMPLES["TELEGRAM_BOT_TOKEN"], "${OPENAI_API_KEY}", REAL,
                "MyRedactedPassword123!", "Unredacted2024", "redacted-pass-99"):
         assert not is_redacted_credential_value(pw), pw
 

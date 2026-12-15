@@ -195,7 +195,7 @@ def test_deps_compose_dependents_win(pm_env):
 
 
 def test_env_for_keeps_every_dependent_ahead_of_a_shared_dependency(pm_env):
-    """npm and pnpm both depend on node, whose bin dir carries its own bundled npm:
+    """npm and pnpm both depend on Node. Older installs also bundled npm, so
     composing them must not let the shared dependency overtake the first dependent."""
     from pm.install import ensure, env_for
 
@@ -745,26 +745,14 @@ def test_machine_matches_binary_elf(tmp_path):
     assert machine_matches_binary(b, "linux-x64") is False
 
 
-def test_bundle_closure_uv_stays_internal_node_npm_ship(monkeypatch, tmp_path):
-    """Locks the semantics split: uv is pm's install machinery and never
-    ships by closure, node/npm are runtime tools and always do."""
-    from scripts.bundles.native import _bundle_package_names
-    from pm.lock import Lockfile
-    from pm.registry import get_package
+def test_runtime_roots_include_node_but_leave_npm_opt_in():
+    from pm.registry import get_package, tool_roots
 
-    lock = Lockfile(tmp_path / "lock.json")
-    for name in ("uv", "node", "npm"):
-        lock.set_pin(name, "1", {"any": {"url": "x", "sha256": "0" * 64}})
-    lock.save()
-    monkeypatch.setattr("scripts.bundles.native._lockfile", lambda: lock)
-    names = _bundle_package_names()
-    # uv stays internal (off PATH, off the default install) but ships in
-    # the bundle via the explicit whitelist — install machinery rides along.
-    assert get_package("uv").internal is True
-    assert "uv" in names  # whitelisted cargo, not closure by right
-    assert get_package("node").internal is False
-    assert get_package("npm").internal is False
-    assert "node" in names and "npm" in names
+    assert get_package("uv").internal
+    assert not get_package("node").internal
+    assert get_package("npm").optional
+    assert not get_package("npm").internal
+    assert tool_roots(["uv", "node", "npm"]) == ["node"]
 
 
 def test_arch_guard_allows_emulated_x64_on_win32_arm64(monkeypatch, tmp_path):
@@ -1051,7 +1039,7 @@ def test_store_path_dirs_include_node_npm_when_installed(tmp_path, monkeypatch):
     dirs = _store_path_dirs()
     assert any(d.endswith("node-1") for d in dirs), dirs
     assert any(d.endswith("npm-1") for d in dirs), dirs
-    # npm extends node, and node's dir also holds node's bundled npm: npm's dir must win.
+    # The explicit tool must take precedence even with older Node installs.
     npm_dir = next(i for i, d in enumerate(dirs) if d.endswith("npm-1"))
     assert npm_dir < next(i for i, d in enumerate(dirs) if d.endswith("node-1")), dirs
 

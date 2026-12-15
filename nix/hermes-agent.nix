@@ -155,7 +155,7 @@ let
 
   # Tools come from pm/lock.json, the same builds `hermes pm install`
   # provisions elsewhere. git and openssh are nixpkgs': the lock pins them for
-  # win32 only. hermesNpmLib.nodejs is the pinned node with the pinned npm.
+  # win32 only. hermesNpmLib.nodejs provides the pinned Node runtime.
   runtimeDeps = [
     hermesNpmLib.nodejs
     pmPackages.ripgrep

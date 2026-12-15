@@ -1,0 +1,8 @@
+{
+  "name": "node-gyp-build-tools",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "node-gyp": "13.2.0"
+  }
+}

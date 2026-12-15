@@ -13,7 +13,7 @@ from plugins.platforms.telegram.adapter import TelegramAdapter
 from plugins.platforms.telegram.standalone import _telegram_bot
 from plugins.platforms.telegram.telegram_network import bot_api_urls
 
-TOKEN = "123456789:AAGURFJSzXoINq_Fj_Srvuf7mpZ4XRXO6rQ"
+TOKEN = "fixture-bot:local-token"
 
 
 @pytest.mark.parametrize("base_url, expected", [

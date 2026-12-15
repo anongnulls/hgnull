@@ -324,39 +324,39 @@
     "node": {
       "artifacts": {
         "darwin-arm64": {
-          "sha256": "18830bf448fe187c650dc28c98aa8c968ed1d40b6dd032c081e70a384a1bf660",
-          "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-darwin-arm64.tar.xz"
+          "sha256": "301ba5407ac685098145d542eebcba79937595064d4b65a57a94321821c2cf1f",
+          "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.xz"
         },
         "darwin-x64": {
-          "sha256": "69316aaafb4dfcb25ac7b9a460f5c60928a37580284fde410144d0e6c8672d0f",
-          "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-darwin-x64.tar.xz"
+          "sha256": "6ea62e191315c53c3151e0e28ea4bf7c170b72872774d34f9d7176b5f411aa22",
+          "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-x64.tar.xz"
         },
         "linux-arm64": {
-          "sha256": "42aa04922591ee5d4dbc7740d452621acf28508239daa512f5ee8c47ee224fdb",
-          "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-linux-arm64.tar.xz"
+          "sha256": "9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af",
+          "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.xz"
         },
         "linux-arm64-musl": {
-          "sha256": "87d822005776f222f2964c93df055f926d80595a63442b891d3aafe1f0a1dc67",
-          "url": "https://unofficial-builds.nodejs.org/download/release/v26.12.1/node-v26.12.1-linux-arm64-musl.tar.xz"
+          "sha256": "a3369dc58f87d7bf60c98acbc7ff50ea45b2f0628719fa550e67a24c9664aa69",
+          "url": "https://unofficial-builds.nodejs.org/download/release/v26.15.0/node-v26.15.0-linux-arm64-musl.tar.xz"
         },
         "linux-x64": {
-          "sha256": "6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd",
-          "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-linux-x64.tar.xz"
+          "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
+          "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz"
         },
         "linux-x64-musl": {
-          "sha256": "5c3834652a0fb8f204e6df76be1469aa99a9d18011fb79cc85d97c822184d976",
-          "url": "https://unofficial-builds.nodejs.org/download/release/v26.12.1/node-v26.12.1-linux-x64-musl.tar.xz"
+          "sha256": "0e0ea626990e87bd17134aab71855383fff5124b383fc07fd19dfa6a52da456d",
+          "url": "https://unofficial-builds.nodejs.org/download/release/v26.15.0/node-v26.15.0-linux-x64-musl.tar.xz"
         },
         "win32-arm64": {
-          "sha256": "34567581ee63967b37afb6b7a0cc63a2d550a43d5d838adb75982d7e356f2e2c",
-          "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-win-arm64.zip"
+          "sha256": "bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b",
+          "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-arm64.zip"
         },
         "win32-x64": {
-          "sha256": "b3efd5c70cba3308ed46e7e699a9b8aac075bbc6b027fcb39c84c31acc25e2b4",
-          "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-win-x64.zip"
+          "sha256": "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53",
+          "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip"
         }
       },
-      "version": "26.12.1"
+      "version": "26.15.0"
     },
     "npm": {
       "artifacts": {
@@ -371,133 +371,133 @@
       "artifacts": {
         "darwin-arm64": [
           {
-            "sha256": "fab38e479012776fa3810313bd8c7e1fd39f883f915c111ca980112f0695515e",
-            "url": "https://registry.npmjs.org/@pnpm/exe.darwin-arm64/-/exe.darwin-arm64-12.15.0.tgz"
+            "sha256": "c58d50178a9a784386902d19a0ce879281f332bdd0771f2d7bd6042d13f52bd9",
+            "url": "https://registry.npmjs.org/@pnpm/exe.darwin-arm64/-/exe.darwin-arm64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "darwin-x64": [
           {
-            "sha256": "22ed4197d26923300ccda62b12a3d4b27ed00cd7996cde416883c6b81359eda6",
-            "url": "https://registry.npmjs.org/@pnpm/exe.darwin-x64/-/exe.darwin-x64-12.15.0.tgz"
+            "sha256": "6d546e6621e24000ba1b28f7fd1b994f09db2516a8bf5415364ae25cfc85fcdd",
+            "url": "https://registry.npmjs.org/@pnpm/exe.darwin-x64/-/exe.darwin-x64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "linux-arm64": [
           {
-            "sha256": "8117d65f28e627e949d5fc65d63342266326826a56fa374317bf13fe1166a50e",
-            "url": "https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.15.0.tgz"
+            "sha256": "a392d3421b185f5c4eb08b19a6e80db6be94152da546136fa90581878efb6943",
+            "url": "https://registry.npmjs.org/@pnpm/exe.linux-arm64/-/exe.linux-arm64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "linux-arm64-bionic": [
           {
-            "sha256": "3356eb9f4552e2299464c843447fdae01c80dde10436af046fae6b443c7c186d",
-            "url": "https://registry.npmjs.org/@pnpm/exe.android-arm64/-/exe.android-arm64-12.15.0.tgz"
+            "sha256": "f2c62d0de4e5c28cb9f30a0c07a7dfde0db2756fc88407edeb7b8a739d3e7065",
+            "url": "https://registry.npmjs.org/@pnpm/exe.android-arm64/-/exe.android-arm64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "linux-arm64-musl": [
           {
-            "sha256": "cf6d6d7a08107743ef0c768389c2935c1ffb7002b02ab00682d2ee5650e0483d",
-            "url": "https://registry.npmjs.org/@pnpm/exe.linux-arm64-musl/-/exe.linux-arm64-musl-12.15.0.tgz"
+            "sha256": "a23699500ece22d25ca648aba9965d7f1f501265b0ffe18b27fca58c67eb3dc7",
+            "url": "https://registry.npmjs.org/@pnpm/exe.linux-arm64-musl/-/exe.linux-arm64-musl-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "linux-x64": [
           {
-            "sha256": "402f7045b1e0587acb1542f18d38afbccb6babf3c7451394e6fb3d9f0160c6ca",
-            "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.15.0.tgz"
+            "sha256": "55813b04f78ed8baf7ab572cf998ab7707399a1a64cf53accb231455108d05e9",
+            "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "linux-x64-musl": [
           {
-            "sha256": "f1a7ff47e20ad534f0cea26709b9ca7cc24b15ec66151dfb915271e546ae4e08",
-            "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64-musl/-/exe.linux-x64-musl-12.15.0.tgz"
+            "sha256": "4b963d7187e4608c82466f26328bce5aefc2986e4941adc439539580cb178ab4",
+            "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64-musl/-/exe.linux-x64-musl-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "win32-arm64": [
           {
-            "sha256": "6b33bef9e52268c8d3f98fb8018a0c66e3c4d565209d6aacd4851239554f359a",
-            "url": "https://registry.npmjs.org/@pnpm/exe.win32-arm64/-/exe.win32-arm64-12.15.0.tgz"
+            "sha256": "28da5e396321a320bb70daca48df6432c296e9ea657713a0b83f2bbe20ade23a",
+            "url": "https://registry.npmjs.org/@pnpm/exe.win32-arm64/-/exe.win32-arm64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ],
         "win32-x64": [
           {
-            "sha256": "330357f1c8227b90fb016d28713b024318c60ef06ef97aa38e81394823c47556",
-            "url": "https://registry.npmjs.org/@pnpm/exe.win32-x64/-/exe.win32-x64-12.15.0.tgz"
+            "sha256": "4148d7d20c4bf26bc7a8f7f2a05a5b61c57c0438fe18057284600c20a9b851bd",
+            "url": "https://registry.npmjs.org/@pnpm/exe.win32-x64/-/exe.win32-x64-12.29.0.tgz"
           },
           {
-            "sha256": "f5173f6127cc505cdb36ec17719fe54a8511c6fd8560c7ceb4bf7c73e3b4458b",
-            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.15.0.tgz"
+            "sha256": "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6",
+            "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz"
           }
         ]
       },
-      "version": "12.15.0"
+      "version": "12.29.0"
     },
     "python": {
       "artifacts": {
         "darwin-arm64": {
-          "sha256": "226d696642a8a53d03b4d5b255b1c319b1575a6d44bd723a953c9f507755e36a",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-aarch64-apple-darwin-install_only.tar.gz"
+          "sha256": "a1dc7f402ad6c4939b080bf2d63ba9cd2b1a47d33d21402cec1f97c58a5d89f6",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-apple-darwin-install_only.tar.gz"
         },
         "darwin-x64": {
-          "sha256": "600cf336dd007e7c72318214fd0708a56c555b516964175df4a748e4ff0487a2",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-x86_64-apple-darwin-install_only.tar.gz"
+          "sha256": "067abf4b71995b7f00f86039caffad7e6cdf7589ab30d70a08aecde139b218bd",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-x86_64-apple-darwin-install_only.tar.gz"
         },
         "linux-arm64": {
-          "sha256": "847895ba727440b012207bb0192282d7e182eb991ae5c7bb5c35c6a12a99e732",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-aarch64-unknown-linux-gnu-install_only.tar.gz"
+          "sha256": "5416bb5c6e1cb853ef869b20773c46a42ae5b89c32b3d5290b2b897d908311b1",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-unknown-linux-gnu-install_only.tar.gz"
         },
         "linux-arm64-musl": {
-          "sha256": "ef171f00a80763ea5e3f547686217a1baf24cdb13905204ef8e647bfef511715",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-aarch64-unknown-linux-musl-install_only.tar.gz"
+          "sha256": "fb1d45cfb5511abfe62ba2ea3f9888bb35950d2b6bee9f257630b6282fa0ca73",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-unknown-linux-musl-install_only.tar.gz"
         },
         "linux-x64": {
-          "sha256": "dfa4c5a40c47f338f41658017be550c72247c391e6bfb1fa4da03ebc8451abdf",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-x86_64-unknown-linux-gnu-install_only.tar.gz"
+          "sha256": "f6950575f0de7fd0ef59a93842fbaa104d1261b72c5264e03ca36bd5ffb08b09",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-x86_64-unknown-linux-gnu-install_only.tar.gz"
         },
         "linux-x64-musl": {
-          "sha256": "ab192510e5ed7f219757063aedaa6f3aa73f2bfe0e8ab015eeb36bb3273fc6b0",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-x86_64-unknown-linux-musl-install_only.tar.gz"
+          "sha256": "b9716cedd3f4ccd8c27267a9d4942dfa16286e088ec9424d6fb896c64fb304a7",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-x86_64-unknown-linux-musl-install_only.tar.gz"
         },
         "win32-arm64": {
-          "sha256": "b7af5a4655fcf919f00ef9426f9737637de73062bf9953cc0c13e50e516f282a",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-aarch64-pc-windows-msvc-install_only.tar.gz"
+          "sha256": "ca97f606df150dedfc764afa338b9fef856d8e8e7a129c437a11e299f2f26305",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-pc-windows-msvc-install_only.tar.gz"
         },
         "win32-x64": {
-          "sha256": "60739023ce2d9dee1dfde665c73bc61735cd8ecc5e0277345f1dc0ba6c0fc9ba",
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-x86_64-pc-windows-msvc-install_only.tar.gz"
+          "sha256": "521fdd74ef79bf764ac0c58ab1873bfb1953b9605e6c4f6f4253122970876dfa",
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-x86_64-pc-windows-msvc-install_only.tar.gz"
         }
       },
-      "version": "3.14.9+20261021"
+      "version": "3.14.11+20261211"
     },
     "ripgrep": {
       "artifacts": {
@@ -551,39 +551,39 @@
     "uv": {
       "artifacts": {
         "darwin-arm64": {
-          "sha256": "743f85035a1996ecb350659e01cd9faea9709829be09b1b4b03c73eaf3c9cd73",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-apple-darwin.tar.gz"
+          "sha256": "fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-aarch64-apple-darwin.tar.gz"
         },
         "darwin-x64": {
-          "sha256": "b0f52b0e3945b4107d89024ea38e625683011fbfc05a0d98f9fa2d6dcee28c66",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-apple-darwin.tar.gz"
+          "sha256": "75e3ab5a3697d6dcc63c1a164d22e1737b7f3d14f81ee0a139eae6727f95def5",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-apple-darwin.tar.gz"
         },
         "linux-arm64": {
-          "sha256": "4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-unknown-linux-gnu.tar.gz"
+          "sha256": "9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-aarch64-unknown-linux-gnu.tar.gz"
         },
         "linux-arm64-musl": {
-          "sha256": "7906c79adb21c81abd559841ba76bb1d9af9d791acac7a041b2972e03ae16538",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-unknown-linux-musl.tar.gz"
+          "sha256": "eab6756903bfbaf27015064efa62cf673666824af90cae099f5ba309005fd133",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-aarch64-unknown-linux-musl.tar.gz"
         },
         "linux-x64": {
-          "sha256": "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz"
+          "sha256": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-gnu.tar.gz"
         },
         "linux-x64-musl": {
-          "sha256": "57ef9d9ccb01fb1bd998df995b0dd221b52f7d7841fbea93f2d4463bf61fb7a9",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-musl.tar.gz"
+          "sha256": "9312d81a64fc84137f4dadcd7159dbe5d646abb5d1d409a7f3c5a3ba2f6eed3b",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-musl.tar.gz"
         },
         "win32-arm64": {
-          "sha256": "09f47edf90726084a70f9426f6e3ca4f46e9bf7cbf23b1716ec64d60b055fae3",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-pc-windows-msvc.zip"
+          "sha256": "3992b7145b046670430ef0b7797c6df30072f934c944cc3cd0ef67630eef2055",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-aarch64-pc-windows-msvc.zip"
         },
         "win32-x64": {
-          "sha256": "a38b8d1902b7cfbc76b423ba1bb456f623f42064cdc72628b6075b89afd1019a",
-          "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-pc-windows-msvc.zip"
+          "sha256": "acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c",
+          "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-pc-windows-msvc.zip"
         }
       },
-      "version": "0.13.5"
+      "version": "0.13.15"
     },
     "whispercpp-cpu": {
       "artifacts": {

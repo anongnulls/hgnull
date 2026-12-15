@@ -106,8 +106,8 @@ class Package:
         failing the install, and its absence never blocks PATH activation.
     internal: tooling PM uses inside install/build steps — never on PATH
         and never selected as an application root. Dependencies and explicit
-        build requests can select it. node/npm are shipped runtime tools
-        (TUI, plugins), not install machinery.
+        build requests can select it. Node runs the TUI and npm is an
+        optional tool for plugins.
     on_path: contributes PATH dirs.
     url: template with {version} and {target} holes. override fetch_url()
         when a platform needs a completely different url.

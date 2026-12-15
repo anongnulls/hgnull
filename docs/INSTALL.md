@@ -9,10 +9,10 @@ A local build produces the Python CLI and FastAPI server (`.venv`), the Node/Ink
 ### All platforms
 - Git and Bash
 - `just` **1.59.0**
-- Python **3.14**
-- `uv` **0.13.14**
+- Python **3.14.11**
+- `uv` **0.13.15**
 - Node.js **26.15.0**
-- `pnpm` **12.26.0**
+- `pnpm` **12.29.0**
 - Network access during `just install` to fetch locked Python (`uv.lock`) and Node (`pnpm-lock.yaml`) dependencies
 
 ### macOS (14 or later)
@@ -163,7 +163,7 @@ HGNULL_APP_INSTALL_DIR="$HGNULL_APP_INSTALL_DIR" node scripts/build-macos-app.mj
 
 ## 7. Troubleshooting
 
-- **`uv sync` fails on Python version:** `uv.lock` targets Python **3.14**. Make sure Python 3.14 is installed and visible to `uv` (`uv python list`).
+- **`uv sync` fails on Python version:** `.python-version` pins Python **3.14.11**. Make sure Python 3.14.11 is installed and visible to `uv` (`uv python list`).
 - **`FAIL: Built hgnull web bundle not found at hermes_cli/web_dist/index.html`:** Run `just build` (or `pnpm build`) before running `scripts/build-macos-app.mjs` directly.
 - **`Missing runtime. Run 'just install' first.`:** `dist/hgnull.app` expects `.venv/bin/python` from `just install`.
 - **`Refusing to overwrite ...` during `just install`:** Remove the pre-existing symlink or `.app` bundle first, or choose a different target directory.

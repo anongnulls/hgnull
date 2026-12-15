@@ -10,7 +10,7 @@ You can run `hgnull` on a remote Linux or macOS machine over OpenSSH in three wa
 
 `hgnull` is built from source rather than downloaded as prebuilt binaries. Neither the CLI nor the SSH gateway connector copies installers or external binaries onto remote hosts, so install from a checkout on the remote machine first:
 
-- **Toolchain:** Git, Bash, `just` 1.59.0, Python 3.14, `uv` 0.13.14, Node.js 26.15.0, `pnpm` 12.26.0, and system `python3` available on the non-interactive SSH `$PATH`.
+- **Toolchain:** Git, Bash, `just` 1.59.0, Python 3.14.11, `uv` 0.13.15, Node.js 26.15.0, `pnpm` 12.29.0, and system `python3` available on the non-interactive SSH `$PATH`.
 - **Optional check dependencies:** GCC, `iproute2`, `util-linux`, `strace`, and unprivileged user/network namespaces on Linux; macOS 14+, Xcode Command Line Tools, and `sandbox-exec` on macOS.
 - **Authentication:** Key-based OpenSSH access (via `ssh-agent` or `~/.ssh/config`) so `BatchMode=yes` succeeds without interactive prompts.
 

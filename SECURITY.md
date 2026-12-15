@@ -36,6 +36,19 @@ Check the fingerprint above against a trusted copy obtained independently of thi
 
 The baseline tag authenticates the starting revision. Check the current commit separately before building. Stop if any check fails.
 
+## Dependency checks
+
+CI audits the pnpm workspace, the Nix native build tool and both Python lockfiles before installation. To repeat the checks locally, run these commands from the repository root with network access.
+
+```sh
+pnpm audit --audit-level=low
+(cd nix/node-gyp && npm audit --package-lock-only --audit-level=low)
+uv audit --locked
+(cd pm && uv audit --locked)
+```
+
+These checks cover known advisories for the locked dependencies. They do not inspect software bundled inside external tool distributions. The default managed Node runtime omits npm and npx. Plugins that require npm can still request the separate tool. Its bundled dependencies have their own security updates, so review them before using npm with an untrusted plugin or registry.
+
 ## Operational guidance
 
 - **Isolate experimental runs:** Point `HGNULL_HOME` to a temporary directory when testing untrusted repositories, skills, or prompts.
