@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from agent.web_search_provider import require_keyed_web_access
 from plugins.web._common import (
     SEARCH_LIMIT_CAP, BaseWebSearchProvider, document, extract_fail, http_status_detail, provider_env, run_extract,
     run_search, search_fail, search_ok, setup_schema, title_hit,
@@ -23,13 +24,13 @@ _SEARCH_PAYLOAD = {"include_raw_content": False, "include_images": False}
 
 def _tavily_request(endpoint: str, payload: dict[str, Any], *, api_key: Optional[str] = None) -> dict[str, Any]:
     """Only send authenticated requests to the configured endpoint."""
+    require_keyed_web_access("tavily")
     if api_key is None:
         api_key = provider_env("TAVILY_API_KEY")
     if not api_key or not api_key.strip():
         raise ValueError("Set TAVILY_API_KEY to use Tavily search and extraction.")
     base_url = provider_env("TAVILY_BASE_URL") or "https://api.tavily.com"
     url = f"{base_url}/{endpoint.lstrip('/')}"
-    logger.info("Tavily %s request to %s", endpoint, url)
     response = httpx.post(url, json=payload, timeout=60, headers={"Authorization": f"Bearer {api_key}"})
     if response.status_code >= 400:
         raise ValueError(http_status_detail(response))

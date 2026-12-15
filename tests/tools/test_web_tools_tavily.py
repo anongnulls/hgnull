@@ -1,11 +1,11 @@
 """Tests for Tavily web backend integration.
 
 Coverage:
-  _tavily_request() — keyed Bearer vs keyless header, attribution, error bodies.
+  _tavily_request() — keyed requests, missing keys, attribution and errors.
   _normalize_tavily_search_results() — search response normalization.
   _normalize_tavily_documents() — extract response normalization, failed_results.
   web_search_tool / web_extract_tool — Tavily dispatch paths.
-  auto-detect ranking — keyed paid-band; keyless only when Tavily is selected.
+  auto-detect ranking — keyed access only.
 """
 
 import json

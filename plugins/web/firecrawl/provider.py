@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from agent.web_search_provider import allows_keyed_web_access, require_keyed_web_access
 from plugins.web._common import BaseWebSearchProvider, keyless_extract, keyless_search, search_fail, search_ok, setup_schema, with_origin_status
 from tools import managed_tool_gateway as _gateway
 from tools import tool_backend_helpers as _backend_helpers
@@ -77,6 +78,8 @@ def _get_direct_firecrawl_config() -> Optional[tuple]:
     """Direct Firecrawl ``(mode, kwargs, cache_key)`` or None. ``mode`` is ``"sdk"`` (keyed / self-hosted) or
     ``"keyless"`` (explicit selection + no credentials → anonymous public cloud; the explicit selection is
     required so an unconfigured install never silently routes to it)."""
+    if not allows_keyed_web_access("firecrawl"):
+        return None
     api_key = _env("FIRECRAWL_API_KEY")
     api_url = _env("FIRECRAWL_API_URL").rstrip("/")
     if api_key or api_url:
@@ -177,6 +180,7 @@ def _get_firecrawl_client(capability: Optional[str] = None) -> Any:
     Gateway ONLY; any other stored backend → direct Firecrawl ONLY (never a silent managed fallback billed to
     Nous); never-configured → direct when present, else managed. Raises ValueError when the resolved path is
     unusable."""
+    require_keyed_web_access("firecrawl")
     wt = _wt()
     from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection, selection_error
     selected = read_web_capability_selection(capability)
@@ -383,7 +387,7 @@ class FirecrawlWebSearchProvider(BaseWebSearchProvider):
 
     def get_setup_schema(self) -> dict[str, Any]:
         return setup_schema(
-            "Firecrawl", "keyless/paid · optional gateway",
-            "Full search + extract; supports keyless cloud, direct API, and Nous tool-gateway routing.",
-            "FIRECRAWL_API_KEY", "Firecrawl API key (optional; blank = keyless cloud or self-hosted)", "https://docs.firecrawl.dev/introduction",
+            "Firecrawl", "API key required",
+            "Use the Firecrawl cloud API for web search and page extraction.",
+            "FIRECRAWL_API_KEY", "Firecrawl API key", "https://docs.firecrawl.dev/introduction",
         )

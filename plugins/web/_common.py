@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import httpx
 
-from agent.web_search_provider import WebSearchProvider
+from agent.web_search_provider import WebSearchProvider, allows_keyed_web_access, require_keyed_web_access
 
 SEARCH_LIMIT_CAP = 20  # every vendor here caps max_results at 20 server-side
 
@@ -26,6 +26,7 @@ def provider_env(name: str) -> str:
 
 
 def use_keyless(name: str, api_key: str) -> bool:
+    require_keyed_web_access(name)
     from plugins.web.keyless_mcp import use_keyless as _use_keyless
     return _use_keyless(name, api_key)
 
@@ -292,7 +293,7 @@ class BaseWebSearchProvider(WebSearchProvider):
     display_name = property(lambda self: self.DISPLAY_NAME)
 
     def is_available(self) -> bool:
-        return bool(provider_env(self.KEY_ENV))
+        return bool(provider_env(self.KEY_ENV)) and allows_keyed_web_access(self.NAME)
 
     def is_keyless_available(self) -> bool:
         from plugins.web.keyless_mcp import keyless_enabled, provider_tier
@@ -311,7 +312,6 @@ def setup_schema(name: str, badge: str, tag: str, key_env: str = "", prompt: str
     return {"name": name, "badge": badge, "tag": tag, "env_vars": env_vars, **extra}
 
 
-def keyless_variant_schema(display: str, key_env: str, key_url: str, *, free_tag: str, paid_tag: str) -> dict[str, Any]:
-    """Picker entry for a keyless-ring vendor with a paid variant."""
-    paid = setup_schema(f"{display} · Paid (API key)", "paid", paid_tag, key_env, f"{display} API key", key_url, web_tier="paid")
-    return setup_schema(f"{display} · Free (keyless)", "free · no key", free_tag, web_tier="free", variants=[paid])
+def keyed_provider_schema(display: str, key_env: str, key_url: str, *, tag: str) -> dict[str, Any]:
+    """Only offer the direct keyed path in this build."""
+    return setup_schema(display, "API key required", tag, key_env, f"{display} API key", key_url, web_tier="paid")

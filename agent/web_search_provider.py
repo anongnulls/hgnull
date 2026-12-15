@@ -21,6 +21,28 @@ from typing import Any, Dict, List
 from agent.provider_base import ProviderBase
 
 
+def allows_keyed_web_access(name: str, web: dict | None = None) -> bool:
+    """A legacy free-only choice never authorizes switching to a paid API key."""
+    if web is None:
+        try:
+            from hermes_cli.config import load_config
+
+            web = load_config().get("web", {})
+        except Exception:
+            return False
+    if not isinstance(web, dict):
+        return False
+    tiers = web.get("provider_tier", {})
+    if not isinstance(tiers, dict):
+        return False
+    return str(tiers.get(name, "")).strip().lower() in {"", "auto", "paid"}
+
+
+def require_keyed_web_access(name: str) -> None:
+    if not allows_keyed_web_access(name):
+        raise ValueError(f"Keyed requests disabled for {name}. Check web.provider_tier.{name} in your profile.")
+
+
 def get_provider_env(name: str) -> str:
     """Config-aware env lookup (``os.environ`` first, then ``~/.hgnull/.env``) so
     credentials set through the config layer are visible in gateway sessions /

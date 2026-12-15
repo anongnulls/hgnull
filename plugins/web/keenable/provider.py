@@ -1,8 +1,4 @@
-"""Keenable (https://keenable.ai) web search + fetch — keyless-ring member.
-
-Env: ``KEENABLE_API_KEY`` (optional; keyless free tier works without it).
-Config: ``web.provider_tier.keenable: free|paid`` pins the tier (unset = auto).
-"""
+"""Keenable web search and fetch. This build has no bundled endpoint."""
 
 from __future__ import annotations
 
@@ -13,7 +9,7 @@ from agent.ssl_verify import requests_verify
 
 from plugins.web._common import (
     SEARCH_LIMIT_CAP, BaseWebSearchProvider, document, http_status_detail, keenable_origin_error, keyless_extract, keyless_search,
-    keyless_variant_schema, page_error, provider_env, run_extract, run_search, search_fail, search_ok, use_keyless, web_hit,
+    keyed_provider_schema, page_error, provider_env, run_extract, run_search, search_fail, search_ok, use_keyless, web_hit,
 )
 
 logger = logging.getLogger(__name__)
@@ -22,15 +18,14 @@ _KEENABLE_API_URL = ""
 
 
 def _keenable_headers(api_key: str) -> dict[str, str]:
-    # The keyless tier structurally requires an app-identifier header; no user identifiers are sent.
-    headers = {"X-Keenable-Title": "hermes-agent"}
+    headers = {}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     return headers
 
 
 class KeenableWebSearchProvider(BaseWebSearchProvider):
-    """Keenable search + extract provider (keyed or keyless)."""
+    """Keenable search and extraction."""
 
     NAME = "keenable"
     DISPLAY_NAME = "Keenable"
@@ -91,8 +86,7 @@ class KeenableWebSearchProvider(BaseWebSearchProvider):
         return run_extract("Keenable", logger, urls, _body, verbatim_value_error=False)
 
     def get_setup_schema(self) -> dict[str, Any]:
-        return keyless_variant_schema(
+        return keyed_provider_schema(
             "Keenable", "KEENABLE_API_KEY", "https://keenable.ai",
-            free_tag="Independent web index for AI apps — fast search + page fetch on Keenable's anonymous free tier.",
-            paid_tag="Independent web index for AI apps. Keyed access with higher limits and guaranteed service.",
+            tag="Web search and page extraction.",
         )

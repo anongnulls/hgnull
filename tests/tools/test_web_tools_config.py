@@ -959,10 +959,11 @@ class TestSiblingProvidersEnvResolution:
         ) as mock_post:
             from plugins.web.keenable.provider import KeenableWebSearchProvider
 
-            KeenableWebSearchProvider().search("q", limit=2)
+            with patch("plugins.web.keenable.provider._KEENABLE_API_URL", "https://example.invalid"):
+                KeenableWebSearchProvider().search("q", limit=2)
             headers = mock_post.call_args.kwargs["headers"]
             assert headers["Authorization"] == "Bearer kn-from-dotenv"
-            assert headers["X-Keenable-Title"] == "hermes-agent"
+            assert "X-Keenable-Title" not in headers
 
     def test_tavily_request_reads_key_via_get_env_value(self, monkeypatch):
         """Keyed Tavily must Bearer-auth with a key that lives only in .env."""

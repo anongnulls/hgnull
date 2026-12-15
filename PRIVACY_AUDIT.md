@@ -21,6 +21,8 @@ Local CLI and TUI sessions show up to eight HTTP response hosts per dispatched t
 
 External first-party CLIs (such as Claude Code or Codex) manage their own sign-in, metering, and telemetry according to their provider policies.
 
+Tavily sends search queries or extraction URLs and a bearer key to `api.tavily.com` or your configured `TAVILY_BASE_URL`. Only use an override you trust with the key. Selecting Tavily without a key leaves it unavailable. The upstream anonymous search and extraction pool is disabled. A legacy free-only choice under `web.provider_tier` blocks keyed calls to that vendor, including Tavily, Exa, Parallel and Firecrawl.
+
 ## Harness, MCP, and ambient credential isolation
 
 [agent/isolation.py](agent/isolation.py) and [hermes_constants.py](hermes_constants.py) isolate spawned provider harnesses, local stdio MCP servers, and credential resolution inside `HGNULL_HOME`:

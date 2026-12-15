@@ -386,7 +386,7 @@ class TestResolutionOrder:
         assert keyless_mcp._ring_order("keenable")[0] == "keenable"
 
     def test_tavily_is_not_a_ring_member(self):
-        """Tavily is opt-in keyless; zero-config rotation must not include it."""
+        """Tavily requires an API key and must stay outside the anonymous pool."""
         from plugins.web import keyless_mcp
 
         assert "tavily" not in keyless_mcp._KEYLESS_RING

@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 
 from plugins.web._common import (
     SEARCH_LIMIT_CAP, BaseWebSearchProvider, cached_sdk_client, document, keyless_extract, keyless_search,
-    keyless_variant_schema, provider_env, run_extract_async, run_search, search_ok, use_keyless, vendor_error_entry, web_hit,
+    keyed_provider_schema, provider_env, run_extract_async, run_search, search_ok, use_keyless, vendor_error_entry, web_hit,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,8 +83,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
         return await run_extract_async("Parallel", logger, urls, _body, sdk=True)
 
     def get_setup_schema(self) -> dict[str, Any]:
-        return keyless_variant_schema(
+        return keyed_provider_schema(
             "Parallel", "PARALLEL_API_KEY", "https://parallel.ai",
-            free_tag="Objective-tuned search + page extraction on Parallel's anonymous free tier. Rate-limited under burst load.",
-            paid_tag="Objective-tuned search + parallel page extraction via the Parallel SDK. Unthrottled, guaranteed service.",
+            tag="Web search and page extraction.",
         )

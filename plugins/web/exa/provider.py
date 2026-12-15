@@ -10,7 +10,7 @@ import logging
 from typing import Any, Dict, List
 
 from plugins.web._common import (
-    BaseWebSearchProvider, cached_sdk_client, document, exa_crawl_status, keyless_extract, keyless_search, keyless_variant_schema,
+    BaseWebSearchProvider, cached_sdk_client, document, exa_crawl_status, keyless_extract, keyless_search, keyed_provider_schema,
     provider_env, run_extract, run_search, search_ok, use_keyless, vendor_error_entry, web_hit,
 )
 
@@ -22,9 +22,7 @@ _MISSING_KEY = "EXA_API_KEY environment variable not set. Get your API key at ht
 def _get_exa_client() -> Any:
     def _factory(api_key: str) -> Any:
         from exa_py import Exa  # deliberately lazy
-        client = Exa(api_key=api_key)
-        client.headers["x-exa-integration"] = "hermes-agent"
-        return client
+        return Exa(api_key=api_key)
 
     return cached_sdk_client("_exa_client", "EXA_API_KEY", _MISSING_KEY, "exa", _factory)
 
@@ -72,8 +70,7 @@ class ExaWebSearchProvider(BaseWebSearchProvider):
         return run_extract("Exa", logger, urls, _body, sdk=True)
 
     def get_setup_schema(self) -> dict[str, Any]:
-        return keyless_variant_schema(
+        return keyed_provider_schema(
             "Exa", "EXA_API_KEY", "https://exa.ai",
-            free_tag="Semantic + neural web search with content extraction on Exa's anonymous free tier. Rate-limited under burst load.",
-            paid_tag="Semantic + neural web search with content extraction via the Exa SDK. Unthrottled, guaranteed service.",
+            tag="Web search and page extraction.",
         )

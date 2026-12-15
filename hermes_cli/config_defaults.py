@@ -383,19 +383,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "extract_backend": "",   # per-capability override for web_extract (e.g. "native")
         # per-page char budget for web_extract; larger pages truncate, full text kept in cache/web
         "extract_char_limit": 15000,
-        # Keyless free-tier ring: with NO web backend configured or keyed, web_search/web_extract
-        # rotate round-robin across exa, parallel, firecrawl, keenable public free tiers, failing
-        # over on rate limits. Never pre-empts a configured/keyed backend. false = disable.
+        # Legacy settings retained for profiles imported from upstream.
+        # Anonymous web search and extraction through the shared pool are disabled.
         "keyless_fallback": False,
-        # One-shot rescue: when the chosen/keyed backend fails a call, THAT call retries once on the
-        # keyless ring; the next call tries the chosen backend again (no sticky failover). Off when
-        # keyless_fallback is false.
         "keyless_rescue": False,
-        # Per-vendor tier for vendors with both a keyless free endpoint and a keyed paid path (exa,
-        # parallel, firecrawl, keenable; tavily is opt-in keyless via `hermes tools`, not a ring
-        # member). Set by the `hermes tools` picker. "free" = always anonymous endpoint even with a
-        # key; "paid" = always keyed (missing key = error; vendor excluded from the ring); unset =
-        # keyed when the key is present, else the ring.
+        # A legacy "free" selection blocks keyed requests to that provider.
+        # Tavily requires a key and has no anonymous mode.
         "provider_tier": {},
         # TTL caching for web_search + web_extract: repeat searches (same query + provider) within
         # the TTL come from an in-process memo; repeat extracts from the cache/web store. Concurrent
@@ -2803,8 +2796,7 @@ OPTIONAL_ENV_VARS = OptionalEnvVars({
         "Explicit Nous Subscriber access token for tool-gateway requests (optional; otherwise "
         "read from the hgnull auth store)", "Tool-gateway user token", None, advanced=True),
     "TAVILY_API_KEY": _tool(
-        "Tavily API key for AI-native web search and extract (optional — keyless works when "
-        "Tavily is selected)", "Tavily API key", "https://app.tavily.com/home",
+        "Required for Tavily web search and extraction.", "Tavily API key", "https://app.tavily.com/home",
         tools=["web_search", "web_extract"]),
     "PERPLEXITY_API_KEY": _tool(
         "Perplexity API key for the Search API web backend (ranked results + query-relevant page "

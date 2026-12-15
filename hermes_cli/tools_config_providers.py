@@ -388,16 +388,12 @@ def _web_backend_active(provider: dict, config: dict) -> bool:
     backend = provider.get("web_backend")
     if not (backend and backend in _web_serving_backends(config) and _web_tier_matches(provider, config)):
         return False
-    # Rows sharing one backend name (cloud "Firecrawl" vs the "Firecrawl Self-Hosted" setup row) differ only in
-    # the env var they configure, and the one whose var is set is what serves the call. A setup row needs its
-    # var; the registry row also stays active keyless (explicit ``firecrawl`` with no key = anonymous cloud)
-    # unless a sibling setup row's var is set instead.
-    from hermes_cli.tools_config import TOOL_CATEGORIES, _provider_env_ready
-    if not provider.get("env_vars") or _provider_env_ready(provider):
-        return True
-    return bool(provider.get("web_search_plugin_name")) and not any(
-        row.get("web_backend") == backend and row.get("env_vars") and _provider_env_ready(row)
-        for row in TOOL_CATEGORIES["web"]["providers"])
+    from agent.web_search_provider import allows_keyed_web_access
+    from hermes_cli.tools_config import _provider_env_ready
+
+    if not allows_keyed_web_access(backend, config.get("web", {})):
+        return False
+    return not provider.get("env_vars") or _provider_env_ready(provider)
 
 
 # Managed-row marker -> (config section, key) the pick writes, in check order.

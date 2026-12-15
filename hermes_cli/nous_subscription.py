@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Iterable, Optional, Set
 
+from agent.web_search_provider import allows_keyed_web_access
 from hermes_cli.config import get_env_value, load_config
 from hermes_cli.nous_account import (
     NousPortalAccountInfo, format_nous_portal_entitlement_message, get_nous_portal_account_info,
@@ -264,15 +265,15 @@ def _web_feature(web_cfg: dict[str, object], tool_enabled: bool, managed: bool, 
     if backend == "nous" or web_gw:
         backend = "firecrawl"
     # Direct readiness per vendor; a stored managed selection suppresses direct credentials.
-    # Keyless Tavily is opt-in: selecting it writes web.backend (or a per-capability override).
     direct = {
         "exa": _any_env("EXA_API_KEY") and not web_gw,
         "firecrawl": direct_firecrawl,
         "parallel": _any_env("PARALLEL_API_KEY") and not web_gw,
-        "tavily": (_any_env("TAVILY_API_KEY") or "tavily" in {backend, search_backend, extract_backend}) and not web_gw,
+        "tavily": bool((get_env_value("TAVILY_API_KEY") or "").strip()) and not web_gw,
         "perplexity": _any_env("PERPLEXITY_API_KEY") and not web_gw,
         "searxng": _any_env("SEARXNG_URL"),
     }
+    direct = {name: ready and allows_keyed_web_access(name, web_cfg) for name, ready in direct.items()}
     web_managed = managed and (
         (backend == "firecrawl" and not direct_firecrawl) or "nous" in {search_backend, extract_backend})
     active = web_managed or direct.get(backend) or direct.get(search_backend) or (extract_backend in ("tavily", "perplexity") and direct[extract_backend])
