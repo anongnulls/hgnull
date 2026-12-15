@@ -53,6 +53,8 @@ The managed Node runtime omits npm and npx by default. Plugins can request npm s
 
 After updating the checkout and rebuilding, run `hgnull pm install chromium` if you use the managed browser. This refreshes Chrome for Testing even when the Playwright directory name stays the same. If you configured `browser.executable_path`, update that browser separately.
 
+If you use the optional managed GitHub CLI, run `hgnull pm install gh` after rebuilding. The 2.107.0 release updates the bundled Go runtime and dependencies. Its `golang.org/x/net` 0.63.0 still matches [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052). A version match alone does not establish whether the CLI uses the affected code.
+
 ## Operational guidance
 
 - **Isolate experimental runs:** Point `HGNULL_HOME` to a temporary directory when testing untrusted repositories, skills, or prompts.

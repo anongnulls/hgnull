@@ -84,3 +84,21 @@ def test_remove_downloads_refuses_traversal_sha(tmp_path):
     with pytest.raises(ValueError, match="malformed artifact sha256"):
         _remove_downloads(Store(store_root), [{"sha256": f"../../{decoy.name}"}])
     assert decoy.is_dir()
+
+
+def test_managed_gh_release_covers_all_supported_targets():
+    from pm.packages import Gh
+    from pm.paths import lockfile_path
+
+    package = Gh()
+    lock = Lockfile(lockfile_path())
+    version = lock.version(package.name)
+    assert version and tuple(map(int, version.split("."))) >= (2, 107, 0)
+    targets = {"darwin-arm64", "darwin-x64", "win32-arm64", "win32-x64",
+               "linux-arm64", "linux-x64", "linux-arm64-musl", "linux-x64-musl"}
+    assert set(lock.pinned_artifacts(package.name)) == targets
+    for target in targets:
+        artifact, = lock.artifacts(package.name, target)
+        assert artifact["url"] == package.fetch_url(version, target)
+        if target.endswith("-musl"):
+            assert [artifact] == lock.artifacts(package.name, target.removesuffix("-musl"))
