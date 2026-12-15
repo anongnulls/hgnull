@@ -8,6 +8,7 @@ English identifiers; only labels/descriptions are translated."""
 
 from __future__ import annotations
 
+from hermes_cli.output_privacy import display_text
 from agent.i18n import t
 
 _RULE = "─" * 41
@@ -956,7 +957,7 @@ class CLIBillingMixin:
             print(f"  {t('cli.billing.session_logged_out')}")
         elif code in _CHARGE_ERROR_KEYS or exc.code == "remote_spending_disabled":
             # Fixed copy by `error`; the gate's dual error/code payload may carry it in `.code` only.
-            print(f"  {t(_CHARGE_ERROR_KEYS.get(code) or _CHARGE_ERROR_KEYS['cli_billing_disabled'])}")
+            print(display_text(f"  {t(_CHARGE_ERROR_KEYS.get(code) or _CHARGE_ERROR_KEYS['cli_billing_disabled'])}"))
         elif code == "monthly_cap_exceeded":
             remaining = (exc.payload or {}).get("remainingUsd")
             if remaining is not None:

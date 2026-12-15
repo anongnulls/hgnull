@@ -15,6 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
+from hermes_cli.output_privacy import display_endpoint
+from utils.safe_diagnostics import safe_detail
 from hermes_constants import get_hermes_home
 from hermes_cli.debug_redaction import redact_debug_support_text
 from utils import atomic_json_write
@@ -437,7 +439,7 @@ def run_debug_share(args):
     try:
         result = build_debug_share(log_lines=log_lines, expiry=expiry, redact=redact)
     except RuntimeError as exc:
-        print(f"\nUpload failed: {redact_debug_support_text(exc)}", file=sys.stderr)
+        print(f"\nUpload failed: {safe_detail(exc)}", file=sys.stderr)
         print("\nRun `hgnull debug share --local` to print the report instead.\n")
         sys.exit(1)
     label_width = max(len(k) for k in result.urls)
@@ -515,9 +517,9 @@ def _run_debug_share_nous(args, *, log_lines: int, redact: bool) -> None:
     except Exception as exc:
         from pm.network import edge_block
 
-        error = redact_debug_support_text(exc)
+        error = safe_detail(exc)
         cause = edge_block(exc) or "The Nous diagnostics service may be unavailable or not yet provisioned"
-        print(f"\nNous upload failed: {error}\n\n{cause}.\n"
+        print(f"\nNous upload failed: {error}\n\n{safe_detail(cause)}.\n"
               "Run `hgnull debug share --local` to print the report instead, "
               "or `hgnull debug share` to upload to a public paste service.\n", file=sys.stderr)
         sys.exit(1)
@@ -541,17 +543,17 @@ def run_debug_delete(args):
     for url in urls:
         try:
             if delete_paste(url):
-                print(f"  ✓ Deleted: {url}")
+                print(f"  ✓ Deleted: {display_endpoint(url)}")
             else:
                 print(
                     "  ✗ Failed to delete: "
-                    f"{redact_debug_support_text(url)} (unexpected response)"
+                    f"{display_endpoint(url)} (unexpected response)"
                 )
         except ValueError as exc:
-            print(f"  ✗ {redact_debug_support_text(exc)}")
+            print(f"  ✗ {safe_detail(exc)}")
         except Exception as exc:
-            safe_url = redact_debug_support_text(url)
-            print(f"  ✗ Could not delete {safe_url}: {redact_debug_support_text(exc)}")
+            safe_url = display_endpoint(url)
+            print(f"  ✗ Could not delete {safe_url}: {safe_detail(exc)}")
 
 
 def run_debug(args):

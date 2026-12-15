@@ -653,8 +653,12 @@ class _RedirectingPeer(BaseHTTPRequestHandler):
     redirect_target: str = ""
 
     def do_GET(self):
+        location = type(self).redirect_target + self.path
+        if "\r" in location or "\n" in location:
+            self.send_error(400)
+            return
         self.send_response(302)
-        self.send_header("Location", type(self).redirect_target + self.path)
+        self.send_header("Location", location)
         self.end_headers()
 
     def log_message(self, *args):

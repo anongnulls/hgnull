@@ -164,7 +164,7 @@ def rasterize_svg_data_url(url: str) -> Optional[str]:
     rasterizer is available. Request-path callers decide the fallback (Responses backends 400 on
     SVG source, so the caller must never forward the SVG itself)."""
     import base64
-    from contextlib import suppress
+    from tempfile import TemporaryDirectory
     from urllib.parse import unquote
     header, _, payload = url.partition(",")
     try:
@@ -173,17 +173,14 @@ def rasterize_svg_data_url(url: str) -> Optional[str]:
         return None
     from tools.vision_tools import _secure_cache_dir, _write_private_bytes
     out_dir = _secure_cache_dir("cache/vision", "temp_vision_images")
-    stem = out_dir / f"inline_{uuid.uuid4()}"
-    svg_path, png_path = stem.with_suffix(".svg"), stem.with_suffix(".png")
-    try:
-        svg_path.write_bytes(raw)
+    # External converters may use their own umask when creating the PNG.
+    # Keep both the input and the result in a per-call private directory.
+    with TemporaryDirectory(dir=out_dir, prefix="inline_") as scratch:
+        svg_path, png_path = Path(scratch) / "image.svg", Path(scratch) / "image.png"
+        _write_private_bytes(svg_path, raw)
         if not _rasterize_svg_to_png(svg_path, png_path):
             return None
         return "data:image/png;base64," + base64.b64encode(png_path.read_bytes()).decode("ascii")
-    finally:
-        for path in (svg_path, png_path):
-            with suppress(OSError):
-                path.unlink()
 
 
 def _normalize_to_supported_image(

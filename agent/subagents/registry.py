@@ -7,6 +7,8 @@ import json
 import threading
 import time
 from typing import Any, Dict, List, Optional
+
+from utils.safe_diagnostics import safe_detail
 from agent.interrupt_compat import request_hard_interrupt
 from tools.registry import tool_error
 
@@ -143,7 +145,7 @@ def interrupt_subagent(subagent_id: str) -> bool:
     try:
         return bool(request_hard_interrupt(agent, f"Interrupted via TUI ({subagent_id})"))
     except Exception as exc:
-        logger.debug("interrupt_subagent(%s) failed: %s", subagent_id, exc)
+        logger.debug("interrupt_subagent(%s) failed: %s", safe_detail(subagent_id), type(exc).__name__)
         return False
 
 def _subagent_transport_matches(record, transport) -> bool:
@@ -195,7 +197,7 @@ def steer_subagent(
         try:
             return bool(agent.steer(text))
         except Exception as exc:
-            logger.debug("steer_subagent(%s) failed: %s", subagent_id, exc)
+            logger.debug("steer_subagent(%s) failed: %s", safe_detail(subagent_id), type(exc).__name__)
             return False
 
 def _capture_gateway_steer_authority(owner_session_id: Optional[str]) -> tuple[Any, Any]:

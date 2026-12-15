@@ -13,6 +13,7 @@ best-effort: ledger failures must never block a send; callers wrap every call in
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -230,7 +231,10 @@ def _owner_alive(pid: Any, started_at: Any) -> bool:
 def compute_obligation_id(session_key: str, message_ref: str, content: str) -> str:
     """Stable id: same turn + same content re-records idempotently, while distinct threads/topics on one
     chat never collide (session_key carries platform/chat/thread; ``message_ref`` = inbound message id)."""
-    return hashlib.sha256(f"{session_key}|{message_ref}|{content}".encode("utf-8", "replace")).hexdigest()[:24]
+    # Encode field boundaries unambiguously. This is a persistent message ID,
+    # independent of per-process keys, not a credential verifier.
+    payload = json.dumps([session_key, message_ref, content], separators=(",", ":")).encode("ascii")
+    return hashlib.blake2b(payload, digest_size=12, person=b"delivery-id-v1").hexdigest()
 
 
 def record_obligation(*, obligation_id: str, session_key: str, platform: str, chat_id: str,

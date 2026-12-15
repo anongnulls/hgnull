@@ -24,6 +24,8 @@ Run standalone for manual probes: ``python -m tests.fakes.fake_llm_provider 8765
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import json
 import threading
 import time
@@ -500,7 +502,7 @@ def write_hermes_home(
         + extra_config,
         encoding="utf-8",
     )
-    (home / ".env").write_text(f"OPENAI_API_KEY={api_key}\n", encoding="utf-8")
+    write_fixture(home / ".env", f"OPENAI_API_KEY={api_key}\n")
     return home
 
 

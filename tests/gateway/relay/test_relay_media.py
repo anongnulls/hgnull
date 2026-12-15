@@ -15,6 +15,8 @@ Covers:
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import asyncio
 import http.client
 from pathlib import Path
@@ -537,8 +539,8 @@ async def test_rehost_on_another_origin_names_both_origins_once(monkeypatch, cap
         c._warn_foreign_rehost("https://[::1/relay/media/x")  # urlsplit refuses it; no raise
     hints = [r.getMessage() for r in caplog.records if "PUBLIC_BASE_URL" in r.getMessage()]
     assert len(hints) == 2
-    assert "https://pilot.example" in hints[0] and "https://relay.example/team-a" in hints[0]
-    assert "http://pilot.example" in hints[1]
+    assert mentions_host(hints[0], "https://pilot.example") and mentions_host(hints[0], "https://relay.example/team-a")
+    assert mentions_host(hints[1], "http://pilot.example")
 
 
 @pytest.mark.asyncio

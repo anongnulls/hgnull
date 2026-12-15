@@ -75,9 +75,9 @@ def test_system_unit_reads_watchdog_from_target_home(tmp_path, monkeypatch, uid_
 def test_system_unit_writes_nothing_into_the_service_users_home(tmp_path, monkeypatch):
     """A system unit reads the service user's config without backing it up through their
     ``backups/config`` (here a symlink to another directory) or creating their home skeleton."""
-    caller_home = tmp_path / "root" / ".hermes"
+    caller_home = tmp_path / "root" / ".hgnull"
     account = tmp_path / "account"
-    target_home = account / ".hermes"
+    target_home = account / ".hgnull"
     elsewhere = tmp_path / "elsewhere"
     caller_home.mkdir(parents=True)
     (target_home / "backups").mkdir(parents=True)
@@ -191,7 +191,7 @@ def test_another_accounts_watchdog_read_writes_nothing_there_in_a_fresh_process(
     In a fresh CLI process nothing the reader imports may read config there: a cold ``gateway.platforms``
     import runs plugin discovery and ``load_config``, which back config.yaml up through ``backups/config`` and
     build the home skeleton as the invoking account. This test's own process has those modules loaded already."""
-    home, elsewhere = tmp_path / "account" / ".hermes", tmp_path / "elsewhere"
+    home, elsewhere = tmp_path / "account" / ".hgnull", tmp_path / "elsewhere"
     (home / "backups").mkdir(parents=True)
     elsewhere.mkdir()
     (home / "config.yaml").write_text("gateway: {systemd_watchdog_seconds: 52}\nrequire_mention: true\n", encoding="utf-8")

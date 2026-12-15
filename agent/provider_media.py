@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import base64
 import datetime
+import os
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urljoin
@@ -32,7 +34,7 @@ def cache_dir(kind: str) -> Path:
     """Return ``$HGNULL_HOME/cache/<kind>/``, creating parents as needed."""
     from hermes_constants import get_hermes_home
     path = get_hermes_home() / "cache" / kind
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
 
 
@@ -42,10 +44,24 @@ def cache_path(kind: str, prefix: str, extension: str) -> Path:
     return cache_dir(kind) / f"{prefix}_{ts}_{short}.{extension}"
 
 
+@contextmanager
+def _new_output(path: Path):
+    # Preserve the generated binary exactly, but never overwrite an existing
+    # file or follow a pre-placed symlink, even with a permissive umask.
+    handle = open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
+    try:
+        with handle:
+            yield handle
+    except BaseException:
+        _unlink_quiet(path)
+        raise
+
+
 def save_bytes(kind: str, raw: bytes, *, prefix: str, extension: str) -> Path:
     """Write raw bytes to the cache and return the absolute path."""
     path = cache_path(kind, prefix, extension)
-    path.write_bytes(raw)
+    with _new_output(path) as output:
+        output.write(raw)
     return path
 
 
@@ -120,14 +136,12 @@ def save_url(
                     )
                 path = cache_path(kind, prefix, extension)
                 bytes_written = 0
-                with path.open("wb") as fh:
+                with _new_output(path) as fh:
                     for chunk in response.iter_bytes(chunk_size=chunk_size):
                         if not chunk:
                             continue
                         bytes_written += len(chunk)
                         if bytes_written > max_bytes:
-                            fh.close()
-                            _unlink_quiet(path)
                             raise ValueError(
                                 f"{label} at {url} exceeds {max_bytes // (1024 * 1024)}MB cap; refusing to cache."
                             )

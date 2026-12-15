@@ -6,6 +6,9 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional
+
+from agent.diagnostics import endpoint_label
+from utils.safe_diagnostics import safe_detail
 from utils import base_url_hostname, is_truthy_value
 from hermes_cli.config import resolve_turn_limit
 from hermes_cli.fallback_config import scoped_fallback_chain
@@ -335,16 +338,16 @@ def _resolve_child_credential_pool(
             if not effective_base_url or _pool_serves_endpoint(parent_pool, effective_provider, effective_base_url):
                 return parent_pool
             logger.debug("Parent %s pool has no entry for child endpoint %s; not sharing it",
-                         effective_provider, effective_base_url)
+                         safe_detail(effective_provider), endpoint_label(effective_base_url))
         pool = _loaded_pool(effective_provider)
         if pool is not None and effective_base_url and not _pool_serves_endpoint(pool, effective_provider, effective_base_url):
             return None  # child keeps its fixed credential
         return pool
     except Exception as exc:
         if effective_provider == "custom":
-            logger.debug("Could not resolve custom credential pool for child endpoint '%s': %s", effective_base_url, exc)
+            logger.debug("Could not resolve custom credential pool for child endpoint '%s': %s", endpoint_label(effective_base_url), type(exc).__name__)
         else:
-            logger.debug("Could not load credential pool for child provider '%s': %s", effective_provider, exc)
+            logger.debug("Could not load credential pool for child provider '%s': %s", safe_detail(effective_provider), type(exc).__name__)
     return None
 
 def _merge_request_overrides(runtime_overrides, explicit_overrides):

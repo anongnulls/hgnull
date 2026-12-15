@@ -671,7 +671,7 @@ def _live_lines(text: str) -> list[str]:
     fence_len = 0
     carry = 0
     for line in text.split("\n"):
-        m = re.match(r"^(?:\s|>\s?)*(`{3,}|~{3,})", line)
+        m = re.match(r"^[\s>]*(`{3,}|~{3,})", line)
         if in_fence:
             if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len:
                 in_fence = False

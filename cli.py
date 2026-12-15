@@ -1079,14 +1079,14 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
         # it). Prefer the LIVE agent's key: the constructor seeds self.api_key from env before
         # provider resolution, so on non-OpenAI providers it can be another vendor's key.
         from agent.credential_source import credential_label
+        from utils.safe_diagnostics import safe_detail
 
-        display_key = self.api_key
-        if self.agent is not None and getattr(self.agent, "api_key", None):
-            display_key = self.agent.api_key
+        agent_key = getattr(self.agent, "api_key", None)
+        display_key = agent_key or self.api_key
         if label := credential_label(display_key):
             api_key_display = label
         elif isinstance(display_key, str) and len(display_key) > 12:
-            api_key_display = f"{display_key[:8]}...{display_key[-4:]}"
+            api_key_display = "configured (agent)" if agent_key else "configured (CLI)"
         else:
             api_key_display = _t("cli.config.api_key_not_set")
 
@@ -1103,7 +1103,7 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
         sections = (
             ("cli.config.section_model", (
                 ("cli.config.label_model", self.model),
-                ("cli.config.label_base_url", self.base_url),
+                ("cli.config.label_base_url", safe_detail(self.base_url)),
                 ("cli.config.label_api_key", api_key_display))),
             ("cli.config.section_terminal", (
                 ("cli.config.label_environment", terminal_env),

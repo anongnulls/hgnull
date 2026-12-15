@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import NoReturn, Optional
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.urllib_security import open_tls_or_loopback_url, require_tls_or_loopback
 
 
@@ -104,7 +105,7 @@ def _post_enroll(
 
 def _fail(*lines: str) -> NoReturn:
     for line in lines:
-        print(line)
+        print(display_text(line))
     sys.exit(1)
 
 
@@ -207,7 +208,7 @@ def cmd_gateway_enroll(args) -> None:
     print()
     print(f"  Wrote to {get_env_path()}:")
     for key, value in to_write.items():
-        shown = "<hidden>" if key in ("GATEWAY_RELAY_SECRET", "GATEWAY_RELAY_DELIVERY_KEY") else value
+        shown = "<hidden>" if key in ("GATEWAY_RELAY_SECRET", "GATEWAY_RELAY_DELIVERY_KEY") else display_text(value)
         print(f"    {key}={shown}")
     print()
     # GATEWAY_RELAY_URL / GATEWAY_RELAY_WAKE_URL are process-global deployment stamps

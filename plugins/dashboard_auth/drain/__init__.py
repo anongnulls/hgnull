@@ -152,6 +152,4 @@ def register(ctx) -> None:
         register_token_route(DRAIN_ROUTE_PATH)
     except Exception as exc:
         logger.warning("dashboard-auth-drain: could not register token route %s: %s", DRAIN_ROUTE_PATH, exc)
-    logger.info(
-        "dashboard-auth-drain: registered drain service-credential provider (scope=%s, route=%s)",
-        kwargs["scope"], DRAIN_ROUTE_PATH)
+    logger.info("dashboard-auth-drain: registered drain service-credential provider")

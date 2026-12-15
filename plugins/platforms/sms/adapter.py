@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
-import hmac
 import logging
 import re
 import urllib.parse
@@ -25,7 +23,7 @@ from gateway.platforms.base import gateway_trust_env, BasePlatformAdapter, SendR
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.platforms.helpers import MessageDeduplicator, redact_phone, send_chunks, strip_markdown
 from gateway.platforms._shared import (
-    env_is_connected as _env_is_connected, get_scoped_secret as _get_scoped_secret, secrets_match, send_error
+    env_is_connected as _env_is_connected, get_scoped_secret as _get_scoped_secret, send_error
 )
 from gateway.platforms.send_targets import StandaloneSendPolicy
 
@@ -144,9 +142,7 @@ class SmsAdapter(BasePlatformAdapter):
         self._http_session = _new_session(trust_env=gateway_trust_env())
         self._running = True
         if self._runner is not None:
-            logger.info(
-                "[sms] Twilio webhook server listening on %s:%d, from: %s",
-                self._webhook_host, self._webhook_port, redact_phone(self._from_number))
+            logger.info("[sms] Twilio webhook listener started")
         self._wire_plugin_handlers(None)
         return True
 
@@ -210,10 +206,26 @@ class SmsAdapter(BasePlatformAdapter):
     def _check_signature(self, url: str, post_params: dict, signature: str) -> bool:
         if not self._auth_token:  # an empty HMAC key is public: fail closed rather than verify against it
             return False
-        data_to_sign = url + "".join(key + post_params[key] for key in sorted(post_params.keys()))
-        mac = hmac.new(self._auth_token.encode("utf-8"), data_to_sign.encode("utf-8"), hashlib.sha1)
-        computed = base64.b64encode(mac.digest()).decode("utf-8")
-        return secrets_match(signature, computed)
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes, hmac
+
+        # Twilio specifies HMAC-SHA1 for this wire signature. Verify the raw
+        # authentication tag directly and reject non-canonical encodings.
+        try:
+            tag = base64.b64decode(signature, validate=True)
+        except (ValueError, TypeError):
+            return False
+        algorithm = hashes.SHA1()
+        if len(tag) != algorithm.digest_size or base64.b64encode(tag).decode("ascii") != signature:
+            return False
+        data_to_sign = url + "".join(key + post_params[key] for key in sorted(post_params))
+        verifier = hmac.HMAC(self._auth_token.encode("utf-8"), algorithm)
+        verifier.update(data_to_sign.encode("utf-8"))
+        try:
+            verifier.verify(tag)
+        except InvalidSignature:
+            return False
+        return True
 
     @staticmethod
     def _port_variant_url(url: str) -> str | None:

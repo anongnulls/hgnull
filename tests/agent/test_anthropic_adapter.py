@@ -193,6 +193,7 @@ class TestResolveAnthropicToken:
         raise AssertionError("should not be called when API key is present")
 
     def test_prefers_api_key_over_subscription_token(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-mykey")
         monkeypatch.setenv("ANTHROPIC_TOKEN", "sk-ant-oat01-mytoken")
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -209,6 +210,7 @@ class TestResolveAnthropicToken:
         assert resolve_anthropic_token() is None
 
     def test_falls_back_to_api_key_when_no_oauth_sources_exist(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant...ykey")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -218,6 +220,7 @@ class TestResolveAnthropicToken:
     def test_api_key_wins_over_auto_discovered_claude_code_credentials(
         self, monkeypatch, tmp_path
     ):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant...ykey")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -235,6 +238,7 @@ class TestResolveAnthropicToken:
         assert resolve_anthropic_token() == "sk-ant...ykey"
 
     def test_api_key_path_does_not_read_auto_discovered_credentials(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant...ykey")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -282,6 +286,7 @@ class TestResolveAnthropicToken:
         assert resolve_anthropic_token() == "pool-oauth-token"
 
     def test_api_key_wins_over_anthropic_credential_pool_oauth(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant...ykey")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
@@ -302,6 +307,7 @@ class TestResolveAnthropicToken:
         resolver (None.strip() would escape the helper's try/excepts and take
         down the whole resolver incl. the ANTHROPIC_API_KEY fallback). It should
         be skipped and the api-key fallback (source #3) should win."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant...ykey")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)

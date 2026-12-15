@@ -1,5 +1,7 @@
 """Tests for agent.redact -- secret masking in logs and output."""
 
+from tests.fixture_security import mentions_host
+
 import ast
 import logging
 import time
@@ -603,7 +605,7 @@ class TestApiKeyHeaders:
         text = 'curl -H "x-api-key: sk-local-VERYsecret-999888" https://api.example.com'
         result = redact_sensitive_text(text)
         assert "VERYsecret" not in result
-        assert "https://api.example.com" in result
+        assert mentions_host(result, "https://api.example.com")
 
     def test_api_key_header_masked(self):
         text = "api-key: anotherOpaqueSecret1234567"
@@ -677,7 +679,7 @@ class TestRedactingFormatter:
         )
         result = formatter.format(record)
         assert "abc123def456" not in result
-        assert "sk-pro" in result
+        assert "sk-...***" in result and "jkl012" not in result
 
 
 class TestPrintenvSimulation:
@@ -1111,7 +1113,7 @@ class TestXaiToken:
     def test_bare_token_masked(self):
         result = redact_sensitive_text(f"using key {self.KEY}", force=True)
         assert self.KEY not in result
-        assert "xai-AB" in result
+        assert "xai-...***" in result and "xai-AB" not in result
 
 
     def test_too_short_not_masked(self):
@@ -1555,7 +1557,7 @@ class TestFireworksToken:
     def test_bare_token_masked(self):
         result = redact_sensitive_text(f"fireworks error: key {self.KEY}", force=True)
         assert self.KEY not in result
-        assert "fw_AA" in result
+        assert "fw_...***" in result and "fw_AA" not in result
 
 
     def test_too_short_not_masked(self):
@@ -1708,7 +1710,7 @@ class TestRedactForEgress:
         from agent.redact import redact_for_egress
         out = redact_for_egress("curl -H 'Authorization: Bearer opaque0123456789abcdef' https://x.example")
         assert "opaque0123456789abcdef" not in out
-        assert "https://x.example" in out
+        assert mentions_host(out, "https://x.example")
 
     def test_bearer_sweep_masks_real_tokens_not_the_english_word(self):
         from agent.redact import redact_for_egress

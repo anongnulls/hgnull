@@ -21,6 +21,7 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any, Callable, Dict, FrozenSet, Optional
 from urllib.parse import parse_qs, urlparse
+from utils.safe_diagnostics import safe_detail
 from agent.deadline import poll_until
 from hermes_cli.auth_constants import (
     AuthError, DEFAULT_NOUS_PORTAL_URL, DEVICE_AUTH_POLL_INTERVAL_CAP_SECONDS,
@@ -305,7 +306,7 @@ def _resolve_verify(
         if not os.path.isfile(ca_path):
             logger.warning(
                 "CA bundle path does not exist: %s — falling back to default certificates",
-                ca_path)
+                safe_detail(ca_path))
             return _default_verify()
         return ssl.create_default_context(cafile=ca_path)
     return _default_verify()
@@ -354,6 +355,24 @@ def _print_device_code_instructions(
     Callers decide *whether* to open (remote-session / graphical-browser gating differs per
     provider); *failure_dash* keeps each provider's historical hint wording.
     """
+    # Only the public verification link and the human-readable pairing code are
+    # intended for display. Never accept credentials or terminal control characters.
+    from agent.redact import _SENSITIVE_QUERY_PARAMS, _canonical_url_param_name
+
+    parsed = urlparse(verification_url)
+    # Some device flows prefill the same user code in the URL.
+    sensitive = (_canonical_url_param_name(name) in _SENSITIVE_QUERY_PARAMS
+                 and not (name == "code" and values == [user_code])
+                 for part in (parsed.query, parsed.fragment)
+                 for name, values in parse_qs(part).items())
+    if (parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username is not None
+            or not verification_url.isprintable() or "\\" in verification_url
+            or any(sensitive)
+            or (parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"))):
+        raise ValueError("Invalid device verification URL")
+    if not (1 <= len(user_code) <= 64 and user_code.isascii()
+            and all(c.isalnum() or c in "-_ " for c in user_code)):
+        raise ValueError("Invalid pairing code")
     print()
     print("To continue:")
     print(f"  1. Open: {verification_url}")

@@ -35,7 +35,7 @@ def command_in_flight(guard) -> bool:
 
 async def dispatch_active_session_command(adapter, event, session_key: str, cmd: str) -> None:
     """Reply, then cancel + drain if accepted; refused, the owner's turn and held input stay."""
-    logger.debug("[%s] Command '/%s' bypassing active-session guard for %s", adapter.name, cmd, session_key)
+    logger.debug("Command bypassing active-session guard")
     current_guard = adapter._active_sessions.get(session_key)
     command_guard = adapter._active_sessions[session_key] = asyncio.Event()
     _replaced_guard[command_guard] = current_guard

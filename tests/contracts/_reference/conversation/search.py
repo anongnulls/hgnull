@@ -80,7 +80,12 @@ def sanitize_query(query: str) -> str:
     text = re.sub(r"(^|\s)\*", r"\1", text)
     text = re.sub(r"(?i)^(AND|OR|NOT)\b\s*", "", text.strip())
     text = re.sub(r"(?i)\s+(AND|OR|NOT)\s*$", "", text.strip())
-    text = re.sub(r"\b(\w+(?:[._-]\w+)+)\b", r'"\1"', text)
+    # Underscore is both a word character and a separator. Scan each token once.
+    def quote_compound(match: re.Match[str]) -> str:
+        token = match.group()
+        return f'"{token}"' if any(c in "._-" for c in token[1:-1]) else token
+
+    text = re.sub(r"\b\w+(?:[.-]\w+)*\b", quote_compound, text)
     for index, quoted in enumerate(held):
         text = text.replace(f"\x00Q{index}\x00", quoted)
     return text.strip()

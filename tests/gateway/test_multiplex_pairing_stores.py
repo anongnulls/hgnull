@@ -132,9 +132,8 @@ class _ExplodingScope(dict):
 
 def test_allowlist_env_read_never_borrows_on_scope_failure(tmp_path, monkeypatch):
     """A bound-scope allowlist read that fails must propagate -- never borrow the
-    default profile's ``os.environ`` value. The unscoped path under multiplex keeps
-    the deliberate env read (launch profile's own value, the "Slack pattern").
-    Single-profile deployments keep the legacy ``os.environ`` read.
+    default profile's ``os.environ`` value. Legacy environment reads require
+    explicit opt-in under both single- and multi-profile operation.
     """
     import os
 
@@ -149,7 +148,9 @@ def test_allowlist_env_read_never_borrows_on_scope_failure(tmp_path, monkeypatch
     was_active = ss.is_multiplex_active()
     ss.set_multiplex_active(True)
     try:
-        # Deliberate: unscoped under multiplex is the launch profile's own env.
+        monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+        assert not pairing._read_allowlist_env("DISCORD_ALLOWED_USERS")
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         assert pairing._read_allowlist_env("DISCORD_ALLOWED_USERS") == "default-admin"
 
         # Defect arm: a bound scope that errors must propagate, not borrow.
@@ -162,7 +163,10 @@ def test_allowlist_env_read_never_borrows_on_scope_failure(tmp_path, monkeypatch
     finally:
         ss.set_multiplex_active(was_active)
 
-    # Control: unscoped single-profile reads still see the process env.
+    # Single-profile gateways have the same opt-in boundary.
+    monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH")
+    assert not pairing._read_allowlist_env("DISCORD_ALLOWED_USERS")
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     assert pairing._read_allowlist_env("DISCORD_ALLOWED_USERS") == "default-admin"
 
 

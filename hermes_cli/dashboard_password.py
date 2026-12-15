@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 from typing import Callable, NoReturn, Optional
 
+from hermes_cli.output_privacy import display_text
+
 #: The environment names the provider prefers over ``dashboard.basic_auth`` (``basic._settings``).
 SHADOWING_ENV = ("HGNULL_DASHBOARD_BASIC_AUTH_USERNAME", "HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD",
                  "HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD_HASH")
@@ -74,7 +76,7 @@ def store_basic_auth(username: str, password: str, *, on_reenabled: Optional[Cal
 
 
 def _refuse(message: str) -> NoReturn:
-    print(f"✗ {message}; nothing was changed.", file=sys.stderr)
+    print(display_text(f"✗ {message}; nothing was changed."), file=sys.stderr)
     raise SystemExit(EXIT_INVALID)
 
 
@@ -402,7 +404,7 @@ def cmd_dashboard_password(args, *, command_name: str = "dashboard") -> int:
     refusal = (_case_variant_refusal([get_env_path(), project_env]) or _shadow_refusal() or _multiline_refusal()
                or _managed_config_refusal(username) or _checkout_refusal(project_env))
     if refusal:
-        print(f"✗ {refusal}; nothing was changed.", file=sys.stderr)
+        print(display_text(f"✗ {refusal}; nothing was changed."), file=sys.stderr)
         return 1
     inherited = _inherited_shadows()
     reenabled: list[bool] = []

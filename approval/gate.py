@@ -11,7 +11,7 @@ Leaves read facade-owned state (``_lock``, queues, denial breaker) back through 
 call time; sibling-defined names are imported from their defining module.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import importlib
 import logging
@@ -924,7 +924,7 @@ class _GateSpec:
     transport_denied: str     # {breaker}
     cli_timeout: str          # {breaker}
     cli_denied: str           # {description}{breaker}
-    smart_log: str            # {command}{description}{session_key}
+    smart_log: str
 
 
 # The only answers that count as consent. The gate used to be a deny-list — it refused "deny",
@@ -991,8 +991,9 @@ _COMMAND_GATE = _GateSpec(
     cli_timeout="BLOCKED: Command timed out without user response." + _STOP_COMMAND
                 + " Silence is not consent.{breaker}",
     cli_denied="BLOCKED: User denied this command." + _STOP_COMMAND + "{breaker}",
-    smart_log="Smart approval: auto-approved '{command}' ({description})",
+    smart_log="Smart approval: auto-approved command",
 )
+_BROWSER_GATE = replace(_COMMAND_GATE, redact_cli=True)
 _EXECUTE_CODE_GATE = _GateSpec(
     noun="code", transport=True, user_approved=True, redact_cli=True, pending_keys=True,
     notify_failed="BLOCKED: Failed to send execute_code approval request to user. Do NOT retry.",
@@ -1010,7 +1011,7 @@ _EXECUTE_CODE_GATE = _GateSpec(
         "BLOCKED: User denied execute_code script execution (matched "
         "'{description}'). Do NOT retry — the user has explicitly rejected it.{breaker}"
     ),
-    smart_log="Smart approval: auto-approved execute_code for session {session_key}",
+    smart_log="Smart approval: auto-approved execute_code",
 )
 # Plugin-escalated tool calls / protected writes: no transport, no breaker,
 # no user_approved marker (parity with the historical gate).
@@ -1045,7 +1046,7 @@ def _smart_gate(spec: _GateSpec, command: str, description: str, pattern_key: st
     verdict = _smart_verdict(command, description, pattern_key, pattern_keys, session_key)
     if verdict == "approve":
         _reset_denials(session_key)
-        logger.debug(spec.smart_log.format(command=command[:60], description=description, session_key=session_key))
+        logger.debug(spec.smart_log)
         return {"approved": True, "message": None, "smart_approved": True, "description": description}, False
     if verdict != "deny":
         return None, False
@@ -1372,7 +1373,7 @@ def _user_deny_block(command: str) -> dict | None:
     deny_pattern = _match_user_deny_rule(command)
     if deny_pattern is None:
         return None
-    logger.warning("User deny rule %r blocked command: %s", deny_pattern, command[:200])
+    logger.warning("User deny rule blocked command")
     return _user_deny_block_result(deny_pattern)
 
 
@@ -1388,16 +1389,16 @@ def _floor_block(command: str, *, sudo_guard: bool = False) -> dict | None:
 
     is_hardline, hardline_desc = detect_hardline_command(command)
     if is_hardline:
-        logger.warning("Hardline block: %s (command: %s)", hardline_desc, command[:200])
+        logger.warning("Hardline block: command denied")
         return _hardline_block_result(hardline_desc, command)
     runtime_target = command_deletes_runtime(command)
     if runtime_target:
-        logger.warning("Runtime self-delete block: %s (command: %s)", runtime_target, command[:200])
+        logger.warning("Runtime self-delete guard blocked command")
         return _hardline_block_result(f"recursive/any delete of {runtime_target}", command)
     if sudo_guard:
         is_sudo_guess, sudo_guess_desc = _check_sudo_stdin_guard(command)
         if is_sudo_guess:
-            logger.warning("Sudo stdin guard block: %s (command: %s)", sudo_guess_desc, command[:200])
+            logger.warning("Sudo stdin guard blocked command")
             return _sudo_stdin_block_result(sudo_guess_desc)
     return _user_deny_block(command)
 
@@ -1556,7 +1557,8 @@ def _is_local_viewer_turn() -> bool:
             and _gateway_notify_cb(get_current_session_key()) is not None)
 
 
-def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = False) -> dict:
+def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = False, *,
+                             browser_actions: bool = False) -> dict:
     """Approve an execute_code script before its child process is spawned.
 
     The script can call ``subprocess``/``os.system``/``ctypes`` directly, none of which pass
@@ -1569,8 +1571,12 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     to require approval). See #30882. When several unattended contexts are active, any
     deny blocks; an earlier approve does not waive a later one (#156677).
     """
-    pattern_key = "execute_code"
-    description = _EXECUTE_CODE_DESCRIPTION
+    # Browser automation shares the execution policy but never grants permission
+    # to run Python, even if the user chooses session or permanent approval.
+    pattern_key = "browser_exec" if browser_actions else "execute_code"
+    description = ("Browser actions can inspect and interact with pages in the selected session"
+                   if browser_actions else _EXECUTE_CODE_DESCRIPTION)
+    gate = _BROWSER_GATE if browser_actions else _EXECUTE_CODE_GATE
 
     # Isolated backends already sandbox the child.
     if _should_skip_container_guards(env_type, has_host_access=has_host_access):
@@ -1590,9 +1596,10 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
         [ctx for ctx in _unattended_contexts() if not (ctx.name == "unattended" and is_ask)])
     if denial is not None:
         return _denied(
-            "BLOCKED: execute_code runs arbitrary local Python (including "
-            "subprocess calls that bypass shell-string approval checks). " + denial.exec_tail,
-            pattern_key=pattern_key, description=description, outcome="blocked", noun="code",
+            ("BLOCKED: Browser actions require approval. " if browser_actions else
+             "BLOCKED: execute_code runs arbitrary local Python (including "
+             "subprocess calls that bypass shell-string approval checks). ") + denial.exec_tail,
+            pattern_key=pattern_key, description=description, outcome="blocked", noun=gate.noun,
         )
     if contexts:
         return _approved()
@@ -1610,7 +1617,7 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
 
     session_key = get_current_session_key()
     # Built only past the early-return gates so common paths don't copy a potentially-large script into this string.
-    command = f"execute_code <<'PY'\n{code}\nPY"
+    command = f"browser_exec\n{code}" if browser_actions else f"execute_code <<'PY'\n{code}\nPY"
 
     # Without this, "Approve session" / "Always" choices are stored but never
     # consulted, so every execute_code call re-prompts (#39275).
@@ -1622,11 +1629,12 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     # display; the raw code is what gets assessed and run.
     from agent.redact import redact_approval_display
     return _human_decision(
-        _EXECUTE_CODE_GATE, command=command, description=description, pattern_key=pattern_key,
+        gate, command=command, description=description, pattern_key=pattern_key,
         pattern_keys=[pattern_key], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
         smart=approval_mode == "smart",
-        pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(code)}\n```",
+        pending_body=lambda: (f"**Browser actions**\n```\n{redact_approval_display(code)}\n```" if browser_actions
+                              else f"**Code:**\n```python\n{redact_approval_display(code)}\n```"),
     )
 
 

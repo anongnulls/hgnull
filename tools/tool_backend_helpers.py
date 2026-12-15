@@ -206,7 +206,7 @@ def resolve_provider_secret(env_var: str, provider_id: str, config_value: str = 
         ):
             return resolve_provider_secret(key_env, "", env_getter=env_getter)
     except Exception as exc:
-        logger.debug("Could not read %s credential pool for %s: %s", provider_id, env_var, exc)
+        logger.debug("Could not read credential pool: %s", type(exc).__name__)
     return ""
 
 

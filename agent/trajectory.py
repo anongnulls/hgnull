@@ -7,7 +7,8 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List
 
-from agent.redact import redact_sensitive_text
+from agent.redact import redact_for_egress
+from utils.private_output import open_private_text
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +25,9 @@ def _redact_text(text: str) -> str:
             body = json.dumps(_redact_json(json.loads(m.group(3))), ensure_ascii=False)
         except json.JSONDecodeError:
             continue  # not JSON: the text pass below covers it
-        parts += [redact_sensitive_text(text[pos:m.start()], force=True), m.group(1), body, m.group(4)]
+        parts += [redact_for_egress(text[pos:m.start()], urls=True), m.group(1), body, m.group(4)]
         pos = m.end()
-    parts.append(redact_sensitive_text(text[pos:], force=True))
+    parts.append(redact_for_egress(text[pos:], urls=True))
     return "".join(parts)
 
 
@@ -49,7 +50,7 @@ def _redact_field(key: Any, value: str) -> str:
     if cleaned != value:
         return cleaned
     try:
-        return json.loads(redact_sensitive_text(json.dumps({key: value}, ensure_ascii=False), force=True))[key]
+        return json.loads(redact_for_egress(json.dumps({key: value}, ensure_ascii=False), urls=True))[key]
     except (ValueError, KeyError):
         return "***"
 
@@ -98,9 +99,9 @@ def save_trajectory(trajectory: list[dict[str, Any]], model: str, completed: boo
     try:
         # Trajectories are durable files and may contain tool arguments or user text.  Apply the
         # central redactor at this persistence boundary regardless of the display/config toggle.
-        safe_entry = redact_trajectory_value(entry)
+        safe_entry = _redact_json(entry)
         line = json.dumps(safe_entry, ensure_ascii=False) + "\n"  # serialize before taking the lock
-        with open(filename, "a", encoding="utf-8") as f:
+        with open_private_text(filename) as f:
             # Gateway sessions and batch workers append to the SAME default file; without an
             # exclusive lock around write+flush, entries larger than one write() interleave and the
             # JSONL stops parsing (#12684).

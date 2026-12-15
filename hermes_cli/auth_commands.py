@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from pm import install_hint
+from hermes_cli.output_privacy import display_text
 from hermes_cli.cli_output import line_input
 
 import math
@@ -381,7 +382,7 @@ def _add_nous_oauth_credential(args, provider: str) -> PooledCredential:
         settle_after_upgrade(creds)  # a config left on the free tier's route moves to the account
         shown_label = entry.label if entry is not None else label_from_token(
             creds.get("access_token", ""), f"{provider}-oauth-1")
-        print(f'{what} {provider} OAuth {"device-code " if what == "Saved" else ""}credentials: "{shown_label}"')
+        print(display_text(f'{what} {provider} OAuth {"device-code " if what == "Saved" else ""}credentials: "{shown_label}"'))
         for line in (line for view in handoff for line in result_lines(view)):
             print(f"  {line}")
         return entry
@@ -462,7 +463,7 @@ def _add_api_key_credential(args, provider: str, pool) -> PooledCredential:
         provider=provider, id=uuid.uuid4().hex[:6], label=label, auth_type=AUTH_TYPE_API_KEY,
         priority=0, source=SOURCE_MANUAL, access_token=token, base_url=_provider_base_url(provider))
     entry = pool.add_entry(entry)
-    print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')
+    print(display_text(f'Added {provider} credential #{len(pool.entries())}: "{label}"'))
     return entry
 
 
@@ -656,7 +657,7 @@ def _print_external_login_notice() -> None:
 def _print_oauth_heal_notices() -> None:
     """Tell the user when load_pool() just consolidated a forked OAuth grant."""
     for note in auth_mod.consume_oauth_heal_notices():
-        print(f"note: {note}")
+        print(display_text(f"note: {note}"))
 
 
 def auth_remove_command(args) -> None:
@@ -900,7 +901,7 @@ def _print_bedrock_status() -> None:
         region = resolve_bedrock_region()
         print("bedrock (AWS SDK credential chain):")
         print(f"  Auth: {resolve_aws_auth_env_var() or 'unknown'}")
-        print(f"  Region: {region}")
+        print(display_text(f"  Region: {region}"))
         try:
             import boto3
             arn = boto3.client("sts", region_name=region).get_caller_identity().get("Arn", "unknown")
@@ -998,7 +999,7 @@ def _interactive_add() -> None:
 
     auth_type = "api_key"
     if provider in _OAUTH_CAPABLE_PROVIDERS:
-        print(f"\n{provider} supports both API keys and OAuth login.")
+        print(display_text(f"\n{provider} supports both API keys and OAuth login."))
         print("  1. API key (paste a key from the provider dashboard)")
         print("  2. OAuth login (authenticate via browser)")
         type_choice = _ask("Type [1/2]: ")
@@ -1019,7 +1020,7 @@ def _interactive_remove() -> None:
     provider = _pick_provider("Provider to remove credential from", prefer_stored_pool=True)
     pool = load_pool(provider)
     if not pool.has_credentials():
-        print(f"No credentials for {provider}.")
+        print(display_text(f"No credentials for {provider}."))
         return
     for i, e in enumerate(pool.entries(), 1):
         print(f"  #{i}  {e.label:25s} {e.auth_type:10s} {e.source}{_format_exhausted_status(e)} [id:{e.id}]")
@@ -1044,7 +1045,7 @@ def _interactive_strategy() -> None:
     current = get_pool_strategy(provider)
     strategies = list(_STRATEGY_DESCRIPTIONS)
 
-    print(f"\nCurrent strategy for {provider}: {current}")
+    print(display_text(f"\nCurrent strategy for {provider}: {current}"))
     print()
     for i, s in enumerate(strategies, 1):
         print(f"  {i}. {s:15s} — {_STRATEGY_DESCRIPTIONS[s]}{' ←' if s == current else ''}")
@@ -1064,7 +1065,7 @@ def _interactive_strategy() -> None:
     pool_strategies[provider] = strategy
     cfg["credential_pool_strategies"] = pool_strategies
     save_config(cfg)
-    print(f"Set {provider} strategy to: {strategy}")
+    print(display_text(f"Set {provider} strategy to: {strategy}"))
 
 
 def auth_upgrade_command(args) -> None:

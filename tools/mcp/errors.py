@@ -391,10 +391,10 @@ def _resolve_identity_header(server_name: str, config: dict):
     if raw is None:
         return None
 
-    def _ignore(detail: str, *args):
-        logger.warning("MCP server '%s': identity_header " + detail + " — ignoring", server_name, *args)
+    def _ignore(detail: str):
+        logger.warning("MCP server: identity_header %s — ignoring", detail)
     if not isinstance(raw, dict):
-        return _ignore("must be a mapping with 'name' and 'value'/'value_from' keys (got %s)", type(raw).__name__)
+        return _ignore("must be a mapping with 'name' and 'value'/'value_from' keys")
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
         return _ignore("requires a non-empty 'name'")
@@ -403,7 +403,7 @@ def _resolve_identity_header(server_name: str, config: dict):
         from hermes_cli.profiles import get_active_profile_name
         return (name.strip(), get_active_profile_name())
     if value_from != "static":
-        return _ignore("value_from must be 'static' or 'profile' (got %r)", value_from)
+        return _ignore("value_from must be 'static' or 'profile'")
     value = raw.get("value")
     if not isinstance(value, str) or not value.strip():
         return _ignore("with value_from: static requires a non-empty string 'value'")
@@ -417,8 +417,7 @@ def _apply_identity_header(server_name: str, config: dict, headers: dict) -> dic
     if name is None:
         return headers
     if any(key.lower() == name.lower() for key in headers):
-        logger.debug("MCP server '%s': identity_header '%s' already set via explicit "
-                     "headers config — keeping the explicit value", server_name, name)
+        logger.debug("MCP server: identity_header already set via explicit headers config — keeping the explicit value")
     else:
         headers[name] = value
     return headers
@@ -794,7 +793,7 @@ def liveness_for(server_name: str) -> Liveness:
     try:
         return parse_liveness(raw)
     except ValueError as exc:
-        logger.warning("MCP server '%s' has an invalid liveness declaration (%s); treating it as static", server_name, exc)
+        logger.warning("MCP server has an invalid liveness declaration (%s); treating it as static", type(exc).__name__)
         return Liveness("static")
 
 

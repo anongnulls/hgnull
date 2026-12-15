@@ -363,8 +363,7 @@ def _aiohttp_socks_connector(proxy_url: str):
         return ProxyConnector.from_url(proxy_url, rdns=True)
     except ImportError:
         if proxy_url.lower().startswith("socks"):
-            logger.warning("aiohttp_socks not installed — SOCKS proxy %s ignored. "
-                           "Use an HTTP proxy instead.", safe_proxy_url_for_log(proxy_url))
+            logger.warning("aiohttp_socks not installed — SOCKS proxy ignored. Use an HTTP proxy instead.")
         return None
 
 
@@ -853,6 +852,8 @@ def _resolve_path(path: Path, *, strict: bool = False, expand: bool = False) -> 
     """``path[.expanduser()].resolve(strict)`` or None when it fails (OSError / RuntimeError /
     ValueError — embedded NUL, symlink loop, undeterminable home, missing file under ``strict``)."""
     try:
+        if ".." in path.parts or (expand and path.parts and path.parts[0].startswith("~") and path.parts[0] != "~"):
+            return None
         return (path.expanduser() if expand else path).resolve(strict=strict)
     except (OSError, RuntimeError, ValueError):
         return None
@@ -961,10 +962,9 @@ def _warn_unresolved_docker_media(candidate: Path, session_key: str, reason: str
     """
     if quiet or not _docker_env_active():
         return
-    logger.warning("Docker MEDIA path %s did not resolve to a host sandbox file (%s%s); "
-                   "the producing container's sandbox directory may not exist yet or "
-                   "was pruned", _log_safe_path(str(candidate)), reason,
-                   f", session_key={session_key}" if session_key else "")
+    logger.warning(
+        "Docker MEDIA path did not resolve to a host sandbox file (%s); sandbox directory may be absent or pruned",
+        reason)
 
 
 def _translate_docker_container_media_path(
@@ -1013,6 +1013,8 @@ def validate_media_delivery_path(
     or freshly produced within the recency window. Symlinks are resolved before any check."""
     from tools.context import host_feature_enabled
     if not host_feature_enabled("media_delivery") or not (candidate := _normalize_media_tag_path(path)):
+        return None
+    if candidate.startswith("~") and not candidate.startswith(("~/", "~" + os.sep)):
         return None
     try:
         expanded = Path(os.path.expanduser(candidate))
@@ -1065,7 +1067,7 @@ def _validated_delivery_path(raw_path, session_key: str, label: str,
         # Say WHY: a path that does not exist on the host is the common case (a model hallucinated or
         # a sandbox path failed to translate) and is not a security rejection.
         reason = "not found on this host" if not _existing_regular_file(raw) else "denied by the delivery policy"
-        logger.warning("Skipping %s (%s): %s", label, reason, _log_safe_path(raw))
+        logger.warning("Skipping %s (%s)", label, reason)
         if dropped is not None:
             dropped.append({"path": raw, "reason": reason})
     return safe_path
@@ -2862,10 +2864,10 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         self, method: str, kind: str, path: str, chat_id: str, caption: Optional[str],
         reply_to: Optional[str], metadata: Optional[dict[str, Any]], *, file_name: Optional[str] = None,
     ) -> SendResult:
-        """Shared default for send_voice/send_video/send_document/send_image_file. The local path is
-        logged but NEVER echoed into chat (host layout leak); only the caller's ``file_name`` is
+        """Shared default for send_voice/send_video/send_document/send_image_file. Keep local paths
+        out of logs and chat; only the caller's ``file_name`` is
         shown."""
-        logger.warning("[%s] %s fallback: native %s send unavailable for %s", self.name, method, kind, path)
+        logger.warning("Native send unavailable, using fallback")
         text = _media_failure_text(kind, file_name)
         return await self.emit_media_warning(chat_id, text, caption=caption, reply_to=reply_to, metadata=metadata,
                                              shown_metadata=metadata)
@@ -3378,7 +3380,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         if not text:
             return
         if log_cmd is not None:
-            logger.info("[%s] Sending command '/%s' response (%d chars) to %s", self.name, log_cmd, len(text), event.source.chat_id)
+            logger.info("Sending command response (%d chars)", len(text))
         result = await self._send_with_retry(chat_id=event.source.chat_id, content=text, reply_to=_reply_anchor_for_event(event), metadata=_mark_notify_metadata(thread_meta))
         if eph_ttl > 0 and result.success and result.message_id:
             self._schedule_ephemeral_delete(event.source.chat_id, result.message_id, eph_ttl)
@@ -3864,11 +3866,10 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 if cmd and is_interrupt_then_dispatch(cmd):
                     await self._dispatch_active_session_command(event, session_key, cmd)
                 else:
-                    logger.debug("[%s] Command '/%s' bypassing active-session guard for %s",
-                                 self.name, cmd, session_key)
+                    logger.debug("Command bypassing active-session guard")
                     await self._dispatch_inline_reply(event)
             except Exception as e:
-                logger.error("[%s] Command '/%s' dispatch failed: %s", self.name, cmd, e, exc_info=True)
+                logger.error("Command dispatch failed (%s)", type(e).__name__)
             return
         # Clarify bypass: while blocked on clarify_tool the next message must reach the
         # text-intercept so numeric/exact/"Other" answers resolve it and unblock the agent.

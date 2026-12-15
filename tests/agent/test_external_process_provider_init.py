@@ -1,5 +1,7 @@
 """External-process profiles receive their resolved ACP launch details at client construction."""
 
+from tests.fixture_security import https_host
+
 from types import SimpleNamespace
 
 
@@ -22,7 +24,7 @@ def _routing_agent(provider: str, base_url: str) -> SimpleNamespace:
     return SimpleNamespace(
         provider=provider, base_url=base_url, model="gpt-5.4", api_mode="chat_completions",
         _get_transport=lambda: None, _is_azure_openai_url=lambda: False, _is_openrouter_url=lambda: False,
-        _is_direct_openai_url=lambda: base_url.startswith("https://api.openai.com"),
+        _is_direct_openai_url=lambda: https_host(base_url, "api.openai.com"),
         _provider_model_requires_responses_api=lambda model, provider=None: False, _transport_cache={})
 
 

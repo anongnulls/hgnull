@@ -10,6 +10,8 @@ and then relaunches: a fresh interpreter loads the profile's ``.env`` and resolv
 way a new session does, so nothing from the saving process (alias cache, loaded env) leaks in.
 """
 
+from tests.fixture_security import write_fixture
+
 import json
 import os
 import subprocess
@@ -40,7 +42,7 @@ def _write_profile(config_yaml: str) -> Path:
     home = get_hermes_home()
     home.mkdir(parents=True, exist_ok=True)
     (home / "config.yaml").write_text(config_yaml, encoding="utf-8")
-    (home / ".env").write_text(f"THETA_API_KEY={ALIAS_SECRET}\nRIVAL_KEY={RIVAL_SECRET}\n", encoding="utf-8")
+    write_fixture(home / ".env", f"THETA_API_KEY={ALIAS_SECRET}\nRIVAL_KEY={RIVAL_SECRET}\n")
     return home
 
 

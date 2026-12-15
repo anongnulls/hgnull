@@ -15,6 +15,9 @@ import time
 from dataclasses import dataclass, field, fields
 from typing import Any, Dict, List, Optional
 
+from agent.diagnostics import endpoint_label
+from utils.safe_diagnostics import safe_detail
+
 from agent.agent_runtime_helpers_placeholders import hidden_interrupt_placeholder_row
 from agent.codex_responses_adapter import _summarize_user_message_for_log, extract_developer_prompt
 from agent.fast_mode import begin_turn as begin_fast_mode_turn
@@ -430,10 +433,10 @@ def _ollama_context_limit_error(agent: Any, request_tokens: int) -> Optional[str
     logger.warning(
         "Ollama runtime context too small for hgnull tool use: model=%s provider=%s base_url=%s "
         "runtime_context=%d minimum_context=%d estimated_request_tokens=%d tool_count=%d session=%s",
-        model, getattr(agent, "provider", "") or "unknown",
-        getattr(agent, "base_url", "") or "unknown base URL", runtime_ctx, MINIMUM_CONTEXT_LENGTH,
+        safe_detail(model), safe_detail(getattr(agent, "provider", "") or "unknown"),
+        endpoint_label(getattr(agent, "base_url", "") or "unknown base URL"), runtime_ctx, MINIMUM_CONTEXT_LENGTH,
         request_tokens, len(getattr(agent, "tools", None) or []),
-        getattr(agent, "session_id", None) or "none",
+        safe_detail(getattr(agent, "session_id", None) or "none"),
     )
     return (
         f"Ollama loaded `{model}` with only {runtime_ctx:,} tokens of runtime context, but hgnull "
@@ -912,7 +915,7 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
         logger.info(
             "Stored system prompt for session %s has stale runtime identity; "
             "rebuilding for model=%s provider=%s.",
-            agent.session_id, getattr(agent, "model", "") or "", getattr(agent, "provider", "") or "",
+            safe_detail(agent.session_id), safe_detail(getattr(agent, "model", "") or ""), safe_detail(getattr(agent, "provider", "") or ""),
         )
 
     if conversation_history and stored_state in ("null", "empty"):

@@ -40,7 +40,8 @@ class TestShowConfigCredentialSource:
             _make_stand_in(cli_key="sk-proj-WRONGVENDORKEY1234", agent_key="nous-REALKEY-abcdef9876"),
             capsys,
         )
-        assert "nous-REA" in out
+        assert "configured (agent)" in out
+        assert "nous-REA" not in out and "9876" not in out
         assert "sk-proj-" not in out
 
     def test_falls_back_to_cli_key_without_agent(self, capsys):
@@ -48,4 +49,5 @@ class TestShowConfigCredentialSource:
             _make_stand_in(cli_key="sk-proj-CONSTRUCTORKEY5678", agent_key=None),
             capsys,
         )
-        assert "sk-proj-" in out
+        assert "configured (CLI)" in out
+        assert "sk-proj-" not in out and "5678" not in out

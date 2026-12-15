@@ -72,6 +72,7 @@ def test_materialize_ranged_download_retries_truncated_part_and_falls_back_on_ra
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert_file, key_file)
     server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -182,6 +183,7 @@ def test_materialize_ranged_recovers_from_cold_cdn_cache_fill_and_repeated_trunc
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert_file, key_file)
     server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

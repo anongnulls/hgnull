@@ -19,6 +19,9 @@ import sys
 import time
 from typing import Any
 
+from agent.diagnostics import endpoint_label
+from utils.safe_diagnostics import safe_detail
+
 from agent.cache_bounds import evict_oldest
 from agent.command_token_source import materialize_probe_api_key
 from agent.credential_persistence import fingerprint_secret_value
@@ -72,7 +75,7 @@ def _resolve(base_url: str) -> tuple[str, dict[str, str]]:
         model_cfg: dict[str, Any] = raw if isinstance(raw, dict) else {}
         key, headers = _configured_key(model_cfg, slot[1]).strip(), _configured_headers(cfg, model_cfg, slot[1])
     except (Exception, ConfigBackendUnavailable):  # the backend's outage is a SystemExit
-        logger.debug("Probe credential lookup failed; probing %s without configured auth", slot[1], exc_info=True)
+        logger.debug("Probe credential lookup failed; probing %s without configured auth", safe_detail(slot[1]))
         return "", {}
     evict_oldest(_resolved, slot, lambda value: value[0], _MAX_ENDPOINTS)
     _resolved[slot] = (now, version, key, headers)
@@ -103,7 +106,7 @@ def _live_credential_source_serves(base_url: str) -> bool:
             return False
         live_url = str(runtime_main_value("base_url") or "")
     except Exception:
-        logger.debug("Live runtime lookup failed; probing %s without a saved key", base_url, exc_info=True)
+        logger.debug("Live runtime lookup failed; probing %s without a saved key", endpoint_label(base_url))
         return True
     return not live_url or _same_endpoint(live_url, base_url)
 

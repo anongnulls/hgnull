@@ -692,7 +692,7 @@ class GatewayConfigLoadersMixin:
                 mode = str(raw)
         mode = (mode or "concise").strip().lower()
         if mode not in {"concise", "all", "result", "error", "off"}:
-            logger.warning("Unknown background_process_notifications '%s', defaulting to 'concise'", mode)
+            logger.warning("Unknown background_process_notifications, defaulting to concise")
             return "concise"
         return mode
 

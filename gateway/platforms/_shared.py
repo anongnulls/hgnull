@@ -17,7 +17,8 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Optional
+from types import MappingProxyType
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 # Profile-scoped secret reader for multiplexing support (PR #50094)
 from agent.secret_scope import UnscopedSecretError as _UnscopedSecretError
@@ -64,8 +65,8 @@ def get_scoped_secret(name: str, default: Any = None, *, external_fallback: bool
     An installed profile secret scope is authoritative: a scoped miss returns
     ``default`` (never borrow another profile's value from ``os.environ``).
     The DEFAULT profile constructs and sends *unscoped* under multiplexing,
-    where a bare ``get_secret`` raises ``UnscopedSecretError``; there
-    ``os.environ`` is that profile's own value, so fall back to it.
+    where a bare ``get_secret`` raises ``UnscopedSecretError``. Use that
+    profile's own snapshot unless ambient credentials were opted into.
 
     ``external_fallback`` adds one rung for startup gates that run before any
     scope exists: an unscoped miss consults a one-shot build of the profile's
@@ -75,7 +76,8 @@ def get_scoped_secret(name: str, default: Any = None, *, external_fallback: bool
     try:
         val = _scoped_get_secret(name, None)
     except _UnscopedSecretError:
-        val = os.getenv(name)
+        from hermes_constants import allow_ambient_auth
+        val = os.getenv(name) if allow_ambient_auth() else _unscoped_profile_secrets().get(name)
     if val is None and external_fallback and _current_scope() is None:
         val = _unscoped_profile_secrets().get(name)
     return val if val is not None else default
@@ -86,23 +88,27 @@ def _current_scope():
     return current_secret_scope()
 
 
-_UNSCOPED_PROFILE_SECRETS: Optional[dict] = None
+_UNSCOPED_PROFILE_SECRETS: Optional[tuple[str, Mapping[str, str]]] = None
 
 
-def _unscoped_profile_secrets() -> dict:
-    """Process-cached profile secret mapping (external resolvers are slow); failures degrade to {}."""
+def _unscoped_profile_secrets() -> Mapping[str, str]:
+    """Cache one read-only startup snapshot, never reusing it for another profile."""
     global _UNSCOPED_PROFILE_SECRETS
-    if _UNSCOPED_PROFILE_SECRETS is None:
-        try:
-            from agent.secret_scope import build_profile_secret_scope
-            from hermes_constants import get_hermes_home
-            _UNSCOPED_PROFILE_SECRETS = dict(build_profile_secret_scope(get_hermes_home()))
-        except Exception:
-            logger.warning(
-                "Could not build the profile secret scope; externally managed credentials will not be "
-                "visible to the startup gate (#95216)", exc_info=True)
-            _UNSCOPED_PROFILE_SECRETS = {}
-    return _UNSCOPED_PROFILE_SECRETS
+    try:
+        from agent.secret_scope import build_profile_secret_scope
+        from hermes_constants import get_hermes_home
+        home = get_hermes_home()
+        key = os.path.normcase(os.path.realpath(home))
+        cached = _UNSCOPED_PROFILE_SECRETS
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        snapshot = MappingProxyType(build_profile_secret_scope(home))
+    except Exception as exc:
+        logger.warning("Could not build the profile secret scope for the startup gate (%s)", type(exc).__name__)
+        return {}
+    # Use the local result even when another startup gate replaces the cache concurrently.
+    _UNSCOPED_PROFILE_SECRETS = (key, snapshot)
+    return snapshot
 
 
 def platform_gate_env(name: str, default: str = "") -> str:

@@ -637,7 +637,7 @@ class GatewayTurnHygieneMixin:
                 from agent.redact import redact_sensitive_text
                 _err = redact_sensitive_text(
                     getattr(_comp, "_last_summary_error", None) or t("gateway.shared.unknown_error"), force=True)
-                logger.warning("Session hygiene compression aborted: %s", _err)
+                logger.warning("Session hygiene compression aborted")
                 await self._hmwa_hygiene_notify(
                     source, attempt.meta, t("gateway.compress.hygiene_failed"), "compression-failure warning",
                 )

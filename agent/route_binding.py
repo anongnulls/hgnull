@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, NamedTuple, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from utils import base_url_host_matches
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,7 @@ def resolve_route_entry_client(entry: dict[str, Any], provider: str, model: str,
             from hermes_cli.model_normalize import normalize_model_for_provider
             model = normalize_model_for_provider(model, provider)
         except Exception as norm_err:  # health: allow BLE001 -- a bad catalog entry keeps the raw id
-            logger.warning("Could not normalize fallback model %r for provider %r: %s", model, provider, norm_err)
+            logger.warning("Could not normalize fallback model %r for provider %r: %s", safe_detail(model), safe_detail(provider), type(norm_err).__name__)
     return RouteEntryClient(client, model, api_mode_explicit, api_mode, choice if client is not None else None)
 
 

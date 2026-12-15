@@ -15,6 +15,9 @@ import logging
 import threading
 from typing import Any, Callable, Optional
 
+from agent.diagnostics import endpoint_label
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 _DECLARED_CREDENTIAL_KEYS = ("api_key", "key_env", "api_key_env", "key_cmd")
@@ -104,8 +107,8 @@ def _warn_withheld_builtin_key(pool_key: str, entry: dict[str, Any], rows: list[
     logger.warning(
         "providers.%s points at %s (%s) and declares no key: the built-in's credentials%s are only sent to "
         "the host they were recorded for, so this endpoint gets no key. To send one here, %s.",
-        name, base_url_hostname(target) or target, where,
-        f" ({', '.join(env_vars)})" if env_vars else "", remedy)
+        safe_detail(name), endpoint_label(target), safe_detail(where),
+        safe_detail(f" ({', '.join(env_vars)})" if env_vars else ""), safe_detail(remedy))
 
 
 def _own_seeded_sources(entry: dict[str, Any]) -> set[str]:

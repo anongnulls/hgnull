@@ -12,6 +12,7 @@ import pytest
 
 from tests.lock_contention import watch_file_lock_contention
 from tests.waiting import wait_until
+from gateway import pairing
 from gateway.pairing import (
     PairingStore,
     ALPHABET,
@@ -605,14 +606,14 @@ class TestRevoke:
             store = PairingStore()
             store._approve_user("telegram", "user1")
             stale_code = store.generate_code("telegram", "user1", "Alice")
-            pending_path, real_read = store._pending_path("telegram"), Path.read_text
+            pending_path, real_read = store._pending_path("telegram"), pairing.open_metadata
 
             def deny_pending(path, *args, **kwargs):
                 if path == pending_path:
                     raise PermissionError("not readable")
                 return real_read(path, *args, **kwargs)
 
-            with patch.object(Path, "read_text", deny_pending):
+            with patch.object(pairing, "open_metadata", deny_pending):
                 assert store.revoke("telegram", "user1") is True
 
             assert store.is_approved("telegram", "user1") is False
@@ -684,13 +685,13 @@ class TestUnreadablePairingFile:
             '{"o9cq80fake@im.wechat": {"user_name": "x", "approved_at": 0}}'
         )
 
-        def fake_read_text(self, *a, **kw):
-            # Path.read_text uses Path.open internally; raise PermissionError
+        def fake_open(self, *a, **kw):
+            # Raise PermissionError at the metadata reader
             # to mimic a 0600 file owned by a different uid.
             raise PermissionError(13, "Permission denied", str(self))
 
         with patch("gateway.pairing.PAIRING_DIR", tmp_path), \
-             patch.object(Path, "read_text", fake_read_text), \
+             patch.object(pairing, "open_metadata", fake_open), \
              caplog.at_level(logging.WARNING, logger="gateway.pairing"):
             store = PairingStore()
             result = store._load_json(approved_path)
@@ -704,7 +705,7 @@ class TestUnreadablePairingFile:
         # And the warning should include actionable advice
         msgs = " ".join(rec.getMessage() for rec in caplog.records)
         assert "docker exec" in msgs
-        assert "-u hermes" in msgs
+        assert "-u hgnull" in msgs
 
 # Profile-scoped storage (multiplexing gateway isolation)
 # ---------------------------------------------------------------------------
@@ -912,7 +913,7 @@ def test_approval_cache_isolated_and_unreadable_files_fail_closed(tmp_path, monk
     first._save_json(path, {"user1": {}})
     assert first.is_approved("telegram", "user1")
     assert not second.is_approved("telegram", "user1")
-    original = Path.open
+    original = pairing.open_metadata
 
     def unreadable(self, *args, **kwargs):
         if self == path:
@@ -920,7 +921,7 @@ def test_approval_cache_isolated_and_unreadable_files_fail_closed(tmp_path, monk
         return original(self, *args, **kwargs)
 
     with monkeypatch.context() as m:
-        m.setattr(Path, "open", unreadable)
+        m.setattr(pairing, "open_metadata", unreadable)
         assert not first.is_approved("telegram", "user1")
     first._save_json(path, {"user2": {}})
     assert not first.is_approved("telegram", "user1")

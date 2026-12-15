@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import hashlib
+import hmac
 import json
 import logging
 import re
+import secrets
 import threading
 import time
 from collections.abc import Generator
@@ -449,6 +450,11 @@ else:
         _SDK_AVAILABLE = False
 
 
+# Only compare configurations within this coordinator process. A raw digest
+# of a client secret would permit offline guesses if a cache entry escaped.
+_CONFIG_KEY = secrets.token_bytes(32)
+
+
 def _config_fingerprint(oauth_config: Optional[dict]) -> str:
     if not oauth_config:
         return ""
@@ -456,7 +462,7 @@ def _config_fingerprint(oauth_config: Optional[dict]) -> str:
         raw = json.dumps(oauth_config, sort_keys=True, default=str).encode("utf-8")
     except TypeError:
         raw = repr(oauth_config).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:16]
+    return hmac.digest(_CONFIG_KEY, raw, "sha256").hex()
 
 
 @dataclass

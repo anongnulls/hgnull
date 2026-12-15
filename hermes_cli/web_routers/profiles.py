@@ -109,10 +109,12 @@ def _profile_to_dict(info) -> dict[str, Any]:
         "has_alias": attr("alias_path", None) is not None}
 
 
-def _profile_setup_command(name: str) -> str:
-    """Return the shell command used to configure a profile in the CLI."""
+def _profile_setup_argv(name: str) -> list[str]:
+    """Always invoke the same CLI, regardless of the profile name or wrapper availability."""
+    from hermes_cli.web_server_profiles import checked_profile_id
+    name = checked_profile_id(name)
     _resolve_profile_dir(name)
-    return "hgnull setup" if name == "default" else f"{name} setup"
+    return ["hgnull", "--profile", name, "setup"]
 
 
 # Returned by the offloaded file readers below to mean "the file is not there", which a plain
@@ -234,7 +236,7 @@ def _read_profile_db(name: str, home, errors: Optional[list[dict[str, str]]],
     except Exception as exc:
         _warn_profile_read_error(name, exc)
         if errors is not None:
-            errors.append({"profile": name, "error": str(exc)})
+            errors.append({"profile": name, "error": "Could not read the profile session store."})
         return None
     finally:
         if store is not None:
@@ -1088,10 +1090,10 @@ async def set_active_profile_endpoint(body: ProfileActiveUpdate):
 
 @router.get("/api/profiles/{name}/setup-command")
 async def get_profile_setup_command(name: str):
-    return {"command": _profile_setup_command(name)}
+    return {"command": " ".join(_profile_setup_argv(name))}
 
 
-# (executable, flag): None = takes one quoted `sh -lc '…'` string after -e; "" = argv follows
+# (executable, flag): None = takes one command string after -e; "" = argv follows
 # the executable directly (kitty).
 _LINUX_TERMINALS = (
     ("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"),
@@ -1099,34 +1101,34 @@ _LINUX_TERMINALS = (
     ("tilix", "-e"), ("alacritty", "-e"), ("kitty", ""), ("xterm", "-e"))
 
 
-def _linux_terminal_commands(command: str) -> list:
-    sh = ["sh", "-lc", command]
-    quoted = f"sh -lc '{command}'"
+def _linux_terminal_commands(argv: list[str]) -> list:
+    command = " ".join(argv)
     return [
-        (exe, [exe, "-e", quoted] if flag is None else [exe, *([flag] if flag else []), *sh])
+        (exe, [exe, "-e", command] if flag is None else [exe, *([flag] if flag else []), *argv])
         for exe, flag in _LINUX_TERMINALS]
 
 
 @router.post("/api/profiles/{name}/open-terminal")
 async def open_profile_terminal_endpoint(name: str):
     with _profile_errors("POST /api/profiles/%s/open-terminal failed", name):
-        command = _profile_setup_command(name)
+        argv = _profile_setup_argv(name)
 
         if sys.platform.startswith("win"):
-            subprocess.Popen(["cmd.exe", "/c", "start", "", command])  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
+            subprocess.Popen(argv, creationflags=subprocess.CREATE_NEW_CONSOLE)  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
         elif sys.platform == "darwin":
-            escaped = command.replace("\\", "\\\\").replace('"', '\\"')
-            subprocess.Popen(["osascript", "-e",  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
-                              f'tell application "Terminal"\nactivate\ndo script "{escaped}"\nend tell'])
+            script = ('on run argv\ntell application "Terminal"\nactivate\n'
+                      'do script ("hgnull --profile " & quoted form of (item 1 of argv) & " setup")\n'
+                      'end tell\nend run')
+            subprocess.Popen(["osascript", "-e", script, name])  # noqa: ASYNC220
         else:
-            for executable, popen_args in _linux_terminal_commands(command):
+            for executable, popen_args in _linux_terminal_commands(argv):
                 if await asyncio.to_thread(subprocess.call, ["which", executable], stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL) == 0:
                     subprocess.Popen(popen_args)  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
                     break
             else:
                 raise HTTPException(status_code=400, detail="No supported terminal emulator found")
-    return {"ok": True, "command": command}
+    return {"ok": True, "command": " ".join(argv)}
 
 
 @router.patch("/api/profiles/{name}")
@@ -1362,9 +1364,11 @@ async def import_profile_endpoint(body: ProfileImport):
     imported = profile_dir.name
 
     # Match the CLI import flow: create the wrapper alias when it's safe.
-    _best_effort("Creating wrapper for imported profile %s failed", imported,
-                 fn=lambda: (profiles_mod.check_alias_collision(imported)
-                             or profiles_mod.create_wrapper_script(imported)))
+    def create_alias():
+        if not profiles_mod.check_alias_collision(imported):
+            profiles_mod.create_wrapper_script(imported)
+
+    _best_effort("Creating wrapper for imported profile %s failed", imported, fn=create_alias)
 
     # Bundled desktop appearance overlay, so the desktop needn't make another round-trip.
     desktop_overlay = None

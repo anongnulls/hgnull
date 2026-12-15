@@ -80,7 +80,8 @@ def _attempt_seed(
 
 def _log_attempt_record(payload: dict[str, Any]) -> None:
     """The one attempt log line; ``scripts/micro_compaction_report.py`` parses this prefix."""
-    logger.info("context compression attempt telemetry: %s", json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    from agent.redact_structured import redact_structured
+    logger.info("context compression attempt telemetry: %s", json.dumps(redact_structured(payload), sort_keys=True, separators=(",", ":")))
 
 
 # Fields describing the rewritten transcript; the input-side counts (messages_before, tokens_before) stay.

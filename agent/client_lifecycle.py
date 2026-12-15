@@ -10,6 +10,9 @@ import time
 from contextlib import suppress
 from typing import Any, Optional
 
+from agent.diagnostics import endpoint_label
+from utils.safe_diagnostics import safe_detail
+
 from agent.lazy_forward import forward as _forward, forward_static as _forward_static, lazy_attr as _lazy_attr
 from hermes_cli.auth_constants import _decode_jwt_claims
 from hermes_cli.route_identity import normalize_route_base_url
@@ -213,7 +216,7 @@ class ClientLifecycleMixin:
         thread = threading.current_thread()
         return (
             f"thread={thread.name}:{thread.ident} provider={getattr(self, 'provider', 'unknown')} "
-            f"base_url={getattr(self, 'base_url', 'unknown')} model={getattr(self, 'model', 'unknown')}"
+            f"host={endpoint_label(getattr(self, 'base_url', None))} model={getattr(self, 'model', 'unknown')}"
         )
 
     def _anthropic_log_context(self) -> str:
@@ -274,9 +277,9 @@ class ClientLifecycleMixin:
         force_closed = self._force_close_tcp_sockets(client)
         try:
             client.close()
-            logger.info("OpenAI client closed (%s, shared=%s, tcp_force_closed=%d) %s", reason, shared, force_closed, ctx)
+            logger.info("OpenAI client closed (%s, shared=%s, tcp_force_closed=%d) %s", safe_detail(reason), shared, force_closed, safe_detail(ctx))
         except Exception as exc:
-            logger.debug("OpenAI client close failed (%s, shared=%s) %s error=%s", reason, shared, ctx, exc)
+            logger.debug("OpenAI client close failed (%s, shared=%s) %s error=%s", safe_detail(reason), shared, safe_detail(ctx), type(exc).__name__)
 
     def _retire_shared_openai_client(self, client: Any, *, reason: str) -> None:
         """Ownership-safe retirement of a replaced shared OpenAI client: ``shutdown()`` sockets only, FDs to GC.
@@ -297,10 +300,10 @@ class ClientLifecycleMixin:
             shutdown_count = self._force_close_tcp_sockets(client)
             logger.info(
                 "Shared OpenAI client retired (%s, tcp_shutdown=%d, fd_release=deferred_to_gc) %s",
-                reason, shutdown_count, self._client_log_context(),
+                safe_detail(reason), shutdown_count, safe_detail(self._client_log_context()),
             )
         except Exception as exc:
-            logger.debug("Shared OpenAI client retire failed (%s) %s error=%s", reason, self._client_log_context(), exc)
+            logger.debug("Shared OpenAI client retire failed (%s) %s error=%s", safe_detail(reason), safe_detail(self._client_log_context()), type(exc).__name__)
 
     def _drain_transports_after_abandonment(self, *, reason: str) -> int:
         """FD-safe transport drain for an abandoned (timed-out) worker; returns sockets shut down.
@@ -368,7 +371,7 @@ class ClientLifecycleMixin:
                     new_client = self._create_openai_client(self._client_kwargs, reason=reason, shared=True)
             except Exception as exc:
                 logger.warning(
-                    "Failed to rebuild shared primary client (%s) %s error=%s", reason, self._client_log_context(), exc,
+                    "Failed to rebuild shared primary client (%s) %s error=%s", safe_detail(reason), safe_detail(self._client_log_context()), type(exc).__name__,
                 )
                 return False
             self.client = new_client
@@ -390,12 +393,12 @@ class ClientLifecycleMixin:
                 new_client = self._create_openai_client(self._client_kwargs, reason=reason, shared=True)
             except Exception as exc:
                 logger.warning(
-                    "Failed to recreate closed OpenAI client (%s) %s error=%s", reason, self._client_log_context(), exc,
+                    "Failed to recreate closed OpenAI client (%s) %s error=%s", safe_detail(reason), safe_detail(self._client_log_context()), type(exc).__name__,
                 )
                 raise RuntimeError("Failed to recreate closed OpenAI client") from exc
             self.client = new_client
         logger.warning(
-            "Detected closed shared OpenAI client; recreated before use (%s) %s", reason, self._client_log_context(),
+            "Detected closed shared OpenAI client; recreated before use (%s) %s", safe_detail(reason), safe_detail(self._client_log_context()),
         )
         self._close_openai_client(client, reason=f"replace:{reason}", shared=True)
         return new_client
@@ -506,10 +509,10 @@ class ClientLifecycleMixin:
             _log = logger.warning if shutdown_count == 0 else logger.info
             _log(
                 "%s client aborted (%s, shared=False, tcp_force_closed=%d, deferred_close=stranger_thread) %s%s",
-                label, reason, shutdown_count, context, _NO_SOCKETS_SUFFIX if shutdown_count == 0 else "",
+                safe_detail(label), safe_detail(reason), shutdown_count, safe_detail(context), _NO_SOCKETS_SUFFIX if shutdown_count == 0 else "",
             )
         except Exception as exc:
-            logger.debug("%s client abort failed (%s, shared=False) %s error=%s", label, reason, context, exc)
+            logger.debug("%s client abort failed (%s, shared=False) %s error=%s", safe_detail(label), safe_detail(reason), safe_detail(context), type(exc).__name__)
 
     def _create_request_openai_client(self, *, reason: str, api_kwargs: Optional[dict] = None) -> Any:
         from unittest.mock import Mock
@@ -605,7 +608,7 @@ class ClientLifecycleMixin:
         if stale is not None:
             self._close_request_anthropic_client(stale, reason=f"reuse_evict:{reason}")
         client = self._build_anthropic_client_for_key(key)
-        logger.debug("Anthropic request client created (%s, shared=False) %s", reason, self._anthropic_log_context())
+        logger.debug("Anthropic request client created (%s, shared=False) %s", safe_detail(reason), safe_detail(self._anthropic_log_context()))
         self._store_request_slot(_ANTHROPIC_SLOT, client, key)
         return client
 
@@ -616,10 +619,10 @@ class ClientLifecycleMixin:
         try:
             self._force_close_tcp_sockets(client)
             client.close()
-            logger.info("Anthropic client closed (%s, shared=False) %s", reason, self._anthropic_log_context())
+            logger.info("Anthropic client closed (%s, shared=False) %s", safe_detail(reason), safe_detail(self._anthropic_log_context()))
         except Exception as exc:
             logger.debug(
-                "Anthropic client close failed (%s, shared=False) %s error=%s", reason, self._anthropic_log_context(), exc,
+                "Anthropic client close failed (%s, shared=False) %s error=%s", safe_detail(reason), safe_detail(self._anthropic_log_context()), type(exc).__name__,
             )
 
     def _close_cached_request_anthropic_client(self, *, reason: str) -> None:
@@ -904,7 +907,7 @@ class ClientLifecycleMixin:
         except Exception:
             logger.debug("sync_credential_pool_entry_id after env refresh failed", exc_info=True)
         self._env_creds_seen = (base_url, api_key)
-        logger.info("Applied updated .env credentials for %s: endpoint %s", self.provider, self.base_url)
+        logger.info("Applied updated .env credentials for %s: endpoint %s", safe_detail(self.provider), endpoint_label(self.base_url))
         return True
 
     def _try_refresh_vertex_client_credentials(self) -> bool:
@@ -1199,7 +1202,7 @@ class ClientLifecycleMixin:
         # Refuse BEFORE any state changes below: a refused swap must leave the agent exactly as it was.
         from hermes_cli.anon_auth import route_can_serve_model
         if not route_can_serve_model(getattr(self, "provider", None), stripped_base, getattr(self, "model", None)):
-            logger.info("Credential %s skipped: its route cannot serve model %s", getattr(entry, "id", "?"), self.model)
+            logger.info("Credential %s skipped: its route cannot serve model %s", safe_detail(getattr(entry, "id", "?")), safe_detail(self.model))
             return False
         if getattr(self, "provider", None) == "anthropic" and base_url_host_matches(str(stripped_base or ""), "azure.com"):
             from hermes_cli.runtime_provider import anthropic_foundry_entry_ok

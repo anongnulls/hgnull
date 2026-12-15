@@ -4,6 +4,8 @@ Same contract as the Discord card (``test_discord_vault_code_modal.py``, #141844
 a modal for the turn's author only, and the code reaches the page without being posted, echoed or logged
 (salvage of #130569).
 """
+from tests.fixture_security import mentions_host
+
 import asyncio
 import json
 import logging
@@ -101,7 +103,7 @@ def test_author_enters_the_code_through_the_modal_and_it_is_never_posted_or_logg
     worker.start()
     wait_until(lambda: client.chat_postMessage.await_count, what="vault code card")
     posted = client.chat_postMessage.call_args.kwargs
-    assert posted["thread_ts"] == "100.1" and "login.example.com" in posted["blocks"][0]["text"]["text"]
+    assert posted["thread_ts"] == "100.1" and mentions_host(posted["blocks"][0]["text"]["text"], "login.example.com")
     token = posted["blocks"][1]["elements"][0]["value"]
 
     # Another allowlisted member can neither open the modal nor submit into it.

@@ -16,6 +16,7 @@ from contextlib import ExitStack, contextmanager
 from hermes_dir_acl import make_user_dir, unusable_dir_remedy
 
 from utils import atomic_json_write, fsync_directory
+from utils.safe_diagnostics import safe_detail
 from pathlib import Path
 from typing import Any, Callable
 
@@ -154,39 +155,14 @@ class MailboxUnusable(PermissionError):
     """
 
 
-def _dir_owner(path: Path) -> str:
-    """Best-effort owner name for the log line; never raises (an ACL that hides it is the reported case)."""
-    if os.name == "nt":
-        try:
-            import pywintypes
-            import win32security
-        except ImportError as exc:
-            return f"unknown ({exc})"
-        try:
-            descriptor = win32security.GetFileSecurity(str(path), win32security.OWNER_SECURITY_INFORMATION)
-            name, domain, _ = win32security.LookupAccountSid(None, descriptor.GetSecurityDescriptorOwner())
-        except pywintypes.error as exc:
-            return f"unknown ({exc})"
-        return f"{domain}\\{name}" if domain else name
-    import pwd  # windows-footgun: ok — POSIX branch only
-
-    try:
-        uid = path.stat().st_uid
-    except OSError as exc:
-        return f"unknown ({exc})"
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return f"uid {uid}"
-
-
 def _unusable(root: Path, exc: PermissionError) -> MailboxUnusable:
     remedy = unusable_dir_remedy(root)
     level = logging.DEBUG if root in _warned_unusable else logging.WARNING
     _warned_unusable.add(root)
-    log.log(level, "bot_live_delivery: mailbox directory %s (owner %s) is not usable by this process (%s); "
-            "Bot Chat deliveries are paused until it is repaired, other clients are unaffected. To repair, %s",
-            root, _dir_owner(root), exc, remedy)
+    log.log(
+        level, "bot_live_delivery: mailbox directory is not usable by this process; "
+        "Bot Chat deliveries are paused until it is repaired. To repair, %s",
+        safe_detail(remedy))
     return MailboxUnusable(exc.errno, f"bot mailbox directory is not usable: {exc}", str(root))
 
 
@@ -206,7 +182,7 @@ def _prepare(root: Path) -> Path:
         # receipt reads and writes re-enter this lock, so WARNING once per dir and DEBUG after.
         level = logging.DEBUG if root in _warned_unhardened else logging.WARNING
         _warned_unhardened.add(root)
-        log.log(level, "bot_live_delivery: could not harden mailbox directory %s (%s)", root, exc)
+        log.log(level, "bot_live_delivery: could not harden mailbox directory (%s)", type(exc).__name__)
     if created:
         # Only a fresh mailbox dir needs its parents durably linked; the owner's
         # receipt reads and writes re-enter this lock, and two directory fsyncs

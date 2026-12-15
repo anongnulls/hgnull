@@ -230,7 +230,7 @@ def prepare_local_session(authority, sid, *, catch_up=True):
         raise
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         # The client only sees the bounded code: gateway.log names the check that refused (#140099).
-        logging.getLogger(__name__).warning('Local session %s receipt refused: %s', sid, _refused_check(exc))
+        logging.getLogger(__name__).warning("Local session receipt refused: %s", _refused_check(exc))
         if isinstance(exc, AuthorityRefusal):
             raise _ReceiptRefused(exc.reason, field=exc.field, detail=exc.detail) from exc
         raise _ReceiptRefused('storage_unavailable') from exc

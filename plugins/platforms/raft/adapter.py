@@ -387,7 +387,7 @@ class RaftAdapter(BasePlatformAdapter):
             # Owned: the bridge dies with this gateway however it dies (a SIGKILLed or OOM-killed
             # gateway used to leave `raft agent bridge` polling Raft for a channel nobody serves).
             self._bridge_process = spawn_owned(cmd, purpose="raft-bridge", env=env, stdin=subprocess.DEVNULL)
-            logger.info("[raft] Spawned bridge pid=%d profile=%s endpoint=%s", self._bridge_process.pid, profile, endpoint)
+            logger.info("[raft] Spawned bridge pid=%d", self._bridge_process.pid)
         except Exception:
             logger.exception("[raft] Failed to spawn bridge")
 

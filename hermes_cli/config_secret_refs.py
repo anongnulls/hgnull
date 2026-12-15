@@ -326,7 +326,7 @@ def config_set_secret_value(key: str, value: Any, user_config: dict) -> Any:
     except ValueError as exc:
         _exit_invalid(f"✗ {exc}")
     if stored != value:
-        print(f"  (secret saved to .env as {env_name}; config.yaml stores the reference {stored})")
+        print(f"  (secret saved to .env as {env_name}; config.yaml stores the reference ${{{env_name}}})")
     return stored
 
 

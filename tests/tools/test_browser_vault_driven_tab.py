@@ -131,7 +131,7 @@ def test_harness_current_target_reads_the_daemons_attached_tab():
     from tools.browser_harness_dirs import harness_current_target
 
     runtime = tempfile.mkdtemp(prefix="bhct-", dir=socket_safe_tmpdir())
-    env = {"BH_RUNTIME_DIR": runtime, "BH_RUNTIME_DIR_SHARED": "1", "BU_NAME": "s1"}
+    env = {"HGNULL_HOME": os.path.dirname(runtime), "BH_RUNTIME_DIR": runtime, "BH_RUNTIME_DIR_SHARED": "1", "BU_NAME": "s1"}
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)  # windows-footgun: ok — posix-only test
     server.bind(os.path.join(runtime, "bu-s1.sock"))
     server.listen(1)

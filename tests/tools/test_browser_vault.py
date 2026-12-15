@@ -13,6 +13,8 @@ Covers:
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import json
 import re
 import os
@@ -392,7 +394,7 @@ class TestBrowserVaultTools:
         assert out["success"] is True
         assert out["origin"] == "https://www.amazon.co.uk"
         # the synchronous in-page check is bound to the origin actually matched
-        assert "https://www.amazon.co.uk" in secret_exprs[0]
+        assert mentions_host(secret_exprs[0], "https://www.amazon.co.uk")
         assert "s3cret-pw" not in raw
         assert out["filled_fields"] == 1
 
@@ -915,7 +917,7 @@ class TestBrowserVaultTools:
              patch.object(browser_vault_tool.time, "sleep"):
             out = browser_vault_tool._read_back("t", [{"index": 1, "value": "x"}], "n", "https://example.com")
         assert out["success"] is False and out["error_type"] == "origin_changed"
-        assert "https://evil.test" in out["error"] and len(sent) == 1
+        assert mentions_host(out["error"], "https://evil.test") and len(sent) == 1
 
     def test_a_focus_check_on_another_origin_is_origin_changed_not_focus_lost(self, store):
         from tools import browser_vault_tool
@@ -927,7 +929,7 @@ class TestBrowserVaultTools:
         with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             out = json.loads(browser_vault_tool.browser_vault_fill(meta.id))
         assert out["success"] is False and out["error_type"] == "origin_changed"
-        assert "https://evil.test" in out["error"] and sup.typed == []
+        assert mentions_host(out["error"], "https://evil.test") and sup.typed == []
 
     def test_a_value_reverted_after_the_first_good_read_is_not_a_fill(self, store):
         """The read-back is a claim the page KEPT the value: a framework that accepts it for one

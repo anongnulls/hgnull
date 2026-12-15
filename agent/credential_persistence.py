@@ -5,7 +5,6 @@ share one policy without import cycles."""
 
 from __future__ import annotations
 
-import hashlib
 import re
 from typing import Any, Dict, Mapping
 
@@ -70,7 +69,7 @@ def _is_secret_payload_key(key: Any) -> bool:
 
 
 def fingerprint_secret_value(value: Any) -> str | None:
-    """Non-reversible ``sha256:<16 hex>`` fingerprint of one secret value.
+    """Versioned, deterministic PBKDF2 fingerprint of one secret value.
 
     Callers comparing a live secret against the ``secret_fingerprint`` left on
     a sanitized (borrowed) pool row need exactly the digest this module writes.
@@ -78,8 +77,20 @@ def fingerprint_secret_value(value: Any) -> str | None:
     text = "" if value is None else str(value)
     if not text:
         return None
-    digest = hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
-    return f"sha256:{digest[:16]}"
+    from agent.fingerprints import persistent_digest
+    return "sha256:pbkdf2-v1:" + persistent_digest(text, purpose="borrowed-token")
+
+
+def matches_secret_fingerprint(value: str, expected: str) -> bool:
+    """Verify legacy rows in place and write only versioned identifiers on refresh."""
+    import hmac
+    from agent.fingerprints import matches_legacy_digest
+
+    if not value or not isinstance(expected, str) or not expected:
+        return False
+    if expected.startswith("sha256:") and len(expected) == 23:
+        return matches_legacy_digest(value, expected[7:], length=16)
+    return hmac.compare_digest((fingerprint_secret_value(value) or "").encode(), expected.encode())
 
 
 def _credential_secret_fingerprint(payload: Mapping[str, Any]) -> str | None:

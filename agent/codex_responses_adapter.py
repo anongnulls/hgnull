@@ -13,6 +13,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, TypeGuard
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.message_sanitization import coerce_tool_name, deterministic_call_id
 from agent.prompt_builder import DEFAULT_AGENT_IDENTITY
 from hermes_cli.route_identity import normalize_route_base_url
@@ -544,7 +546,7 @@ def _replay_reasoning_items(
                 logger.warning(
                     "Dropping reasoning item minted by %s/%s while calling %s/%s — encrypted_content is "
                     "sealed to its issuer and model. This happens when a session switches model mid-conversation.",
-                    item_issuer, item_model, current_issuer_kind, current_issuer_model,
+                    safe_detail(item_issuer), safe_detail(item_model), safe_detail(current_issuer_kind), safe_detail(current_issuer_model),
                 )
                 _CROSS_ISSUER_WARN_EMITTED = True
             continue

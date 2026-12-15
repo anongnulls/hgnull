@@ -55,7 +55,8 @@ from hermes_cli.web_models import (
     ManagedFileUpload,
 )
 from hermes_cli.web_fs_rename import AtomicRenameUnsupportedError, rename_local, validate_rename_name
-from utils import atomic_write_bytes, atomic_write_text
+from hermes_cli.web_paths import local_path, read_regular, save_text
+from utils import atomic_write_bytes
 
 # v0.23.3 and earlier gateways cache agent.file_safety at boot before hermes_credential_homes existed.
 _file_safety = importlib.import_module("agent.file_safety")
@@ -224,7 +225,7 @@ def _refuse_sensitive_write(target: Path, requested: str, root: Optional[Path] =
             requested = _file_url_path(requested)
     # A credential name in the MIDDLE of a chain (alias.txt -> config.yaml -> settings-store) is neither
     # the name sent nor the final target, so walk the chain from where the client's path lands.
-    anchor = Path(requested).expanduser()
+    anchor = local_path(requested)
     if not anchor.is_absolute():
         anchor = root.expanduser() / anchor if root is not None else None
     hops = _link_chain(anchor) if anchor is not None else []
@@ -559,7 +560,7 @@ def _raise_fs_backend_error(exc: Exception) -> None:
         "EIO": "SSH workspace request failed",
         "ENOENT": "File not found",
         "ENOTREG": "Only regular files can be read",
-        "EUNSUPPORTED": "SSH rename requires Python 3 and atomic no-replace rename support on the remote host",
+        "EUNSUPPORTED": "SSH file changes require Python 3 and support for atomic file operations on the remote host",
     }.get(exc.code, str(exc) or "Filesystem request failed")
     raise HTTPException(status_code=status, detail=detail)
 
@@ -578,10 +579,12 @@ def _media_serve_roots() -> list[Path]:
     return out
 
 
-def _read_base64_file(path: Path) -> str:
+def _read_base64_file(path: Path, limit: int = _MEDIA_MAX_BYTES) -> str:
     """Read and encode a bounded file from a worker thread; 409 while a SQLite connection to it is live."""
-    with _serve_offline(path):
-        data = path.read_bytes()
+    with _serve_offline(path), read_regular(path) as source:
+        data = source.read(limit + 1)
+        if len(data) > limit:
+            raise HTTPException(413, "File too large")
     # Encode after release: only the open/read/close needs the registry lock.
     return base64.b64encode(data).decode("ascii")
 
@@ -592,7 +595,7 @@ async def get_media(path: str):
     that can't read this machine's disk. Auth-gated; restricted to the image
     allowlist, a size cap AND the resolved (symlink-safe) media roots."""
     try:
-        target = Path(path).expanduser().resolve()
+        target = local_path(path).resolve()
     except (OSError, RuntimeError):
         raise HTTPException(status_code=400, detail="Invalid path")
 
@@ -639,18 +642,19 @@ async def _media_proxy_get(url: str):
     as-is and fails the caller's 200 check."""
     import httpx
 
-    async with httpx.AsyncClient(timeout=_MEDIA_PROXY_TIMEOUT_S, follow_redirects=False) as client:
-        response = await client.get(url)
-        for _ in range(_MEDIA_PROXY_MAX_REDIRECTS):
+    from hermes_cli.web_outbound import dashboard_transport, dashboard_url
+
+    async with httpx.AsyncClient(timeout=_MEDIA_PROXY_TIMEOUT_S, follow_redirects=False,
+                                 trust_env=False, transport=dashboard_transport()) as client:
+        for index in range(_MEDIA_PROXY_MAX_REDIRECTS + 1):
+            hop = dashboard_url(url)
+            if hop.scheme != "https" or hop.port is not None or not _media_proxy_host_allowed(hop.host):
+                raise HTTPException(status_code=403, detail="Image destination not allowed")
+            response = await client.get(str(hop))
             location = response.headers.get("location")
-            if response.status_code not in _MEDIA_PROXY_REDIRECT_CODES or not location:
-                break
-            url = urllib.parse.urljoin(url, location)
-            hop = urllib.parse.urlparse(url)
-            if hop.scheme not in ("http", "https") or not _media_proxy_host_allowed(hop.hostname or ""):
-                raise HTTPException(status_code=403, detail="Image redirect host not allowed")
-            response = await client.get(url)
-    return response
+            if index == _MEDIA_PROXY_MAX_REDIRECTS or response.status_code not in _MEDIA_PROXY_REDIRECT_CODES or not location:
+                return response
+            url = str(hop.join(location))
 
 
 @router.get("/api/media/proxy")
@@ -678,8 +682,8 @@ async def proxy_remote_media(url: str, request: Request):
         response = await _media_proxy_get(url)
     except HTTPException:
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Image fetch failed: {exc}")
+    except Exception:
+        raise HTTPException(status_code=502, detail="Image fetch failed") from None
 
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail=f"Image fetch returned HTTP {response.status_code}")
@@ -907,7 +911,7 @@ def read_managed_file(request: Request, path: str):
     policy, target, display_path, max_bytes, mime_type = _managed_readable_file(request, path)
     size = _managed_file_size(target, max_bytes)
     with _io_errors("File is not readable", "Could not read file"):
-        encoded = _read_base64_file(target)
+        encoded = _read_base64_file(target, max_bytes)
     # Rendered here, on the worker: returned as a dict, the multi-MB data URL would be serialized on the event loop.
     return JSONResponse({
         "name": target.name,
@@ -1351,8 +1355,8 @@ async def fs_write_text(payload: FsWriteText, profile: Optional[str] = None):
     # Save where read-text read: a staged paste or pick on this host, all else on the SSH machine.
     backend = await asyncio.to_thread(_remote_fs_backend, payload.path, profile)
     if backend is not None:
-        # The SSH write replaces the lexical path (mv onto a link swaps the link), so judge that
-        # path exactly as the adapter writes it: stripped, ``~`` and cwd expanded, ``..`` folded.
+        # Reject sensitive names here too. The remote adapter checks its own home,
+        # resolves the target and pins the parent directory before staging a save.
         from hermes_cli.ssh_workspace_fs import SshWorkspaceFsError
 
         try:
@@ -1407,7 +1411,7 @@ async def fs_write_text(payload: FsWriteText, profile: Optional[str] = None):
         raise HTTPException(status_code=400, detail="Parent directory does not exist")
 
     with _io_errors("File is not writable", "Could not write file"):
-        atomic_write_text(target, text, preserve_mode=True)
+        await asyncio.to_thread(save_text, target, text, st)
     return {"ok": True, "path": str(target), "byteSize": len(text.encode("utf-8"))}
 
 

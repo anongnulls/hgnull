@@ -15,6 +15,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent import empty_response_guard as _empty_guard
 from agent.message_metadata import append_message
 from agent.message_sanitization import _sanitize_surrogates
@@ -128,8 +130,8 @@ def _retry_empty(
     wait_time = jittered_backoff(n, base_delay=5.0, max_delay=60.0)
     logger.warning(
         "Empty response (%s) — retry %d/%d in %.1fs (model=%s)",
-        "reasoning but no visible content" if observed_generation else "no content or reasoning",
-        n, budget, wait_time, agent.model,
+        safe_detail("reasoning but no visible content" if observed_generation else "no content or reasoning"),
+        n, budget, wait_time, safe_detail(agent.model),
     )
     _budget_note = (
         " — high-cost request, reduced retry budget"
@@ -176,8 +178,8 @@ def _terminal_empty(agent: Any, assistant_message: Any, finish_reason: str, mess
         logger.warning(
             "Empty response (no content or reasoning) after %d retries. No fallback available. "
             "model=%s provider=%s",
-            agent._empty_content_retries, agent.model,
-            agent.provider,
+            agent._empty_content_retries, safe_detail(agent.model),
+            safe_detail(agent.provider),
         )
         # The gateway's final reply explains this turn's empty result, so a chat drops this copy.
         from gateway.warning_notifications import TerminalFailureText
@@ -191,7 +193,7 @@ def _terminal_empty(agent: Any, assistant_message: Any, finish_reason: str, mess
     logger.warning(
         "Reasoning-only response after %d retries; keeping it out of the terminal result "
         "(model=%s provider=%s)",
-        agent._empty_content_retries, agent.model, agent.provider,
+        agent._empty_content_retries, safe_detail(agent.model), safe_detail(agent.provider),
     )
     from gateway.warning_notifications import TerminalFailureText
     agent._emit_diagnostic_status(TerminalFailureText(
@@ -370,7 +372,7 @@ def recover_empty_response(
         logger.warning(
             "Repeated empty response detected (model=%s provider=%s finish_reason=%s) — "
             "skipping remaining retries",
-            agent.model, agent.provider, finish_reason,
+            safe_detail(agent.model), safe_detail(agent.provider), safe_detail(finish_reason),
         )
         agent._buffer_diagnostic_status(
             "⚠️ Model is repeatedly returning empty content — skipping further retries "
@@ -381,7 +383,7 @@ def recover_empty_response(
     if _truly_empty and agent._fallback_chain:
         logger.warning(
             "Empty response after %d retries — attempting fallback (model=%s, provider=%s)",
-            agent._empty_content_retries, agent.model, agent.provider,
+            agent._empty_content_retries, safe_detail(agent.model), safe_detail(agent.provider),
         )
         agent._buffer_diagnostic_status("⚠️ Model returning empty responses — " "switching to fallback provider...")
         if agent._try_activate_fallback():
@@ -390,7 +392,7 @@ def recover_empty_response(
             agent._buffer_diagnostic_status(f"↻ Switched to fallback: {agent.model} " f"({agent.provider})")
             logger.info(
                 "Fallback activated after empty responses: now using %s on %s",
-                agent.model, agent.provider,
+                safe_detail(agent.model), safe_detail(agent.provider),
             )
             # OUTER loop: `continue` re-runs preflight against the fallback's window;
             # `break` would end the turn without calling the fallback.

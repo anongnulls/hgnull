@@ -761,14 +761,14 @@ def get_browser(key: str) -> Optional[LaunchedBrowser]:
         if not browser.foreign:
             if _alive(browser):
                 return browser
-            logger.info("browser: Chromium for %s (pid %s) is gone", key, browser.pid)
+            logger.info("Browser: Chromium (pid %s) is gone", browser.pid)
             _forget(key, browser)
             return None
     if _foreign_alive(browser):  # an HTTP probe: never under the process-wide lock
         return browser
     with _lock:
         if _browsers.get(key) is browser:
-            logger.info("browser: the Chromium another environment ran for %s is gone", key)
+            logger.info("Browser: Chromium in another environment is gone")
             _forget(key, browser)
     return None
 

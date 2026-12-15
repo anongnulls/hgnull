@@ -3,6 +3,8 @@ Desktop surfaces a bundled copy has: its provider-owned config panel and the OAu
 resolve through ``find_provider_dir``, not a hard-coded ``plugins.memory.<name>`` import that
 only the bundled copy satisfies."""
 
+from tests.fixture_security import write_fixture
+
 import json
 import sys
 import textwrap
@@ -68,7 +70,7 @@ def user_dir_honcho(monkeypatch, tmp_path, _isolate_hermes_home):
             ctx.register_memory_provider(UserDirProvider())
         '''), encoding="utf-8")
     for stem, source in (("client", _CLIENT), ("oauth_flow", _OAUTH_FLOW), ("config_schema", _CONFIG_SCHEMA)):
-        (plugin_dir / f"{stem}.py").write_text(textwrap.dedent(source), encoding="utf-8")
+        write_fixture(plugin_dir / f"{stem}.py", textwrap.dedent(source))
     (get_hermes_home() / "honcho.json").write_text(
         json.dumps({"hosts": {"hermes": {"workspace": "from-user-dir"}}}), encoding="utf-8"
     )

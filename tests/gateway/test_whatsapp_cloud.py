@@ -34,6 +34,7 @@ def _whatsapp_open_optin(monkeypatch):
     grant the opt-in here. Tests that specifically assert the gate override
     this within their own body.
     """
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("WHATSAPP_ALLOW_ALL_USERS", "true")
 
 
@@ -807,15 +808,41 @@ class TestDownloadMedia:
 
         adapter._http_client.get = AsyncMock(side_effect=[meta_resp, blob_resp])
 
+        previous = tmp_path / "previous"
+        previous.write_bytes(b"untouched")
+        (tmp_path / "media_xyz.jpg").symlink_to(previous)
         with _patch.object(wac, "_INBOUND_MEDIA_CACHE", tmp_path):
             local_path, mime = await adapter._download_media_to_cache("media_xyz")
+        assert previous.read_bytes() == b"untouched"
 
         assert mime == "image/jpeg"
         assert local_path is not None
         assert _os.path.exists(local_path)
-        assert _os.path.basename(local_path).startswith("media_xyz")
+        assert Path(local_path).parent == tmp_path
+        assert not Path(local_path).is_symlink()
+        assert "media_xyz" not in Path(local_path).name
         assert _os.path.basename(local_path).endswith(".jpg")
         assert await asyncio.to_thread(Path(local_path).read_bytes) == b"\xff\xd8\xff\xe0jpegdata"
+
+    @pytest.mark.asyncio
+    async def test_cache_name_does_not_accept_paths_or_dot_segments(self, tmp_path, monkeypatch):
+        from plugins.platforms.whatsapp_cloud import adapter as wac
+
+        monkeypatch.setattr(wac, "_INBOUND_MEDIA_CACHE", tmp_path)
+        adapter = _make_adapter()
+        adapter._http_client = MagicMock()
+        adapter._http_client.get = AsyncMock(side_effect=[
+            MagicMock(status_code=200, json=MagicMock(return_value={"url": "https://media.example.test/item"})),
+            MagicMock(status_code=200, content=b"sample"),
+        ])
+        for media_id in (".", ".."):
+            assert await adapter._download_media_to_cache(media_id) == (None, None)
+        adapter._http_client.get.assert_not_awaited()
+
+        path, _ = await adapter._download_media_to_cache("item", ext_hint="/../file")
+        assert Path(path).parent == tmp_path
+        assert Path(path).suffix == ".bin"
+        assert Path(path).read_bytes() == b"sample"
 
     @pytest.mark.asyncio
     async def test_metadata_failure_returns_none(self):

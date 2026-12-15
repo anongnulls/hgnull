@@ -20,6 +20,8 @@ from dataclasses import KW_ONLY, dataclass, replace
 from types import SimpleNamespace
 from typing import Any
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.auxiliary_client import call_llm
 from session_rules.turns import flatten_message_text
 from agent.message_metadata import DATA_USE
@@ -611,7 +613,7 @@ def _trim_messages_for_reference(
         logger.info(
             "MoA reference %s: estimated %d tokens exceeds budget %d "
             "(window %d, output reserve %d); dropped %d oldest message(s).",
-            _slot_label(slot), estimated, budget, context_length, reserve, dropped,
+            safe_detail(_slot_label(slot)), estimated, budget, context_length, reserve, dropped,
         )
     return trimmed
 

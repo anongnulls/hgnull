@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hermes install-e2e leg player</title>
-<script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js" crossorigin="anonymous" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"></script>
 <style>
   :root {
     --bg: #0d1117; --panel: #161b22; --panel2: #1c2128; --border: #30363d;
@@ -321,15 +321,23 @@ async function loadZip(url) {
   // file opened locally) cannot fetch them. The page then becomes the
   // download-and-drop path — a normal link click DOES carry the user's
   // GitHub session.
-  statusEl.innerHTML =
-    `<div>Download the zip from here: <a href="${url}" style="color:#58a6ff" id="egg">${url.split('/').pop()}</a></div>` +
-    `<div>then drop it anywhere on this page<br>(or click anywhere on the page to pick the file).</div>`;
-  statusEl.onclick = (e) => {
-    fileInput.click()
-  };
-  egg.onclick = (e) => {
-    e.stopPropagation();
+  let download;
+  try { download = new URL(url); } catch { /* use the file picker */ }
+  if (!download || !['https:', 'http:'].includes(download.protocol) || download.username || download.password) {
+    fail('Invalid download URL. Drop a zip file here or click to pick one.');
+    statusEl.onclick = () => fileInput.click();
+    return false;
   }
+  const link = document.createElement('a');
+  link.href = download.href;
+  link.style.color = '#58a6ff';
+  link.textContent = download.href;
+  link.onclick = (event) => event.stopPropagation();
+  const prompt = document.createElement('div');
+  prompt.append('Download the zip from here: ', link);
+  statusEl.replaceChildren(prompt, 'then drop it anywhere on this page', document.createElement('br'),
+    '(or click anywhere on the page to pick the file).');
+  statusEl.onclick = () => fileInput.click();
   return false;
 }
 

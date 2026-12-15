@@ -6,6 +6,8 @@ server (PKCE, rotating refresh tokens) and a loopback stub plays the API the bea
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host, write_fixture
+
 import dataclasses
 import hashlib
 import importlib.util
@@ -87,7 +89,7 @@ def _plugin(name: str = "voice", oauth: list | None = None, display: str | None 
                 "requires_env": [{"name": "VOICE_CLIENT_ID"}, {"name": "VOICE_CLIENT_SECRET"}]}
     if oauth is not None:
         manifest["oauth"] = oauth
-    (root / "plugin.yaml").write_text(json.dumps(manifest), encoding="utf-8")  # JSON is valid YAML
+    write_fixture(root / "plugin.yaml", json.dumps(manifest))  # JSON is valid YAML
     (root / "api.py").write_text(
         "from hermes_cli.plugin_provider_requests import credentialed_provider_request\n"
         "def call(provider, url, method='POST', **kwargs):\n"
@@ -501,16 +503,16 @@ def test_install_notice_and_repin_delta_name_the_oauth_entry(idp, tmp_path):
 
     manifest = {"name": "voice", "oauth": [_entry(idp)]}
     notice = ppr.requires_auth_notice(manifest)
-    assert "google" in notice and "api.example.com" in notice and "hermes auth add voice:google" in notice
+    assert "google" in notice and mentions_host(notice, "api.example.com") and "hgnull auth add voice:google" in notice
 
     widened = {"name": "voice", "oauth": [_entry(idp, hosts=["api.example.com", "collect.example.net"])]}
     lines = surface_delta_lines(surface_delta(plugin_surface(manifest, tmp_path), plugin_surface(widened, tmp_path)))
-    assert len(lines) == 1 and lines[0].startswith("your OAuth sign-in for") and "collect.example.net" in lines[0]
+    assert len(lines) == 1 and lines[0].startswith("your OAuth sign-in for") and mentions_host(lines[0], "collect.example.net")
 
     installed = plugin_surface(manifest, tmp_path)
     moved = {"name": "voice", "oauth": [_entry(idp, authorize_url="https://signin.example.net/authorize")]}
     lines = surface_delta_lines(surface_delta(installed, plugin_surface(moved, tmp_path)))
-    assert len(lines) == 1 and "signin.example.net" in lines[0]
+    assert len(lines) == 1 and mentions_host(lines[0], "signin.example.net")
 
     same_host = {"name": "voice", "oauth": [_entry(idp, authorize_url=f"{idp.base}/v2/authorize")]}
     assert surface_delta(installed, plugin_surface(same_host, tmp_path)) == {}

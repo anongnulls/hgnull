@@ -1,5 +1,7 @@
 """Disposable production-runtime peer; only provider and vendor wire are synthetic."""
 
+from tests.fixture_security import write_fixture
+
 import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
@@ -234,8 +236,8 @@ async def probe():
                 if os.environ.get('AUTHORITY_PROBE_MODE') == 'crash':
                     await prepare_crash(runner, adapter, source, peer)
     finally:
-        Path(os.environ["HGNULL_HOME"], "receipt.json").write_text(json.dumps(receipt, indent=2))
-        Path(os.environ["HGNULL_HOME"], "frames.json").write_text(json.dumps(frames, indent=2))
+        write_fixture(Path(os.environ["HGNULL_HOME"], "receipt.json"), json.dumps(receipt, indent=2))
+        write_fixture(Path(os.environ["HGNULL_HOME"], "frames.json"), json.dumps(frames, indent=2))
         if api_handle is not None:
             from gateway.run_api import stop_gateway_api
             await stop_gateway_api(api_handle)
@@ -243,7 +245,7 @@ async def probe():
             http.should_exit = True
             await asyncio.wait_for(task, 10)
             listener.close()
-    print(json.dumps(receipt))
+    print("Authority probe completed")
 
 
 if __name__ == "__main__":

@@ -260,12 +260,7 @@ def _resolve_safe_cwd(cwd: str) -> str:
         return cwd
     if cwd and os.path.isdir(cwd):
         logger.warning(
-            "Configured terminal cwd %r exists but is not accessible to "
-            "this user (uid=%s) — falling back to the nearest usable "
-            "directory. If this is a gateway/cron process, check for "
-            "root-owned paths leaking into terminal.cwd / TERMINAL_CWD "
-            "(#65583).",
-            cwd, getattr(os, "getuid", lambda: "?")())
+            "Configured terminal cwd is inaccessible — falling back to the nearest usable directory. Check terminal.cwd / TERMINAL_CWD for root-owned paths.")
     parent = os.path.dirname(cwd) if cwd else ""
     while parent and not _cwd_usable(parent):
         next_parent = os.path.dirname(parent)

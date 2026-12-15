@@ -255,7 +255,7 @@ def atomic_replace(tmp_path: str | Path, target: str | Path) -> str:
                         break
                     if not _is_contended_windows_replace_error(retry_exc):
                         raise
-        logger.debug("atomic_replace: %s -> %s failed with %s; falling back to %s", tmp_str, real_path,
+        logger.debug("atomic_replace failed with %s; falling back to %s",
                      getattr(exc, "winerror", None) or errno.errorcode.get(exc.errno or 0, exc.errno),
                      "in-place rewrite" if contended else "copy")
         # The rewrite re-raises its own error, so an ACL denial is reported as such, not as contention.

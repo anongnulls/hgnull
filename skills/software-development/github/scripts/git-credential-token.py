@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Print the first unambiguous GitHub token in a git credential-store file."""
+"""Return a single credential to the calling process over a pipe only."""
 
+import os
 from pathlib import Path
+import stat
 import re
 import sys
 from urllib.parse import unquote, urlsplit
@@ -43,6 +45,13 @@ def _token_from_url(line: str) -> str:
 
 
 def main() -> int:
+    # Shell command substitution uses a pipe. Never expose a credential to
+    # the terminal, a redirected file, or a terminal transcript.
+    try:
+        if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+            return 1
+    except (OSError, ValueError):
+        return 1
     path = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else Path.home() / ".git-credentials"
     try:
         lines = path.read_bytes().split(b"\n")
@@ -56,7 +65,7 @@ def main() -> int:
             continue
         token = _token_from_url(line)
         if token:
-            print(token)
+            sys.stdout.write(token + "\n")
             return 0
     return 1
 

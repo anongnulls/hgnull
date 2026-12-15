@@ -22,6 +22,7 @@ from gateway.platforms._shared import get_scoped_secret as _get_scoped_secret
 from gateway.platforms._shared import loopback_peer_uid
 from gateway.platforms._shared import profile_scoped as _profile_scoped
 from gateway.platforms._shared import secrets_match
+from plugins.platforms.a2a.storage import archive_text, private_log_opener
 
 logger = logging.getLogger(__name__)
 
@@ -310,11 +311,13 @@ def post_callback(url: str, body: bytes, headers: dict, *, localhost_mode: bool,
 
 
 def audit(direction: str, peer: str, task_id: str, summary: str) -> None:
-    """Append an audit record (direction: inbound | outbound | push). Never raises."""
+    """Append metadata only. Conversation text belongs solely in the redacted history."""
     try:
         from hermes_constants import get_hermes_home, mkdir_under_hermes_home
-        rec = {"ts": time.time(), "direction": direction, "peer": peer, "task_id": task_id, "summary": (summary or "")[:500]}
-        with (mkdir_under_hermes_home(get_hermes_home()) / "a2a_audit.jsonl").open("a", encoding="utf-8") as fh:
+        rec = {"ts": time.time(), "direction": direction, "peer": archive_text(peer), "task_id": task_id,
+               "message_chars": len(summary or "")}
+        path = mkdir_under_hermes_home(get_hermes_home()) / "a2a_audit.jsonl"
+        with open(path, "a", encoding="utf-8", opener=private_log_opener) as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         logger.debug("A2A: audit write failed", exc_info=True)

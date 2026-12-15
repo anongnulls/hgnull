@@ -43,7 +43,7 @@ async def edit_overflow_split(
             await adapter._edit_text(chat_id, message_id, first_chunk)
     except Exception as e:
         if "not modified" not in str(e).lower():  # identical first chunk still sends continuations
-            logger.error("[%s] Overflow split: first-chunk edit failed: %s", adapter.name, _redact_telegram_error_text(e), exc_info=True)
+            logger.error("[%s] Overflow split: first-chunk edit failed: %s", adapter.name, type(e).__name__)
             return SendResult(success=False, error=_redact_telegram_error_text(e))
     if finalize:
         await adapter._record_sent_text(chat_id, message_id, quotable_text(first_chunk))
@@ -82,5 +82,5 @@ async def edit_overflow_split(
         delivered_chunks.append(chunk)
         prev_id = new_id
     last_id = continuation_ids[-1] if continuation_ids else message_id
-    logger.debug("[%s] Overflow split delivered %d chunks; last_id=%s", adapter.name, 1 + len(continuation_ids), last_id)
+    logger.debug("[%s] Overflow split delivered %d chunks", adapter.name, 1 + len(continuation_ids))
     return SendResult(success=True, message_id=last_id, continuation_message_ids=tuple(continuation_ids))

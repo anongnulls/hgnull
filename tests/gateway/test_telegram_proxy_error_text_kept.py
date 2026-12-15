@@ -1,9 +1,8 @@
-"""A Telegram error raised through a proxy whose URL holds no secret keeps its full text (and the
-polling-error traceback) at every site that redacts for a proxy: only a URL carrying something the
-log rendering leaves out (userinfo, path, query) reduces the text to ``<Type> via <host:port>``.
+"""Diagnose proxy authentication without logging raw exception text or tracebacks.
 
-Corporate proxies without credentials are where the real reason ("407 Proxy Authentication
-Required") matters most; a regression printed ``Telegram startup failed: None`` at all 8 sites."""
+Even a proxy with no configured credentials can reflect a sensitive request URL.
+The startup error remains available to the caller, independently of log verbosity.
+"""
 
 import asyncio
 import logging
@@ -58,7 +57,7 @@ async def _run_ladders(tg, adapter):
 
 
 async def _run_polling_callback(adapter):
-    """The polling error callback: network (warning) and unknown (error + traceback) branches."""
+    """The polling error callback: network (warning) and unknown (error) branches."""
     with patch.object(adapter, "_delete_webhook_best_effort", AsyncMock()), \
             patch.object(adapter, "_start_polling_resilient", AsyncMock(return_value=True)), \
             patch.object(adapter, "_handle_polling_network_error", AsyncMock()):
@@ -74,7 +73,7 @@ async def _run_polling_callback(adapter):
 
 
 @pytest.mark.parametrize("proxy", [CLEAN_PROXY])
-def test_secret_free_proxy_keeps_error_text_at_every_site(monkeypatch, caplog, proxy):
+def test_secret_free_proxy_keeps_status_without_raw_text_at_every_site(monkeypatch, caplog, proxy):
     tg, adapter = _adapter(monkeypatch, proxy)
 
     def _raise(**_kw):
@@ -104,15 +103,18 @@ def test_secret_free_proxy_keeps_error_text_at_every_site(monkeypatch, caplog, p
     for site, marker in sites.items():
         hits = [r for r in records if marker in r.getMessage()]
         assert hits, f"{site}: no log line"
-        assert all(DETAIL in r.getMessage() for r in hits), (site, [r.getMessage() for r in hits])
+        assert all("407 Proxy Authentication Required" in r.getMessage() for r in hits), site
+        assert all(DETAIL not in r.getMessage() for r in hits), site
     polling_error = next(r for r in records if sites["callback-error"] in r.getMessage())
-    assert polling_error.exc_info, "the polling-error traceback was dropped for a secret-free proxy"
+    assert not polling_error.exc_info
 
 
 def test_secret_bearing_proxy_still_drops_text_and_traceback(monkeypatch, caplog):
-    _, adapter = _adapter(monkeypatch, "http://bob:Sekr3tPW@proxy.example.com:3128")
+    _, adapter = _adapter(monkeypatch, "http://example:private-fixture@private-fixture.invalid:3128")
     with caplog.at_level(logging.DEBUG):
         asyncio.run(_run_polling_callback(adapter))
     hit = next(r for r in caplog.records if "Telegram polling error:" in r.getMessage())
-    assert hit.getMessage().endswith("RuntimeError via http://proxy.example.com:3128")
+    assert hit.getMessage().endswith("407 Proxy Authentication Required")
+    assert DETAIL not in caplog.text
+    assert "private-fixture" not in caplog.text
     assert not hit.exc_info

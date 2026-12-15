@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import json
 import logging
 import os
@@ -556,7 +558,7 @@ class TestPromptPluginEnvVars:
         mock_save.assert_called_once_with("LANGFUSE_PUBLIC_KEY", "pk-lf-123")
         # Should show url hint
         printed = " ".join(str(c) for c in console.print.call_args_list)
-        assert "langfuse.com" in printed
+        assert mentions_host(printed, "langfuse.com")
 
     def test_secret_uses_masked_prompt(self):
         from hermes_cli.plugins_cmd import _prompt_plugin_env_vars

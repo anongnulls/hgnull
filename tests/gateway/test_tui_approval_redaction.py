@@ -9,6 +9,8 @@ route through the module-level `_emit_approval_request` helper, which redacts
 before emitting.
 """
 
+from tests.fixture_security import mentions_host
+
 import inspect
 
 import pytest
@@ -36,7 +38,7 @@ class TestTuiApprovalEmitRedaction:
         # credential removed, non-command field + command structure preserved
         assert "ghp_01...6789" not in sent["params"]["command"]
         assert sent["params"]["description"] == "x"
-        assert "github.com" in sent["params"]["command"]
+        assert mentions_host(sent["params"]["command"], "api.github.com")
 
     def test_emit_approval_request_surfaces_hidden_characters_in_folder_and_site_fields(self, monkeypatch):
         """The card shows ``path``, ``host``, ``label`` and ``risk`` as it shows ``command`` and

@@ -60,10 +60,6 @@ class TestCredentialPoolPreservedOnAutoDetect:
                 quiet_mode=True,
             )
 
-        print(f"agent.provider = {agent.provider!r}")
-        print(f"agent.api_mode = {agent.api_mode!r}")
-        print(f"agent._credential_pool is pool = {agent._credential_pool is pool}")
-
         assert agent.provider == "anthropic", (
             f"Provider should be auto-detected as 'anthropic', got {agent.provider!r}"
         )

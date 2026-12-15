@@ -197,7 +197,7 @@ def _redact_cron_payload(text: str, what: str) -> str:
         from agent.redact import redact_sensitive_text
         return redact_sensitive_text(text, force=True)
     except Exception as e:
-        logger.warning("Failed to redact secrets from cron %s: %s", what, e)
+        logger.warning("Failed to redact secrets from cron %s: %s", what, type(e).__name__)
         return "[REDACTED - redaction failed]"
 
 
@@ -688,9 +688,7 @@ def _resolve_single_delivery_target(
                 continue
             chat_id = _get_home_target_chat_id(platform_name)
             if chat_id:
-                logger.info(
-                    "Job '%s' has deliver=origin but no origin; falling back to %s home channel",
-                    job.get("name", job.get("id", "?")), platform_name)
+                logger.info("Cron deliver=origin but no origin; falling back to platform home channel")
                 # Stands in for the primary conversation (NOT a broadcast): mirror-eligible.
                 return _home_target(platform_name, chat_id, "origin_fallback")
         return None
@@ -861,8 +859,7 @@ def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
         status = receipt["status"]
         receipts = job.setdefault("_bot_chat_delivery_receipts", {})
         receipts[target] = {"status": status, "delivery_id": key}
-        logger.info("Job '%s': Bot Chat %s receipt=%s status=%s",
-                    job_id, profile_label, key, status)
+        logger.info("Cron Bot Chat delivery settled=%s", status == "settled")
         if status == "settled":
             return None
         detail = ("completion unverified; do not resend" if status in ("queued", "claimed")
@@ -1192,7 +1189,7 @@ class _TargetDelivery:
 
 def _note_target_error(job: dict, msg: str, errors: list) -> None:
     """Log a per-target delivery failure as a WARNING and record it in ``errors``."""
-    logger.warning("Job '%s': %s", job["id"], msg)
+    logger.warning("Cron delivery target failed; see job errors for details")
     errors.append(msg)
 
 
@@ -1681,13 +1678,9 @@ def _prepare_target_delivery(
     origin = _resolve_origin(job) or {}
     origin_thread = origin.get("thread_id")
     if origin_thread and not thread_id:
-        logger.warning(
-            "Job '%s': origin has thread_id=%s but delivery target lost it (deliver=%s, target=%s)",
-            job["id"], origin_thread, job.get("deliver", "local"), target)
+        logger.warning("Cron origin has a thread id but delivery target lost it")
     elif thread_id:
-        logger.debug(
-            "Job '%s': delivering to %s:%s thread_id=%s",
-            job["id"], platform_name, chat_id, thread_id)
+        logger.debug("Threaded cron delivery started")
 
     # Mirror: origin, origin-less home fallback, user-written home, or explicit-target opt-in.
     origin_target = _target_matches_origin(origin, platform_name, chat_id, thread_id)
@@ -1739,9 +1732,7 @@ def _prepare_target_delivery(
         and runtime_adapter is not None
         and not _inchannel_surface_supported(runtime_adapter, platform_name)
     ):
-        logger.debug(
-            "Job '%s': cron_continuable_surface=in_channel not supported on %s, using thread",
-            job.get("id", "?"), platform_name)
+        logger.debug("Cron in_channel delivery unsupported on this platform, using thread")
         in_channel_surface = False
     if in_channel_surface and inchannel_continuable and live_adapter_ready:
         # Force flat (D2): an inherited thread_id would never match the flat seed (None). Gated
@@ -1786,15 +1777,7 @@ def _unresolved_delivery_outcome(job: dict, for_failure: bool, skipped: list) ->
     if deliver_value == "local":
         return None
     if deliver_value == "origin" and not skipped:
-        logger.info(
-            # deliver=origin with no resolvable origin and no configured home channels: treat as local
-            # rather than reporting an error. CLI-created jobs never capture a {platform, chat_id} origin,
-            # so failing here would make every CLI `deliver=origin` (or auto-detect) job emit a spurious "no
-            # delivery target resolved" error on every run (#43014). The output is still persisted in
-            # last_output for `cron list`/resume.
-            "Job '%s': deliver=origin but no origin or home channels — "
-            "skipping delivery (output saved in last_output)",
-            job.get("name", job.get("id", "?")))
+        logger.info("Cron deliver=origin but no origin or home channels — skipping delivery (output saved in last_output)")
         return None
     msg = "; ".join([f"no delivery target resolved for deliver={deliver_value}", *skipped])
     logger.warning("Job '%s': %s", job["id"], msg)

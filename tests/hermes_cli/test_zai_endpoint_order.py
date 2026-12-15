@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 
 import pytest
+
+from agent.fingerprints import persistent_digest
 
 
 class _Resp:
@@ -69,7 +70,7 @@ def test_generic_pick_cached_by_the_old_order_is_probed_again(zai_home, monkeypa
     detect = auth.detect_zai_endpoint
     monkeypatch.setattr(auth, "detect_zai_endpoint", lambda *a, **kw: detections.append(1) or detect(*a, **kw))
     key = "id.planandwallet"
-    cached = {"base_url": cached_url, "endpoint_id": cached_id, "key_hash": hashlib.sha256(key.encode()).hexdigest()[:16]}
+    cached = {"base_url": cached_url, "endpoint_id": cached_id, "key_hash": persistent_digest(key, purpose="zai-endpoint")}
     store = {"version": 1, "providers": {"zai": {"detected_endpoint": cached}}}
     (home / "auth.json").write_text(json.dumps(store), encoding="utf-8")
     monkeypatch.setenv("GLM_API_KEY", key)

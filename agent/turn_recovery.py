@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.conversation_compression import COMPRESSION_RETRY_CONTEXT_REDUCED_STATUS_TEMPLATE
 from agent.credential_auth_recovery import key_was_judged, refresh_after_401
 from agent.fast_mode import fast_mode_unprovisioned, mark_fast_mode_unavailable
@@ -262,7 +264,7 @@ def recover_before_classification(
     # sending ``speed`` to this model and retry now, before credential rotation benches the key.
     if fast_mode_unprovisioned(api_error, api_kwargs) and mark_fast_mode_unavailable(agent):
         _vlines(agent, f"⚠️  Fast mode isn't available for {agent.model} on this Anthropic organization — using standard speed for this session, retrying...")
-        logger.warning("%sFast mode: %s has a fast-mode limit of 0; standard speed for this session", agent.log_prefix, agent.model)
+        logger.warning("%sFast mode: %s has a fast-mode limit of 0; standard speed for this session", agent.log_prefix, safe_detail(agent.model))
         return True, active_system_prompt
 
     # Some providers 4xx on image_url content: record the (provider, model) and retry;
@@ -550,7 +552,7 @@ def _recover_welcome_tier(agent: Any, classified: Any, _retry: TurnRetryState) -
             except Exception:
                 return False
             _vlines(agent, f"↪️  {requested} isn't available without signing in; using {target} for now. Retrying...")
-            logger.info("%sNous free tier: moved %s -> %s after model_not_free", agent.log_prefix, requested, target)
+            logger.info("%sNous free tier: moved %s -> %s after model_not_free", agent.log_prefix, safe_detail(requested), safe_detail(target))
             return True
     route = ctx.get("welcome_route") if isinstance(ctx, dict) else None
     if route in _WELCOME_ROUTE_HEAL_COPY and not _retry.welcome_route_heal_attempted:
@@ -633,7 +635,7 @@ def _recover_rejected_effort(agent, api_error, sent: dict) -> None:
         return
     agent._reasoning_effort_rejected = True
     _vlines(agent, f"⚠️  {agent.model} rejects reasoning effort {sent['effort']} — using the route's default until the route changes, retrying...")
-    logger.warning("%sReasoning-effort recovery: dropping reasoning config for %s", agent.log_prefix, agent.model)
+    logger.warning("%sReasoning-effort recovery: dropping reasoning config for %s", agent.log_prefix, safe_detail(agent.model))
 
 
 def recover_after_classification(
@@ -748,10 +750,10 @@ def recover_after_classification(
             from agent.auxiliary_reasoning_floor import REASONING_FLOOR_EFFORT
             _vlines(agent, f"⚠️  {agent.model} cannot disable reasoning — using effort={REASONING_FLOOR_EFFORT} until the route changes, retrying...")
             logger.warning("%sReasoning-disable recovery: stepping reasoning up to %s for %s",
-                           agent.log_prefix, REASONING_FLOOR_EFFORT, agent.model)
+                           agent.log_prefix, REASONING_FLOOR_EFFORT, safe_detail(agent.model))
         else:
             _vlines(agent, f"⚠️  {agent.model} rejects disabling reasoning — using the route's default until the route changes, retrying...")
-            logger.warning("%sReasoning-disable recovery: dropping reasoning disable for %s", agent.log_prefix, agent.model)
+            logger.warning("%sReasoning-disable recovery: dropping reasoning disable for %s", agent.log_prefix, safe_detail(agent.model))
         return True, recovered_with_pool
 
     # Provider rejected the image bytes; shrinking can't help, so strip image parts.
@@ -1255,8 +1257,8 @@ def max_retries_exhausted_result(
 
     logger.error(
         "%sAPI call failed after %s retries. %s | provider=%s model=%s msgs=%s tokens=~%s",
-        agent.log_prefix, attempts, _final_summary,
-        provider, model, len(api_messages), f"{approx_tokens:,}",
+        agent.log_prefix, attempts, type(api_error).__name__,
+        safe_detail(provider), safe_detail(model), len(api_messages), f"{approx_tokens:,}",
     )
     if api_kwargs is not None:
         agent._dump_api_request_debug(api_kwargs, reason="max_retries_exhausted", error=api_error)
@@ -1573,7 +1575,7 @@ def validate_response_shape(agent: Any, response: Any) -> tuple[bool, list[str]]
             )
             logger.warning(
                 "Codex response status='%s' (error=%s). Routing to fallback. %s",
-                _codex_resp_status, _codex_error_msg, agent._client_log_context(),
+                safe_detail(_codex_resp_status), bool(_codex_error_msg), safe_detail(agent._client_log_context()),
             )
             return True, [f"response.status={_codex_resp_status}: {_codex_error_msg}"]
         # Stream backfill may have failed but normalize can still recover from output_text.
@@ -1589,9 +1591,9 @@ def validate_response_shape(agent: Any, response: Any) -> tuple[bool, list[str]]
         logger.warning(
             "Codex response.output is empty after stream backfill "
             "(status=%s, incomplete_details=%s, model=%s). %s",
-            getattr(response, "status", None), getattr(response, "incomplete_details", None),
-            getattr(response, "model", None),
-            f"api_mode={agent.api_mode} provider={agent.provider}",
+            safe_detail(getattr(response, "status", None)), bool(getattr(response, "incomplete_details", None)),
+            safe_detail(getattr(response, "model", None)),
+            safe_detail(f"api_mode={agent.api_mode} provider={agent.provider}"),
         )
         return True, ["response.output is empty"]
     if agent.api_mode == "anthropic_messages":

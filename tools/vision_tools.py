@@ -36,6 +36,7 @@ def _load_auxiliary_client() -> None:
 
 from hermes_constants import get_hermes_dir
 from tools.debug_helpers import DebugSession
+from tools.private_output import write_private_bytes as _write_private_bytes
 from tools.website_policy import check_website_access
 from tools.vision_tools_history_budget import (
     native_turn_duplicate as _native_turn_duplicate,
@@ -225,27 +226,6 @@ def _secure_cache_dir(new_subpath: str, old_name: str) -> Path:
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug("vision: cache dir chmod skipped: %s", exc)
     return cache_dir
-
-
-def _write_private_bytes(path: Path, data: bytes) -> None:
-    """Write ``data`` to ``path`` with owner-only (0600) permissions.
-
-    ``Path.write_bytes`` lands 0644 under a default umask. The enclosing cache
-    dir is 0700, so this matters only under ``HGNULL_HOME_MODE=0701`` — but
-    ``tools.computer_use.tool`` already writes private captures into this
-    very directory, and one directory with two file-mode conventions is the
-    kind of inconsistency that rots. POSIX mode bits are advisory on Windows
-    (``os.chmod`` there only toggles the read-only flag), so on an ``os.open``
-    failure this degrades to a plain write rather than failing the download.
-    """
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    try:
-        fd = os.open(str(path), flags, 0o600)
-    except OSError:
-        path.write_bytes(data)
-        return
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
 
 
 async def _ssrf_redirect_guard(response):
@@ -859,7 +839,7 @@ async def _run_analysis(
         from tools.context import is_interrupted
         if is_interrupted():
             return tool_error("Interrupted", success=False)
-        logger.info("Analyzing %s: %s", kind, source[:60])
+        logger.info("Analyzing %s", kind)
         logger.info("User prompt: %s", user_prompt[:100])
         analysis, scale_note = await stage(user_prompt, debug_call_data, temp_paths)
         analysis_length = len(analysis) if analysis else 0

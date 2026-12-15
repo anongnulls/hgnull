@@ -7,6 +7,8 @@ Split out of ``hermes_cli/main.py``. Names that still live in main are imported 
 import contextlib
 
 from typing import Optional
+from hermes_cli.output_privacy import display_endpoint, display_text
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.model_setup_flows_common import _ask, _ensure_dict_section, _print_numbered, _radiolist, _say
 
 
@@ -30,7 +32,7 @@ _GENERIC_API_KEY_PROVIDERS = frozenset({
 
 def _short_url(url: str) -> str:
     """``https://host/path/`` -> ``host/path`` for menu labels."""
-    return url.replace("https://", "").replace("http://", "").rstrip("/")
+    return display_endpoint(url).removeprefix("https://").removeprefix("http://").rstrip("/")
 
 
 def _clear_stale_openai_base_url():
@@ -45,8 +47,7 @@ def _clear_stale_openai_base_url():
     stale_url = get_env_value("OPENAI_BASE_URL")
     if stale_url:
         save_env_value("OPENAI_BASE_URL", "")
-        shown = f"{stale_url[:40]}..." if len(stale_url) > 40 else stale_url
-        print(f"Cleared stale OPENAI_BASE_URL from .env (was: {shown})")
+        print("Cleared stale OPENAI_BASE_URL from .env")
 
 
 # (task_key, display_name, short_description)
@@ -349,9 +350,9 @@ def _aux_flow_provider_model(task: str, provider_slug: str, curated_models: list
                      reasoning_effort=effort)
     effort_note = f" · reasoning {effort}" if effort else ""
     if selected:
-        print(f"{display_name}: {provider_slug} · {selected}{effort_note}")
+        print(display_text(f"{display_name}: {provider_slug} · {selected}{effort_note}"))
     else:
-        print(f"{display_name}: {provider_slug} (provider default model){effort_note}")
+        print(display_text(f"{display_name}: {provider_slug} (provider default model){effort_note}"))
 
 
 def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
@@ -386,8 +387,8 @@ def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
     except ValueError as exc:  # .env write-locked: the refusal names the variable, never the key
         print(f"  ✗ {exc}")
         return
-    print(f"{display_name}: custom ({_short_url(url)})" + (f" · {model}" if model else "")
-          + (f" · reasoning {effort}" if effort else ""))
+    print(display_text(f"{display_name}: custom ({_short_url(url)})" + (f" · {model}" if model else "")
+          + (f" · reasoning {effort}" if effort else "")))
 
 
 _CANCELLED = object()
@@ -562,7 +563,7 @@ def _save_custom_provider(base_url, api_key="", model="", context_length=None, n
     providers.append(entry)
     cfg["custom_providers"] = providers
     save_config(cfg)
-    print(f'  💾 Saved to custom providers as "{name}" (edit in config.yaml)')
+    print(display_text(f'  💾 Saved to custom providers as "{name}" (edit in config.yaml)'))
 
 
 def _remove_custom_provider(config):
@@ -754,7 +755,7 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     # Already configured — offer K / R / C
     from hermes_cli.env_loader import format_secret_source_suffix
     source_suffix = format_secret_source_suffix(key_env) if key_env else ""
-    print(f"  {pconfig.name} API key: {existing_key[:8]}... ✓{source_suffix}")
+    print(f"  {safe_detail(pconfig.name)} API key: configured ✓{safe_detail(source_suffix)}")
     if not key_env:
         # Nothing we can rewrite; just acknowledge and move on.
         print()
@@ -782,7 +783,16 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
 
 def _infer_stepfun_region(base_url: str) -> str:
     """Infer the current StepFun region from the configured endpoint."""
-    return "china" if "api.stepfun.com" in (base_url or "").strip().lower() else "international"
+    from urllib.parse import urlsplit
+
+    try:
+        url = urlsplit((base_url or "").strip())
+        if (url.scheme == "https" and url.hostname == "api.stepfun.com"
+                and url.port in (None, 443) and url.username is None):
+            return "china"
+    except ValueError:
+        pass
+    return "international"
 
 
 def _stepfun_base_url_for_region(region: str) -> str:

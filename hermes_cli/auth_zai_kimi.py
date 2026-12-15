@@ -7,7 +7,6 @@ lazily per function so ``hermes_cli.auth.<helper>`` patches still intercept and 
 from __future__ import annotations
 
 import logging
-import hashlib
 import threading
 import time
 from typing import Dict, Optional
@@ -150,7 +149,9 @@ def detect_cached_zai_base_url(api_key: str, default_url: str) -> str:
     Successful detections are persisted by key hash when possible. A call that finds a probe for its
     key already running waits for it and reuses its outcome.
     """
-    key_hash = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+    from agent.fingerprints import persistent_digest
+
+    key_hash = persistent_digest(api_key, purpose="zai-endpoint")
     asked = time.monotonic()
     endpoint, fallback = _zai_cached_endpoint(key_hash, default_url)
     if endpoint is not None:

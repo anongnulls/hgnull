@@ -36,6 +36,8 @@ from typing import Optional
 
 from hermes_platform.host.facts import os_family
 
+from hermes_cli.output_privacy import display_text
+
 # Unit-name patterns for installed-but-not-running units. Running backends are found by argv, so a
 # unit with any other name is still reported while it runs.
 _UNIT_PATTERNS = ("hermes-serve*", "hermes-dashboard*", "hermes-backend*")
@@ -443,4 +445,4 @@ def cmd_backends_report(args) -> None:
     if getattr(args, "json", False):
         print(json.dumps({"applied": False, "backends": [asdict(i) for i in items]}, indent=2))
         return
-    print("\n".join(format_report(items)))
+    print(display_text("\n".join(format_report(items))))

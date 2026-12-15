@@ -13,6 +13,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING, TypeVar
 
+from utils.safe_diagnostics import safe_detail
+
 from hermes_constants import get_hermes_home
 
 
@@ -160,7 +162,7 @@ class CredentialPoolSelectionMixin:
                 logger.warning(
                     "%s: not refreshing OAuth credential %s: its refresh token is single-use and the rotated one could "
                     "not be saved to %s (%s). Make %s writable%s.",
-                    self.provider, entry.label or entry.id[:8], target, exc, target.parent, hint)
+                    safe_detail(self.provider), safe_detail(entry.label or entry.id[:8]), safe_detail(str(target)), type(exc).__name__, safe_detail(str(target.parent)), safe_detail(hint))
                 return False
         return True
 
@@ -220,7 +222,7 @@ class CredentialPoolSelectionMixin:
             self._sync_device_code_entry_to_auth_store(saved, spent=entry.refresh_token)
         except OSError as exc:  # disk full, a lock timeout: the caller keeps the pair and saves it again
             logger.warning("%s pool: saving a rotated pair before retaking the pool lock failed: %s",
-                           self.provider, exc)
+                           safe_detail(self.provider), type(exc).__name__)
 
     def _regain_pool_lock(self, state: threading.local) -> None:
         """Retake the pool lock released for a POST: drop the store locks, wait for it holding nothing, retake them."""
@@ -300,7 +302,7 @@ class CredentialPoolSelectionMixin:
                         live, access_token=rotated.access_token, refresh_token=rotated.refresh_token,
                         last_refresh=rotated.last_refresh), clear_status=False)
         except (TimeoutError, OSError):  # a busy store or a failed save: the probe is optional, the request is not
-            logger.debug("%s pool: renewing a cooling row for the quota probe failed", self.provider, exc_info=True)
+            logger.debug("%s pool: renewing a cooling row for the quota probe failed", safe_detail(self.provider))
 
     def _adopt_store_rows(self, rows: dict[str, dict[str, Any]], *, counters: bool) -> None:
         seen = self._store_seen or {}

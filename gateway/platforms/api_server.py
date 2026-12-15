@@ -2081,10 +2081,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                           or self._last_resolved_model.get("*"))
             if _recovered and not is_virtual_model(_recovered, self._model_name):
                 logger.warning(
-                    "Empty model resolved for session=%s — recovering "
-                    "last-known-good model %s (config read likely returned "
-                    "empty; see #35314)",
-                    _resolved_key, _recovered)
+                    "Empty model resolved — recovering last-known-good model (config read likely returned empty)")
                 model = _recovered
         elif not is_virtual_model(model, self._model_name):
             if _resolved_key:
@@ -3983,9 +3980,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             # heartbeat loop updates last_heartbeat/metrics_today (#52323).
             self._publish_runtime_status()
             self._track_background_task(asyncio.create_task(self._heartbeat_loop()))
-            logger.info(
-                "[%s] API server listening on http://%s:%d (model: %s)",
-                self.name, self._host, self._port, self._model_name)
+            logger.info("API server listening on port %d", self._port)
             return True
         except Exception as e:
             logger.error("[%s] Failed to start API server: %s", self.name, e)

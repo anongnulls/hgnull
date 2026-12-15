@@ -15,6 +15,8 @@ Covers LINE adapter behavior from the PR review:
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import asyncio
 import hashlib
 import hmac
@@ -266,7 +268,7 @@ class TestSendRouting:
     def test_format_message_strips_markdown(self, adapter):
         out = adapter.format_message("**bold** [link](https://x.com)")
         assert "**" not in out
-        assert "https://x.com" in out
+        assert mentions_host(out, "https://x.com")
 
 
 # ---------------------------------------------------------------------------

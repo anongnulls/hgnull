@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.credential_pool_admin import CredentialPoolAdminMixin
 from agent.credential_pool_model_cooldowns import CredentialPoolModelCooldownMixin, model_cooldown_until
 from agent.credential_pool_errors import (
@@ -29,7 +31,7 @@ from hermes_cli.auth_plugin_providers import plugin_refresh_hook
 from hermes_cli.auth_codex import _record_codex_quota_exhausted
 from agent.credential_pool_plugin import apply_plugin_refresh_result, plugin_row_is_expiring, recover_failed_plugin_refresh
 from agent.credential_persistence import (
-    fingerprint_secret_value,
+    matches_secret_fingerprint,
     is_borrowed_credential_source,
     sanitize_borrowed_credential_payload,
 )
@@ -747,7 +749,7 @@ def _write_through_provider_state_to_global_root(
     try:
         auth_mod._persist_provider_state_to_store(provider_id, state, global_path, set_active=False)
     except Exception as exc:  # pragma: no cover - best effort
-        logger.debug("%s pool refresh: write-through to global root failed: %s", provider_id, exc)
+        logger.debug("%s pool refresh: write-through to global root failed: %s", safe_detail(provider_id), type(exc).__name__)
 
 
 def _singleton_target_for_entry(pool: CredentialPool, entry: PooledCredential) -> Optional[Path]:
@@ -881,7 +883,7 @@ def persist_pool_entries(
             logger.warning(
                 "%s pool: write-through of borrowed root grant failed (%s); "
                 "not materializing a profile-local copy",
-                provider, exc,
+                safe_detail(provider), type(exc).__name__,
             )
         return None
     return write_credential_pool(  # owned rows: the caller takes the store's order under its lock before writing
@@ -1214,12 +1216,12 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                                   and stored.last_status in {STATUS_DEAD, STATUS_EXHAUSTED} - {entry.last_status}):
                 logger.debug(
                     "Pool entry %s: adopting the %s row %s by another pool instance",
-                    entry.id, display, "rotated" if tokens_changed else f"marked {stored.last_status}",
+                    safe_detail(entry.id), safe_detail(display), safe_detail("rotated" if tokens_changed else f"marked {stored.last_status}"),
                 )
                 self._replace_entry(entry, stored)
                 return stored
         except Exception as exc:
-            logger.debug("Failed to sync %s OAuth entry from credential pool: %s", display, exc)
+            logger.debug("Failed to sync %s OAuth entry from credential pool: %s", safe_detail(display), type(exc).__name__)
         return entry
 
     _sync_anthropic_entry_from_pool_store = _sync_entry_from_pool_store
@@ -1379,7 +1381,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     _store_provider_state(auth_store, self.provider, state, set_active=False)
                     _save_auth_store(auth_store)
         except Exception as exc:
-            logger.debug("Failed to sync %s pool entry back to auth store: %s", self.provider, exc)
+            logger.debug("Failed to sync %s pool entry back to auth store: %s", safe_detail(self.provider), type(exc).__name__)
         return True
 
     def _apply_entry_to_singleton_state(self, entry: PooledCredential, state: dict[str, Any]) -> bool:
@@ -1595,7 +1597,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         except _RefreshDone as done:
             return done.result
         except Exception as exc:
-            logger.debug("Credential refresh failed for %s/%s: %s", self.provider, entry.id, exc)
+            logger.debug("Credential refresh failed for %s/%s: %s", safe_detail(self.provider), safe_detail(entry.id), type(exc).__name__)
             return self._recover_failed_refresh(entry, exc)
 
         return self._commit_rotation(entry, updated)
@@ -1653,7 +1655,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # silent quarantine looked like "I logged in once and Hermes keeps failing" (#113023).
                 logger.warning(
                     "%s OAuth refresh token is terminally invalid (%s); clearing local token state. "
-                    "Re-run 'hgnull auth add %s' to sign in again.", display, exc, self.provider)
+                    "Re-run 'hgnull auth add %s' to sign in again.", safe_detail(display), type(exc).__name__, safe_detail(self.provider))
                 # A source label is not a grant (#120741): drop the singleton-seeded rows only when the singleton
                 # held this rejected grant; an independent ``manual:device_code`` login leaves them alone.
                 if self._clear_terminal_tokens_state(entry, exc):
@@ -1881,10 +1883,10 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                         logger.warning(
                             "credential pool: pruning DEAD manual entry %s "
                             "(reason=%s, age=%.1fh) — re-add via `hgnull auth add %s`",
-                            entry.label or entry.id[:8],
-                            entry.last_error_reason or "unknown",
+                            safe_detail(entry.label or entry.id[:8]),
+                            safe_detail(entry.last_error_reason or "unknown"),
                             (now - dead_at) / 3600.0,
-                            self.provider,
+                            safe_detail(self.provider),
                         )
                         entries_to_prune.append(entry.id)  # can't mutate while iterating
                         cleared_any = True
@@ -1936,7 +1938,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         if last is not None and (now - last) < NO_AVAILABLE_ENTRIES_LOG_THROTTLE_SECONDS:
             return
         self._last_no_entries_log_at = now
-        logger.info("credential pool %s: no available entries (all exhausted or empty)", self.provider)
+        logger.info("credential pool %s: no available entries (all exhausted or empty)", safe_detail(self.provider))
 
     # ---- rotation ----------------------------------------------------------
 
@@ -2007,7 +2009,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             # not come back with this pool's older cooldowns.
             with self._store_synced():
                 self._cool_down_model(entry, model, error_context, failure_reason=failure_reason)
-            logger.info("credential pool: %s unavailable for model %s; other models stay available", _label, model)
+            logger.info("credential pool: %s unavailable for model %s; other models stay available", safe_detail(_label), safe_detail(model))
             self._current_id = None
             return frozenset(), model
         self._mark_exhausted(entry, status_code, error_context, failure_reason=failure_reason, bench=bench)
@@ -2167,7 +2169,7 @@ def _upsert_entry(entries: list[PooledCredential], provider: str, source: str, p
         # previous process had just persisted. Compare fingerprints instead.
         known_fingerprint = existing.extra.get("secret_fingerprint")
         if isinstance(known_fingerprint, str) and known_fingerprint:
-            token_changed = fingerprint_secret_value(incoming_token) != known_fingerprint
+            token_changed = not matches_secret_fingerprint(incoming_token, known_fingerprint)
     for key, value in payload.items():
         if key in {"id", "priority"} or value is None or (key == "label" and existing.label):
             continue
@@ -2466,10 +2468,10 @@ def _warn_env_ingestion_once(provider: str, env_var: str) -> None:
         "Ingested %s from environment into the %s credential pool — this "
         "enables %s spend. Remove the key or run "
         "hgnull auth remove %s <n> to suppress.",
-        env_var,
-        provider,
-        "OpenRouter" if provider == "openrouter" else provider,
-        provider,
+        safe_detail(env_var),
+        safe_detail(provider),
+        safe_detail("OpenRouter" if provider == "openrouter" else provider),
+        safe_detail(provider),
     )
 
 

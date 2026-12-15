@@ -695,11 +695,23 @@ def _write_file(path: Path, label: str, render: Any) -> bool:
     Rendering runs inside the guard so a serialisation error is logged, not raised; a partial file a
     failed write left behind is removed, so an existing report file is always a complete one."""
     try:
-        path.write_text(render() if callable(render) else json.dumps(render, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        from agent.redact import redact_for_egress
+        from agent.redact_structured import redact_structured
+        from utils.private_output import open_private_text
+        if callable(render):
+            report = redact_for_egress(render(), urls=True)
+        else:
+            report = json.dumps(redact_structured(render), indent=2, ensure_ascii=False) + "\n"
+        handle = open_private_text(path, mode="x")
+        try:
+            with handle:
+                handle.write(report)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
         return True
     except Exception as e:
-        logger.debug("Curator %s write failed: %s", label, e)
-        path.unlink(missing_ok=True)
+        logger.debug("Curator %s write failed: %s", label, type(e).__name__)
         return False
 
 
@@ -725,7 +737,7 @@ def _write_run_report(
         suffix += 1
         run_dir = root / f"{stamp}-{suffix}"
     try:
-        run_dir.mkdir(parents=True, exist_ok=False)
+        run_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
     except Exception as e:
         logger.debug("Curator run dir create failed: %s", e)
         return None
@@ -886,7 +898,8 @@ def _llm_meta(summary: str, error: Optional[str] = None) -> dict[str, Any]:
 def _notify(on_summary: Optional[Callable[[str], None]], message: str) -> None:
     if on_summary:
         with contextlib.suppress(Exception):
-            on_summary(message)
+            from agent.redact import redact_for_egress
+            on_summary(redact_for_egress(message, urls=True))
 
 
 def _safe_curated_report() -> list[dict[str, Any]]:

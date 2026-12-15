@@ -36,8 +36,12 @@ class FakeIdP:
                 code = secrets.token_urlsafe(16)
                 idp.codes[code] = q["code_challenge"][0]
                 state = idp.override_state if idp.override_state is not None else q["state"][0]
+                location = f"{q['redirect_uri'][0]}?{urlencode({'code': code, 'state': state})}"
+                if "\r" in location or "\n" in location:
+                    self.send_error(400)
+                    return
                 self.send_response(302)
-                self.send_header("Location", f"{q['redirect_uri'][0]}?{urlencode({'code': code, 'state': state})}")
+                self.send_header("Location", location)
                 self.end_headers()
 
             def do_POST(self):
@@ -96,6 +100,7 @@ class FakeIdP:
             host, port = self.server.server_address[:2]
             ca = make_test_ca(Path(tls_dir), [name or host])
             context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(ca.leaf_pem, ca.leaf_key)
             self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
             self.base = f"https://{name or host}" + ("" if port == 443 else f":{port}")

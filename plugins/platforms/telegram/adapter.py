@@ -45,6 +45,13 @@ def _redact_telegram_error_text(error: object, proxy_url: str | None = None) -> 
         return "<telegram error redacted>"
 
 
+def _connection_failure(error: BaseException) -> str:
+    """Keep actionable proxy diagnostics without forwarding arbitrary error text or URLs."""
+    if "407 proxy authentication required" in str(error).lower():
+        return "407 Proxy Authentication Required"
+    return type(error).__name__
+
+
 def _consume_abandoned_task(task: asyncio.Task) -> None:
     """Observe a detached task's terminal exception to avoid noisy loop logs."""
     try:
@@ -52,7 +59,7 @@ def _consume_abandoned_task(task: asyncio.Task) -> None:
     except asyncio.CancelledError:
         pass
     except Exception:
-        logger.debug("Abandoned Telegram init task failed after timeout", exc_info=True)
+        logger.debug("Abandoned Telegram init task failed after timeout")
 
 
 async def _await_with_thread_deadline(
@@ -102,7 +109,7 @@ async def _shutdown_abandoned_app(app) -> None:
     try:
         await app.shutdown()
     except Exception:
-        logger.debug("Abandoned Telegram app.shutdown() failed", exc_info=True)
+        logger.debug("Abandoned Telegram app.shutdown() failed")
     bot = getattr(app, "bot", None)
     for request in (getattr(bot, "_request", None) if bot is not None else None) or ():
         shutdown = getattr(request, "shutdown", None)
@@ -113,7 +120,7 @@ async def _shutdown_abandoned_app(app) -> None:
             if asyncio.iscoroutine(result) or asyncio.isfuture(result):
                 await result
         except Exception:
-            logger.debug("Abandoned Telegram request shutdown failed", exc_info=True)
+            logger.debug("Abandoned Telegram request shutdown failed")
 
 try:
     from telegram import Update, Bot, Message, InlineKeyboardButton, InlineKeyboardMarkup
@@ -129,7 +136,7 @@ try:
     TELEGRAM_AVAILABLE = True
 except ImportError as _import_exc:
     # Not installed is a normal optional state (debug); installed-but-broken logs its traceback (#87455).
-    logger.log(logging.DEBUG if _import_exc.name == "telegram" else logging.WARNING, "[Telegram] python-telegram-bot import failed: %s", _import_exc, exc_info=True)
+    logger.log(logging.DEBUG if _import_exc.name == "telegram" else logging.WARNING, "[Telegram] python-telegram-bot import failed: %s", type(_import_exc).__name__)
     TELEGRAM_AVAILABLE = False
     Update: Any = None
     Bot: Any = None
@@ -158,7 +165,7 @@ from agent.i18n import get_language, t
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import (
     BasePlatformAdapter, ExecApprovalPrompt, SendResult, unauthorized_action_notice,
-    cache_image_from_bytes_async, cache_audio_from_bytes_async, cache_video_from_bytes_async, resolve_proxy_url, safe_proxy_url_for_log, describe_proxy_error, SUPPORTED_VIDEO_TYPES,
+    cache_image_from_bytes_async, cache_audio_from_bytes_async, cache_video_from_bytes_async, resolve_proxy_url, describe_proxy_error, SUPPORTED_VIDEO_TYPES,
     SUPPORTED_DOCUMENT_TYPES, SUPPORTED_IMAGE_DOCUMENT_TYPES, _TEXT_INJECT_EXTENSIONS, utf16_len, env_proxy_for_redaction,
 )
 
@@ -211,7 +218,7 @@ from plugins.platforms.telegram.telegram_media_retry import unconfirmed_media_re
 from plugins.platforms.telegram import telegram_flood_window as _flood_window
 from plugins.platforms.telegram.telegram_media_fetch import (
     cache_replied_media, fetch_telegram_file, local_root, merged_typed_text, record_typed_text)
-from plugins.platforms.telegram.telegram_ids import normalize_telegram_chat_id, parse_send_target, parse_telegram_message_id
+from plugins.platforms.telegram.telegram_ids import log_id, normalize_telegram_chat_id, parse_send_target, parse_telegram_message_id
 from plugins.platforms.telegram.telegram_resolved_prompt import edit_keeping_prompt
 from plugins.platforms.telegram.telegram_clarify_binding import ClarifyPrompt, tap_matches_prompt
 from plugins.platforms.telegram.dm_topic_callbacks import DmPromptIndex
@@ -739,7 +746,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 return bool(auth_fn(source))
             except Exception:
                 logger.debug(
-                    "[Telegram] Falling back to env-only callback auth for user %s", normalized_user_id, exc_info=True)
+                    "[Telegram] Falling back to env-only callback auth for user %s", normalized_user_id)
         decision = self._env_allowlist_decision(normalized_user_id)
         if decision is None:
             # Fail-closed: no allowlist means deny unless GATEWAY_ALLOW_ALL_USERS is set.
@@ -819,7 +826,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 profile = getattr(source, "profile", None) or getattr(self, "_owner_profile", None)
                 return behavior_fn(Platform.TELEGRAM, profile=profile) != "ignore"
             except Exception:
-                logger.debug("[Telegram] Failed to resolve unauthorized DM behavior; falling back to adapter-local override", exc_info=True)
+                logger.debug("[Telegram] Failed to resolve unauthorized DM behavior; falling back to adapter-local override")
         extra = getattr(getattr(self, "config", None), "extra", None) or {}
         return str(extra.get("unauthorized_dm_behavior", "")).strip().lower() in ("pair", "decline")
 
@@ -867,7 +874,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     try:
                         authorized = bool(auth_fn(source))
                     except Exception:
-                        logger.debug("[Telegram] Falling back to env-only auth for user %s", user_id, exc_info=True)
+                        logger.debug("[Telegram] Falling back to env-only auth for user %s", user_id)
         if authorized is None:
             authorized = self._env_allowlist_decision(user_id)
             if authorized is None and adapter_allow_from is None:
@@ -1011,7 +1018,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         except Exception:
             logger.debug(
                 "[%s] delete_topic_binding failed for chat=%s thread=%s — skipping prune",
-                self.name, chat_id, thread_id, exc_info=True)
+                self.name, chat_id, thread_id)
             return
         if removed:
             logger.info(
@@ -1061,8 +1068,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         self._prune_stale_dm_topic_binding(send_kwargs.get("chat_id"), self._metadata_thread_id(metadata), metadata=metadata)
                     else:
                         raise
-                    logger.warning("[%s] Telegram %s rejected (%s), retrying with routing %s", self.name, media_label, _redact_telegram_error_text(send_err),
-                        {k: send_kwargs.get(k) for k in ("message_thread_id", "direct_messages_topic_id", "reply_to_message_id")})
+                    logger.warning("[%s] Telegram media rejected (%s), retrying with alternate routing", self.name, type(send_err).__name__)
                     if reset_media is not None:
                         reset_media()
 
@@ -1339,7 +1345,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         """SendResult for a transient/unknown rich-API failure (request may have reached Telegram, so the
         caller must NOT legacy-resend); retry semantics mirror legacy send()."""
         safe_error = _redact_telegram_error_text(exc)
-        logger.warning("[%s] %s transient failure (no legacy resend): %s", self.name, what, safe_error)
+        logger.warning("[%s] %s transient failure (no legacy resend): %s", self.name, what, type(exc).__name__)
         return rich_failure_result(exc, safe_error, retry_after=retry_after)
 
     def _send_retry_is_final(self, result: SendResult) -> bool:
@@ -1359,7 +1365,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         # The store never raises (a failed index write must not fail a send that landed), so its
         # result is the only signal: a broken index silently degrades every later quote-reply.
         if not await rich_sent_store.record_async(str(chat_id), str(message_id), content):
-            logger.warning("[Telegram] failed to index sent message %s for quote-reply recovery", message_id)
+            logger.warning("[Telegram] failed to index sent message %s for quote-reply recovery", log_id(message_id))
 
     async def _try_send_rich(
         self, chat_id: str, content: str, reply_to: Optional[str], metadata: Optional[dict[str, Any]]) -> Optional[SendResult]:
@@ -1415,7 +1421,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             return False
         if self._is_rich_capability_error(exc):
             self._rich_send_disabled = True
-        logger.debug("[%s] %s rejected (%s) — falling back to %s", self.name, what, _redact_telegram_error_text(exc), fallback)
+        logger.debug("[%s] %s rejected (%s), falling back to %s", self.name, what, type(exc).__name__, fallback)
         return True
 
     async def _try_edit_rich(
@@ -1465,11 +1471,11 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             if self._is_rich_capability_error(exc):
                 self._rich_draft_disabled = True
                 logger.debug(
-                    "[%s] sendRichMessageDraft unsupported (%s) — using legacy drafts", self.name, _redact_telegram_error_text(exc))
+                    "[%s] sendRichMessageDraft unsupported (%s) — using legacy drafts", self.name, type(exc).__name__)
             else:
                 logger.debug(
                     "[%s] sendRichMessageDraft transient failure (%s) — legacy draft this frame", self.name,
-                    _redact_telegram_error_text(exc))
+                    type(exc).__name__)
             return False
 
     async def _drain_polling_connections(self) -> None:
@@ -1502,7 +1508,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             await _await_with_thread_deadline(awaitable, timeout=_DRAIN_TIMEOUT)
             return True
         except Exception:
-            logger.debug("[%s] " + failure_msg, self.name, exc_info=True)
+            logger.debug("[%s] " + failure_msg, self.name)
             return False
 
     def _orphan_and_rebuild_polling_client(self, polling_req) -> None:
@@ -1520,7 +1526,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         try:
             polling_req._client = build()
         except Exception:
-            logger.debug("[%s] Failed to rebuild polling HTTP client after hung drain", self.name, exc_info=True)
+            logger.debug("[%s] Failed to rebuild polling HTTP client after hung drain", self.name)
             return
         logger.warning("[%s] Replaced wedged getUpdates HTTP client after drain timeout (likely CLOSE-WAIT socket)", self.name)
 
@@ -1532,7 +1538,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 # Same cancellation-swallowing httpcore scope as shutdown(): wall-clock deadline.
                 await _await_with_thread_deadline(aclose(), timeout=_DRAIN_TIMEOUT)
             except Exception:
-                logger.debug("[%s] Orphan polling client aclose failed (non-fatal)", self.name, exc_info=True)
+                logger.debug("[%s] Orphan polling client aclose failed (non-fatal)", self.name)
 
         try:
             task = asyncio.ensure_future(_orphan_aclose())
@@ -1732,8 +1738,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         if self._teardown_started or self.has_fatal_error:
             return
         if self._recovery_in_flight():
-            logger.debug(
-                "[%s] Telegram polling recovery already scheduled; ignoring %s: %s", self.name, reason, _redact_telegram_error_text(error))
+            logger.debug("[%s] Telegram polling recovery already scheduled, ignoring %s", self.name, type(error).__name__)
             return
         self._send_path_degraded = True
         # Polling died mid-session on an adapter that published "connected"
@@ -1744,13 +1749,11 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         if isinstance(error, _PollingStallError):
             # Not a retry promise: the recovery path hands a confirmed stall straight to the supervisor
             # (``_go_fatal_network`` logs the single error-level line for it).
-            logger.warning(
-                "[%s] Telegram polling stall confirmed (%s); handing off to the supervisor for an adapter rebuild. "
-                "Error: %s", self.name, reason, _redact_telegram_error_text(error))
+            logger.warning("[%s] Telegram polling stall confirmed (%s), handing off to the supervisor for an adapter rebuild",
+                           self.name, reason)
         else:
-            logger.warning(
-                "[%s] Telegram polling degraded (%s); gateway stays alive and will retry. Error: %s", self.name, reason,
-                _redact_telegram_error_text(error))
+            logger.warning("[%s] Telegram polling degraded (%s), gateway stays alive and will retry: %s",
+                           self.name, reason, type(error).__name__)
         self._spawn_polling_recovery(asyncio.get_running_loop(), self._handle_polling_network_error(error))
 
     async def _delete_webhook_best_effort(self, *, require_success: bool = False) -> bool:
@@ -1772,7 +1775,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 raise OSError("Telegram deleteWebhook did not complete during initial connect") from err
             logger.warning(
                 "[%s] deleteWebhook failed with a recoverable network error; continuing to polling so getUpdates/retry can recover: %s",
-                self.name, _redact_telegram_error_text(err))
+                self.name, type(err).__name__)
             self._send_path_degraded = True
             return False
 
@@ -1858,7 +1861,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             if self._looks_like_polling_conflict(err):
                 logger.warning(
                     "[%s] Telegram polling bootstrap conflict; gateway stays alive while conflict retry runs: %s",
-                    self.name, _redact_telegram_error_text(err))
+                    self.name, type(err).__name__)
                 self._spawn_polling_recovery(asyncio.get_running_loop(), self._handle_polling_conflict(err))
                 return False
             if self._looks_like_network_error(err):
@@ -1921,7 +1924,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 f"Telegram polling stall confirmed ({_redact_telegram_error_text(error)}); rebuilding the adapter instead of reusing "
                 "a wedged Updater/dispatcher in place."
             )
-            await self._go_fatal_network(message, "[%s] %s (rebuilding adapter via supervisor)", self.name, message)
+            await self._go_fatal_network(message, "[%s] Confirmed polling stall, rebuilding adapter via supervisor", self.name)
             return
         MAX_NETWORK_RETRIES = 10
         BASE_DELAY = 5
@@ -1932,12 +1935,12 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         if attempt > MAX_NETWORK_RETRIES:
             message = (
                 f'Telegram polling could not reconnect after {MAX_NETWORK_RETRIES:d} network error retries. Escalating to gateway recovery.')
-            await self._go_fatal_network(message, "[%s] %s Last error: %s", self.name, message, _redact_telegram_error_text(error, self._ptb_proxy_url))
+            await self._go_fatal_network(message, "[%s] %s Last error: %s", self.name, message, _connection_failure(error))
             return
         delay = min(BASE_DELAY * (2 ** (attempt - 1)), MAX_DELAY)
         logger.warning(
             "[%s] Telegram network error (attempt %d/%d), reconnecting in %ds. Error: %s", self.name, attempt,
-            MAX_NETWORK_RETRIES, delay, _redact_telegram_error_text(error, self._ptb_proxy_url))
+            MAX_NETWORK_RETRIES, delay, _connection_failure(error))
         await asyncio.sleep(delay)
         if self._teardown_started:
             return
@@ -1967,7 +1970,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         except Exception as retry_err:
             if self._teardown_started:
                 return
-            logger.warning("[%s] Telegram polling reconnect failed: %s", self.name, _redact_telegram_error_text(retry_err, self._ptb_proxy_url))
+            logger.warning("[%s] Telegram polling reconnect failed: %s", self.name, _connection_failure(retry_err))
             # Polling is dead and no more error callbacks will fire — chain the retry ourselves.
             if not self.has_fatal_error and not self._teardown_started:
                 task = asyncio.ensure_future(self._handle_polling_network_error(retry_err))
@@ -2099,7 +2102,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         self._ingress_stalled_heartbeats = stalled + 1
         if stalled + 1 < _INGRESS_DISPATCH_STALL_HEARTBEATS:
             return
-        # No pre-log: the handoff warning and ``_go_fatal_network`` carry this text (see _check_polling_stall).
+        # The handoff logs the reason and keeps the counters in the fatal status.
         generation = getattr(self, "_polling_generation", 0)
         self._schedule_polling_recovery(
             _PollingStallError(
@@ -2173,10 +2176,10 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             if not self._looks_like_network_error(probe_err):
                 logger.warning(
                     "[%s] Polling progress verifier hit a non-connectivity error (not retrying): %s", self.name,
-                    _redact_telegram_error_text(probe_err))
+                    type(probe_err).__name__)
                 return
             logger.warning(
-                "[%s] Polling progress verifier connectivity probe failed: %s", self.name, _redact_telegram_error_text(probe_err))
+                "[%s] Polling progress verifier connectivity probe failed: %s", self.name, type(probe_err).__name__)
             self._schedule_polling_recovery(probe_err, reason="polling progress verifier connectivity failure")
             return
         if self._verifier_stale(generation, progress):
@@ -2225,7 +2228,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 "[%s] Telegram polling conflict (%d/%d) — previous session still "
                 "held open on Telegram's servers. Waiting %ds for it to expire. Error: %s",
                 self.name, self._polling_conflict_count, MAX_CONFLICT_RETRIES,
-                RETRY_DELAY, _redact_telegram_error_text(error))
+                RETRY_DELAY, type(error).__name__)
             # Stop the updater before sleeping (no-op if PTB raised before running was set).
             if not await self._stop_updater_or_go_fatal(self._app, "conflict-retry"):
                 return
@@ -2259,7 +2262,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     return
                 logger.warning(
                     "[%s] Telegram polling retry %d/%d failed: %s. Scheduling next attempt.", self.name,
-                    self._polling_conflict_count, MAX_CONFLICT_RETRIES, _redact_telegram_error_text(retry_err, self._ptb_proxy_url))
+                    self._polling_conflict_count, MAX_CONFLICT_RETRIES, _connection_failure(retry_err))
                 # Never return silently: alive-and-"connected" with no polling is limbo.
                 if self._polling_conflict_count < MAX_CONFLICT_RETRIES and not self._teardown_started:
                     # get_running_loop(): get_event_loop() raises on 3.10+ from PTB's callback context.
@@ -2281,7 +2284,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             "or another process is using the same bot token. Retrying in the background; "
             "it reconnects automatically once the competing getUpdates session expires. "
             "If it never recovers, check for another bot instance using this token.")
-        logger.error("[%s] %s Original error: %s", self.name, message, _redact_telegram_error_text(error, self._ptb_proxy_url))
+        logger.error("[%s] %s Original error: %s", self.name, message, _connection_failure(error))
         # Snapshot whether WE transition to fatal: a concurrent retry task suspended past the entry
         # guard reaches this branch too. Only the first transition notifies.
         _already_fatal = self.has_fatal_error and self.fatal_error_code == "telegram_polling_conflict"
@@ -2293,8 +2296,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             logger.warning("[%s] updater.stop() timed out after exhausting conflict retries (likely CLOSE-WAIT socket); proceeding to fatal notify", self.name)
         except Exception as stop_error:
             logger.warning(
-                "[%s] Failed stopping Telegram updater after exhausting conflict retries: %s", self.name, stop_error,
-                exc_info=True,
+                "[%s] Failed stopping Telegram updater after exhausting conflict retries: %s", self.name, type(stop_error).__name__,
             )
         if not _already_fatal:
             await self._handoff_polling_fatal_error()
@@ -2339,8 +2341,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     "from the DM chat, nor from the BotFather /mybots text menu.",
                     self.name, name, chat_id)
             else:
-                logger.warning(
-                    "[%s] Failed to create DM topic '%s' in chat %s: %s", self.name, name, chat_id, _redact_telegram_error_text(e))
+                logger.warning("[%s] Failed to create DM topic: %s", self.name, type(e).__name__)
             return None
 
     async def create_handoff_thread(self, parent_chat_id: str, name: str) -> Optional[str]:
@@ -2440,7 +2441,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 atomic_config_write(config_path, config)
                 logger.info("[%s] Persisted thread_id=%s for topic '%s' in config.yaml", self.name, thread_id, topic_name)
         except Exception as e:
-            logger.warning("[%s] Failed to persist thread_id to config: %s", self.name, e, exc_info=True)
+            logger.warning("[%s] Failed to persist thread_id to config: %s", self.name, type(e).__name__)
 
     async def _setup_dm_topics(self) -> None:
         """Load or create ``extra['dm_topics']`` (``[{"chat_id", "topics": [{"name", "thread_id"?, ...}]}]``). Merges the
@@ -2476,7 +2477,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                             chat_id=normalize_telegram_chat_id(chat_id), message_thread_id=thread_id, text=f"\U0001f4cc {topic_name}"),
                         timeout=_TEXT_SEND_DEADLINE, label="telegram-send", dump_on_blocked_loop=False)
                 except Exception as seed_err:
-                    logger.debug("[%s] Could not send seed message to topic '%s': %s", self.name, topic_name, seed_err)
+                    logger.debug("[%s] Could not send seed message to topic: %s", self.name, type(seed_err).__name__)
 
     async def _bot_identity_refresh_loop(self) -> None:
         """Keep the cached @username fresh in webhook mode (no heartbeat calls ``get_me()`` there)."""
@@ -2489,7 +2490,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             except asyncio.CancelledError:
                 return
             except Exception:
-                logger.debug("[%s] Telegram identity refresh loop iteration failed", self.name, exc_info=True)
+                logger.debug("[%s] Telegram identity refresh loop iteration failed", self.name)
 
     def _start_post_connect_housekeeping(self) -> None:
         """Kick off deferred post-connect housekeeping; idempotent while a task is still running."""
@@ -2523,7 +2524,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 await self._bot.set_my_commands(bot_commands, scope=scope_cls())
                 logger.info("[%s] set_my_commands OK for scope %s (%d cmds)", self.name, scope_name, len(bot_commands))
             except Exception as scope_err:
-                logger.warning("[%s] set_my_commands FAILED for scope %s: %s", self.name, scope_name, scope_err)
+                logger.warning("[%s] set_my_commands FAILED for scope %s: %s", self.name, scope_name, type(scope_err).__name__)
         if hidden_count:
             logger.info(
                 "[%s] Telegram menu: %d commands registered, %d hidden (over %d limit). Use /help <page> for the full list.",
@@ -2552,13 +2553,13 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 await self._register_command_menu()
             except Exception as e:
                 logger.warning(
-                    "[%s] Could not register Telegram command menu: %s", self.name, _redact_telegram_error_text(e), exc_info=True)
+                    "[%s] Could not register Telegram command menu: %s", self.name, type(e).__name__)
             with contextlib.suppress(Exception):
                 await self._set_status_indicator(online=True)
             try:
                 await self._setup_dm_topics()
             except Exception as topics_err:
-                logger.warning("[%s] DM topics setup failed (non-fatal): %s", self.name, topics_err, exc_info=True)
+                logger.warning("[%s] DM topics setup failed (non-fatal): %s", self.name, type(topics_err).__name__)
         except asyncio.CancelledError:
             raise
         finally:
@@ -2583,7 +2584,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             event = self._normalize_platform_event(update)
         except Exception:
             self._fail_update_preparation()
-            logger.debug("[%s] gateway_platform_event normalize error", self.name, exc_info=True)
+            logger.debug("[%s] gateway_platform_event normalize error", self.name)
             return
         if event is None:
             return
@@ -2594,7 +2595,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             await handler(event, source)
         except Exception:
             self._fail_update_preparation()
-            logger.debug("[%s] gateway_platform_event dispatch error", self.name, exc_info=True)
+            logger.debug("[%s] gateway_platform_event dispatch error", self.name)
 
     def _source_for_platform_event_auth(self, update):
         """Route a supported update to its event-specific auth-source extractor (reactor / editor);
@@ -2775,7 +2776,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 logger.warning(
                     "[%s] Telegram fallback-IP discovery failed after %.0fs; "
                     "using seed IPv4 Telegram API IPs so a blackholed IPv6 hostname path cannot hang initialize() (#87015): %s",
-                    self.name, discovery_timeout, _redact_telegram_error_text(exc, env_proxy_for_redaction()))
+                    self.name, discovery_timeout, type(exc).__name__)
                 fallback_ips = list(SEED_FALLBACK_IPS)
             else:
                 logger.info("[%s] Auto-discovered Telegram fallback IPs: %s", self.name, ", ".join(fallback_ips))
@@ -2786,7 +2787,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         if fallback_ips and not proxy_url:
             logger.info("[%s] Telegram fallback IPs active: %s", self.name, ", ".join(fallback_ips))
         elif proxy_url:
-            logger.info("[%s] Proxy detected; passing explicitly to HTTPXRequest: %s", self.name, safe_proxy_url_for_log(proxy_url))
+            logger.info("[%s] Proxy detected, passing explicitly to HTTPXRequest", self.name)
         elif disable_fallback:
             logger.info("[%s] Telegram fallback-IP transport disabled via env", self.name)
         request, get_updates_request = build_ptb_requests(HTTPXRequest, fallback_ips=fallback_ips, proxy_url=proxy_url, verify=verify)
@@ -2833,7 +2834,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     raise
                 wait = min(2 ** _attempt, 15)
                 logger.warning(
-                    "[%s] Connect attempt %d/%d failed: %s — retrying in %ds", self.name, _attempt + 1, _max_connect, init_err, wait)
+                    "[%s] Connect attempt %d/%d failed: %s — retrying in %ds", self.name, _attempt + 1, _max_connect, _connection_failure(init_err), wait)
                 await asyncio.sleep(wait)
             except BaseException:
                 # CancelledError etc.: log for the operator, then reraise. LAST so the Exception handlers win.
@@ -2896,9 +2897,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         self._webhook_mode = True
         self._polling_progress_accepting = False
         self._send_path_degraded = False
-        logger.info(
-            "[%s] Webhook server listening on %s:%d%s", self.name, webhook_host or "* (all interfaces, IPv4+IPv6)",
-            webhook_port, webhook_path)
+        logger.info("[%s] Webhook server listening on port %d", self.name, webhook_port)
 
     async def _start_polling_mode(self, *, is_reconnect: bool) -> None:
         """Clear any stale webhook and start resilient long polling."""
@@ -2916,10 +2915,10 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 self._spawn_polling_recovery(loop, self._handle_polling_conflict(error))
             elif self._looks_like_network_error(error):
                 logger.warning(
-                    "[%s] Telegram network error, scheduling reconnect: %s", self.name, _redact_telegram_error_text(error, self._ptb_proxy_url))
+                    "[%s] Telegram network error, scheduling reconnect: %s", self.name, _connection_failure(error))
                 self._spawn_polling_recovery(loop, self._handle_polling_network_error(error))
             else:
-                logger.error("[%s] Telegram polling error: %s", self.name, _redact_telegram_error_text(error, self._ptb_proxy_url), exc_info=describe_proxy_error(error, self._ptb_proxy_url) is None)
+                logger.error("[%s] Telegram polling error: %s", self.name, _connection_failure(error))
 
         self._polling_error_callback_ref = _polling_error_callback  # reused by _handle_polling_conflict
         drop_pending = self._cold_boot_drop_pending(is_reconnect=is_reconnect)
@@ -3024,7 +3023,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 self._set_fatal_error("telegram_auth_error", message, retryable=False)
             else:
                 self._set_fatal_error("telegram_connect_error", f"Telegram startup failed: {safe_error}", retryable=True)
-            logger.error("[%s] Failed to connect to Telegram: %s", self.name, safe_error)
+            logger.error("[%s] Failed to connect to Telegram: %s", self.name, _connection_failure(e))
             return False
 
     async def _set_status_indicator(self, online: bool) -> None:
@@ -3177,14 +3176,14 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         await self._await_disconnect_step(self._app.updater.stop(), _UPDATER_STOP_TIMEOUT, "updater.stop()")
                     except Exception as stop_error:
                         logger.warning(
-                            "[%s] updater.stop() failed during disconnect: %s", self.name, _redact_telegram_error_text(stop_error))
+                            "[%s] updater.stop() failed during disconnect: %s", self.name, type(stop_error).__name__)
                 # app.stop()/shutdown() can also block on a half-dead httpx pool.
                 # Detach-on-timeout so disconnect always returns (#80598).
                 if self._app.running:
                     await self._await_disconnect_step(self._app.stop(), _DISCONNECT_STEP_TIMEOUT, "app.stop()")
                 await self._await_disconnect_step(self._app.shutdown(), _DISCONNECT_STEP_TIMEOUT, "app.shutdown()")
             except Exception as e:
-                logger.warning("[%s] Error during Telegram disconnect: %s", self.name, _redact_telegram_error_text(e))
+                logger.warning("[%s] Error during Telegram disconnect: %s", self.name, type(e).__name__)
         self._app = None
         self._bot = None
         await land_persisted_state(self)  # update receipts + flood windows, before a replacement reads them
@@ -3229,7 +3228,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         except Exception as md_error:
             if not is_entity_parse_error(md_error):  # an HTML 5xx page is no refusal: it may be in the chat
                 raise
-            logger.warning("[%s] MarkdownV2 parse failed, falling back to plain text: %s", self.name, md_error)
+            logger.warning("[%s] MarkdownV2 parse failed, falling back to plain text: %s", self.name, type(md_error).__name__)
             return await send(_strip_mdv2(chunk), None)
 
     async def _send_chunk_with_retries(
@@ -3279,9 +3278,8 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         thread_kwargs = {"message_thread_id": None}
                         continue
                     if self._is_reply_anchor_missing_error(send_err) and reply_to_id is not None:
-                        safe_send_error = _redact_telegram_error_text(send_err)
                         # Reply target deleted: drop only the anchor; the topic route stays (#136808).
-                        logger.warning("[%s] Reply target deleted, retrying without reply_to: %s", self.name, safe_send_error)
+                        logger.warning("[%s] Reply target deleted, retrying without reply_to", self.name)
                         reply_to_id = None
                         continue
                     raise  # other BadRequest errors are permanent
@@ -3295,14 +3293,13 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     raise
                 wait = 2 ** _send_attempt
                 logger.warning("[%s] Network error on send (attempt %d/3), retrying in %ds: %s",
-                               self.name, _send_attempt + 1, wait, _redact_telegram_error_text(send_err))
+                               self.name, _send_attempt + 1, wait, type(send_err).__name__)
                 await asyncio.sleep(wait)
                 _send_attempt += 1
             except Exception as send_err:
                 retry_after = getattr(send_err, "retry_after", None)
                 if retry_after is not None or "retry after" in str(send_err).lower():
                     wait = float(retry_after) if retry_after is not None else 1.0
-                    safe_send_error = _redact_telegram_error_text(send_err)
                     # Never sleep a long server RetryAfter verbatim — it once pinned send() for 97 minutes.
                     # Mirror the edit path: a RetryAfter past a few seconds is not something to hold this
                     # coroutine open for. Sleeping the server value verbatim pinned send() for 97 minutes in
@@ -3311,12 +3308,12 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     if wait > _FLOOD_INLINE_WAIT_CAP_SECS:
                         logger.warning(
                             "[%s] Telegram flood control on send (retry_after=%.1fs > %.0fs); failing closed instead of sleeping: %s",
-                            self.name, wait, _FLOOD_INLINE_WAIT_CAP_SECS, safe_send_error)
+                            self.name, wait, _FLOOD_INLINE_WAIT_CAP_SECS, type(send_err).__name__)
                         return self._record_send_flood_cooldown(chat_id, wait)
                     if _send_attempt < 2:
                         logger.warning(
                             "[%s] Telegram flood control on send (attempt %d/3), retrying in %.1fs: %s", self.name,
-                            _send_attempt + 1, wait, safe_send_error)
+                            _send_attempt + 1, wait, type(send_err).__name__)
                         await asyncio.sleep(wait)
                         _send_attempt += 1
                         continue
@@ -3327,7 +3324,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     logger.warning(
                         "[%s] Telegram flood control on send persisted across %d attempts; failing "
                         "closed so the delivery ledger owns the wait: %s",
-                        self.name, _send_attempt + 1, safe_send_error)
+                        self.name, _send_attempt + 1, type(send_err).__name__)
                     return self._record_send_flood_cooldown(chat_id, wait)
                 raise
 
@@ -3526,7 +3523,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 return True
             if getattr(fmt_err, "retry_after", None) is not None or "retry after" in str(fmt_err).lower():
                 raise  # flood, not formatting: a plain re-edit is one more call into the penalty (#76494)
-            logger.warning(warn_fmt, self.name, _redact_telegram_error_text(fmt_err))
+            logger.warning(warn_fmt, self.name, type(fmt_err).__name__)
             await self._edit_text(chat_id, message_id, plain)
         return False
 
@@ -3646,7 +3643,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     return SendResult(success=True, message_id=message_id)
                 except Exception as retry_err:
                     safe_retry_error = _redact_telegram_error_text(retry_err)
-                    logger.error("[%s] Edit retry failed after flood wait: %s", self.name, safe_retry_error)
+                    logger.error("[%s] Edit retry failed after flood wait: %s", self.name, type(retry_err).__name__)
                     retry_wait = getattr(retry_err, "retry_after", None)
                     if retry_wait is not None or "retry after" in str(retry_err).lower():
                         # Still flooded after the inline wait, and typically for much longer than the
@@ -3662,9 +3659,9 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 "connecterror", "connect error", "connection error", "networkerror", "network error", "timed out", "readtimeout",
                 "writetimeout", "server disconnected", "temporarily unavailable", "temporary failure", "httpx")
             if any(m in err_str for m in _transient_markers):
-                logger.warning("[%s] Transient network error editing message %s (will retry): %s", self.name, message_id, safe_error)
+                logger.warning("[%s] Transient network error editing message (will retry): %s", self.name, type(e).__name__)
                 return SendResult(success=False, error=safe_error, retryable=True)
-            logger.error("[%s] Failed to edit Telegram message %s: %s", self.name, message_id, safe_error)
+            logger.error("[%s] Failed to edit Telegram message: %s", self.name, type(e).__name__)
             return SendResult(success=False, error=safe_error)
 
     def _truncate_stream_overflow_preview(self, content: str) -> str:
@@ -3710,13 +3707,13 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         if getattr(_retry_err, "retry_after", None) is not None or "retry after" in str(_retry_err).lower():
                             return _flood_cap_result(float(getattr(_retry_err, "retry_after", None) or 30.0))
                         logger.warning(
-                            "[%s] Overflow continuation no-reply retry failed: %s", self.name, _redact_telegram_error_text(_retry_err))
+                            "[%s] Overflow continuation no-reply retry failed: %s", self.name, type(_retry_err).__name__)
                         return None
                 if getattr(send_err, "retry_after", None) is not None or "retry after" in str(send_err).lower():
                     return _flood_cap_result(float(getattr(send_err, "retry_after", None) or 30.0))  # no plain retry into the penalty (#76494)
                 if use_markdown:
                     continue  # try plain text on next loop iteration
-                logger.warning("[%s] Overflow continuation send failed: %s", self.name, _redact_telegram_error_text(send_err))
+                logger.warning("[%s] Overflow continuation send failed: %s", self.name, type(send_err).__name__)
                 return None
         return None
 
@@ -3800,7 +3797,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 on_sent(msg)
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
-            logger.warning("[%s] %s failed: %s", self.name, what, _redact_telegram_error_text(e))
+            logger.warning("[%s] Interactive message failed: %s", self.name, type(e).__name__)
             return SendResult(success=False, error=_redact_telegram_error_text(e))
 
     @staticmethod
@@ -4000,7 +3997,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         try:
             result_text = await callback(chat_id, str(choice.get("value") or ""))
         except Exception as exc:
-            logger.error("Choice picker selection failed: %s", exc)
+            logger.error("Choice picker selection failed: %s", type(exc).__name__)
             result_text = t("platform.telegram.picker.apply_error", error=str(exc))
         await self._edit_result_text(query, result_text)
         await answer_callback(query)
@@ -4081,7 +4078,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         try:
             await query.edit_message_text(text=self.format_message(text_md), parse_mode=ParseMode.MARKDOWN_V2, reply_markup=keyboard)
         except TelegramError as exc:
-            logger.warning("[%s] model picker re-render failed: %s", self.name, _redact_telegram_error_text(exc))
+            logger.warning("[%s] model picker re-render failed: %s", self.name, type(exc).__name__)
 
     async def _picker_show_models(self, query, state: dict, page: int) -> None:
         """Render the model page for the provider currently selected in ``state``."""
@@ -4142,7 +4139,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         try:
             result_text = await callback(chat_id, model_id, provider_slug)
         except Exception as exc:
-            logger.error("Model picker switch failed: %s", exc)
+            logger.error("Model picker switch failed: %s", type(exc).__name__)
             result_text = t("platform.telegram.picker.switch_error", error=str(exc))
             switch_failed = True
         await self._edit_result_text(query, result_text)
@@ -4269,7 +4266,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             authorized = bool(user_id) and self._is_callback_user_authorized(
                 user_id, chat_id=user_id, chat_type="private", user_name=getattr(from_user, "username", None))
         except Exception:
-            logger.debug("[%s] inline picker auth check failed", self.name, exc_info=True)
+            logger.debug("[%s] inline picker auth check failed", self.name)
             authorized = False
         if not authorized:
             try:
@@ -4278,7 +4275,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 await inline_query.answer([], cache_time=_deny_cache, is_personal=True)
             except Exception:
                 self._fail_update_preparation()
-                logger.debug("[%s] inline picker empty answer failed", self.name, exc_info=True)
+                logger.debug("[%s] inline picker empty answer failed", self.name)
             return
         try:
             from telegram import InlineQueryResultArticle, InputTextMessageContent
@@ -4298,7 +4295,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             await inline_query.answer(articles, cache_time=_CACHE, is_personal=True, next_offset=next_offset)
         except Exception:
             self._fail_update_preparation()
-            logger.debug("[%s] inline picker answer failed", self.name, exc_info=True)
+            logger.debug("[%s] inline picker answer failed", self.name)
 
     @staticmethod
     def _callback_ctx(query) -> dict[str, Any]:
@@ -4405,7 +4402,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                                                   actor_id=getattr(query.from_user, "id", ""), extra=self.config.extra)
             logger.info("Telegram button resolved %d approval(s) for session %s (choice=%s, user=%s)", count, session_key, choice, getattr(query.from_user, "id", None))
         except Exception as exc:
-            logger.error("Failed to resolve gateway approval from Telegram button: %s", exc)
+            logger.error("Failed to resolve gateway approval from Telegram button: %s", type(exc).__name__)
             count = 0
         if count:
             label_key = {"once": "resolved_once", "session": "resolved_session", "always": "resolved_always", "deny": "resolved_deny"}.get(
@@ -4473,7 +4470,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         ), str(thread_id), meta, reply_to_message_id=reply_to_id, reply_to_mode=self._reply_to_mode))
                 await self._send_message_with_thread_fallback(**send_kwargs)
         except Exception as exc:
-            logger.error("[%s] slash-confirm callback failed: %s", self.name, exc, exc_info=True)
+            logger.error("[%s] slash-confirm callback failed: %s", self.name, type(exc).__name__)
 
     async def _handle_clarify_callback(self, query, data: str, cb: dict[str, Any]) -> None:
         """``cl:<clarify_id>:<idx|other>`` — resolve a clarify prompt or flip to text capture."""
@@ -4501,7 +4498,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 from approval.clarify_gateway import mark_awaiting_text
                 flipped = mark_awaiting_text(clarify_id)
             except Exception as exc:
-                logger.warning("[%s] mark_awaiting_text failed: %s", self.name, exc)
+                logger.warning("[%s] mark_awaiting_text failed: %s", self.name, type(exc).__name__)
             if not flipped:
                 # Entry evicted / gateway restarted — a typed answer would go nowhere.
                 self._clarify_state.pop(clarify_id, None)
@@ -4551,7 +4548,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             tmp.replace(response_path)
             logger.info("Telegram update prompt answered '%s' by user %s", answer, hash_for_log(getattr(query.from_user, "id", None)))
         except Exception as exc:
-            logger.error("Failed to write update response from callback: %s", exc)
+            logger.error("Failed to write update response from callback: %s", type(exc).__name__)
             return
         self._update_prompt_id = ""  # answered: no card answers again until the next prompt is sent
         await answer_callback(query, _toast("platform.telegram.prompt.update_sent", answer=answer))
@@ -4605,19 +4602,18 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             if proc.returncode == 0:
                 label = t(f"platform.telegram.gmail_triage.{success_key}")
                 success = True
-                logger.info("[%s] gmail-triage callback ok: verb=%s arg=%s", self.name, verb, arg)
+                logger.info("[%s] gmail-triage callback ok", self.name)
             else:
                 stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
                 last_line = stderr_text.splitlines()[-1] if stderr_text else t("platform.telegram.gmail_triage.exit_code", code=str(proc.returncode))
                 label = t("platform.telegram.gmail_triage.failed", verb=verb, detail=last_line[:80])
-                logger.error(
-                    "[%s] gmail-triage callback failed: verb=%s arg=%s rc=%s stderr=%s", self.name, verb, arg, proc.returncode, stderr_text)
+                logger.error("[%s] gmail-triage callback failed: rc=%s", self.name, proc.returncode)
         except TimeoutError:
             label = t("platform.telegram.gmail_triage.timed_out", verb=verb)
-            logger.error("[%s] gmail-triage callback timed out: verb=%s arg=%s", self.name, verb, arg)
+            logger.error("[%s] gmail-triage callback timed out", self.name)
         except Exception as exc:
             label = t("platform.telegram.gmail_triage.error", verb=verb, error=str(exc))
-            logger.error("[%s] gmail-triage callback exception: verb=%s arg=%s err=%s", self.name, verb, arg, exc, exc_info=True)
+            logger.error("[%s] gmail-triage callback exception: %s", self.name, type(exc).__name__)
         await answer_callback(query, label[:_TOAST_LIMIT])
         if not success:
             return
@@ -4753,7 +4749,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             logger.warning(
                 "[%s] Image compression failed, uploading original: %s",
                 self.name,
-                e,
+                type(e).__name__,
             )
             return None
 
@@ -4809,7 +4805,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 if utf16_len(_formatted_caption) <= 1024:
                     _caption_variants.append((_formatted_caption, ParseMode.MARKDOWN_V2))
             except Exception:
-                logger.debug("[%s] voice caption MarkdownV2 formatting failed; sending plain caption", self.name, exc_info=True)
+                logger.debug("[%s] voice caption MarkdownV2 formatting failed; sending plain caption", self.name)
             _caption_variants.append((caption[:1024], None))
         else:
             _caption_variants.append((None, None))
@@ -4823,7 +4819,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             except Exception as _cap_error:
                 if _cap_parse_mode is not None and is_entity_parse_error(_cap_error):
                     logger.warning(
-                        "[%s] voice caption MarkdownV2 rejected, retrying plain: %s", self.name, _redact_telegram_error_text(_cap_error))
+                        "[%s] voice caption MarkdownV2 rejected, retrying plain: %s", self.name, type(_cap_error).__name__)
                     _last_parse_error = _cap_error
                     audio_file.seek(0)
                     continue
@@ -4849,9 +4845,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 if _transcoded_voice_path:
                     audio_path = _transcoded_voice_path
                 else:
-                    logger.warning(
-                        "[%s] voice transcode unavailable for %s — sending original format (install ffmpeg for voice bubbles)",
-                        self.name, os.path.basename(audio_path))
+                    logger.warning("[%s] Voice transcode unavailable, sending original format (install ffmpeg for voice bubbles)", self.name)
             # Telegram drops duration for long clips (~5 min+, shows 0:00).
             _duration_secs = await asyncio.to_thread(_probe_voice_duration_seconds, audio_path)
             with open(audio_path, "rb") as audio_file:  # noqa: ASYNC230 -- file handle is streamed to the upload; a local open() is non-blocking in practice
@@ -4882,7 +4876,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 return recovered  # a flood recovery, or an upload that may be in the chat (#62079): no fallback notice
             logger.error(
                 "[%s] Failed to send Telegram voice/audio, falling back to base adapter: %s", self.name,
-                _redact_telegram_error_text(e), exc_info=True)
+                type(e).__name__)
             return await super().send_voice(chat_id, audio_path, caption, reply_to, metadata=metadata)
         finally:
             if _transcoded_voice_path:
@@ -4900,7 +4894,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         try:
             from telegram import InputMediaPhoto
         except Exception as exc:  # pragma: no cover - missing SDK
-            logger.warning("[%s] InputMediaPhoto unavailable, falling back to per-image send: %s", self.name, exc)
+            logger.warning("[%s] InputMediaPhoto unavailable, falling back to per-image send: %s", self.name, type(exc).__name__)
             return await super().send_multiple_images(chat_id, images, metadata, human_delay)
         is_anim = lambda url: not url.startswith("file://") and self._is_animation_url(url)
         animations = [img for img in images if is_anim(img[0])]
@@ -4926,11 +4920,11 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             error_str = str(e)
             # Dimension errors are expected for valid images Telegram refuses as photos → INFO.
             if "Photo_invalid_dimensions" in error_str or "PHOTO_INVALID_DIMENSIONS" in error_str:
-                logger.info("[%s] Image dimensions exceed Telegram photo limits, sending as document: %s", self.name, image_path)
+                logger.info("[%s] Image dimensions exceed Telegram photo limits, sending as document", self.name)
             else:
                 logger.warning(
                     "[%s] Failed to send Telegram local image as photo, trying document fallback: %s", self.name,
-                    _redact_telegram_error_text(e), exc_info=e)
+                    type(e).__name__)
             # Document has no dimension limit (50MB only); if even that fails, base adapter text.
             try:
                 return await self.send_document(
@@ -4939,7 +4933,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             except Exception as doc_err:
                 logger.error(
                     "[%s] Failed to send Telegram local image as document, falling back to base adapter: %s",
-                    self.name, doc_err, exc_info=True)
+                    self.name, type(doc_err).__name__)
                 return await super(TelegramAdapter, self).send_image_file(chat_id, image_path, caption, reply_to, metadata=metadata)
 
         try:
@@ -4953,7 +4947,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     os.remove(compressed)
 
     async def _warn_then(self, media_key: str, e: Exception, fallback) -> SendResult:
-        logger.warning("[%s] Failed to send %s: %s", self.name, media_key, _redact_telegram_error_text(e))
+        logger.warning("[%s] Failed to send media: %s", self.name, type(e).__name__)
         return await fallback
 
     async def send_document(
@@ -5023,7 +5017,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             if (recovered := await self._media_flood_recover(e, chat_id, redo, "URL photo", metadata=metadata) or _unconfirmed(e, "URL photo", as_failure=True)):
                 return recovered
             logger.warning(
-                "[%s] URL-based send_photo failed, trying file upload: %s", self.name, _redact_telegram_error_text(e), exc_info=True)
+                "[%s] URL-based send_photo failed, trying file upload: %s", self.name, type(e).__name__)
             try:
                 from gateway.platforms.base import read_httpx_body_with_limit, ssrf_redirect_guard
                 from utils.url_safety import create_ssrf_safe_async_client
@@ -5037,7 +5031,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             except Exception as e2:
                 if (recovered := await self._media_flood_recover(e2, chat_id, redo, "uploaded photo", metadata=metadata) or _unconfirmed(e2, "uploaded photo", as_failure=True)):
                     return recovered  # the byte upload follows the same flood contract as the URL send
-                logger.error("[%s] File upload send_photo also failed: %s", self.name, e2, exc_info=True)
+                logger.error("[%s] File upload send_photo also failed: %s", self.name, type(e2).__name__)
                 return await super().send_image(chat_id, image_url, caption, reply_to, metadata=metadata)
 
     async def send_animation(
@@ -5058,7 +5052,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 return recovered
             logger.error(
                 "[%s] Failed to send Telegram animation, falling back to photo: %s", self.name,
-                _redact_telegram_error_text(e), exc_info=True)
+                type(e).__name__)
             return await self.send_image(chat_id, animation_url, caption, reply_to, metadata=metadata)
 
     @staticmethod
@@ -5170,7 +5164,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         self._record_typing_cooldown(chat_id, fallback_exc)
             elif self._is_transient_typing_error(e):
                 self._record_typing_cooldown(chat_id, e)
-            logger.debug("[%s] Failed to send Telegram typing indicator: %s", self.name, _redact_telegram_error_text(e), exc_info=True)
+            logger.debug("[%s] Failed to send Telegram typing indicator: %s", self.name, type(e).__name__)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         """Get information about a Telegram chat."""
@@ -5182,8 +5176,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             return {"name": chat.title or chat.full_name or str(chat_id), "username": chat.username, "is_forum": is_forum,
                     "type": self._gateway_chat_type(chat, is_forum=is_forum is True)}
         except Exception as e:
-            logger.error("[%s] Failed to get Telegram chat info for %s: %s", self.name, chat_id, _redact_telegram_error_text(
-                e), exc_info=True)
+            logger.error("[%s] Failed to get Telegram chat info: %s", self.name, type(e).__name__)
             return {"name": str(chat_id), "type": "dm", "error": str(e)}
 
     def format_message(self, content: str) -> str:
@@ -5290,7 +5283,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             try:
                 ignored.add(int(text))
             except (TypeError, ValueError):
-                logger.warning("[%s] Ignoring invalid Telegram thread id: %r", self.name, value)
+                logger.warning("[%s] Ignoring invalid Telegram thread id", self.name)
         return ignored
 
     def _compile_mention_patterns(self) -> list[re.Pattern]:
@@ -5401,8 +5394,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.debug(
-                "[%s] Telegram identity refresh failed (keeping @%s): %s", self.name, self._current_bot_username() or "unknown", exc)
+            logger.debug("[%s] Telegram identity refresh failed: %s", self.name, type(exc).__name__)
             return
         self._bot_identity_checked_at = time.monotonic()
         self._note_bot_username(getattr(me, "username", None))
@@ -5657,7 +5649,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 filename = os.path.basename(getattr(file_obj, "file_path", "") or "")
             cached = await cache_media_bytes_async(data, filename=filename, mime_type=mime, default_kind=kind)
         except Exception as exc:
-            logger.warning("[Telegram] Failed to cache %s: %s", what, _redact_telegram_error_text(exc), exc_info=True)
+            logger.warning("[Telegram] Failed to cache attachment: %s", type(exc).__name__)
             return "failed", None
         if cached is None:
             return "unreadable", None
@@ -5741,7 +5733,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                     self._accept_update()
                     await msg.reply_text(notice)
                 except Exception as reply_err:
-                    logger.warning("[Telegram] Failed to notify user about %s cache failure: %s", kind, reply_err, exc_info=True)
+                    logger.warning("[Telegram] Failed to notify user about %s cache failure: %s", kind, type(reply_err).__name__)
             # The agent-visible note is execution evidence, not a channel diagnostic; it stays in both modes.
             event.text = self._append_observed_note(
                 event.text,
@@ -5771,7 +5763,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 getattr(getattr(message, "chat", None), "id", "unknown"), event.source.user_id or "unknown")
         except Exception as exc:
             self._fail_update_preparation()
-            logger.warning("[%s] Failed to observe Telegram group message: %s", adapter_name, exc)
+            logger.warning("[%s] Failed to observe Telegram group message: %s", adapter_name, type(exc).__name__)
 
     def _is_own_message(self, message: Message) -> bool:
         """True when sent by this bot itself (echoed getUpdates must not count as incoming unread)."""
@@ -5854,7 +5846,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 self._forum_command_registered.add(chat_id)
                 logger.info("[%s] Lazy-registered %d commands for forum chat %s", self.name, len(bot_commands), chat_id)
             except Exception as e:
-                logger.warning("[%s] Forum command lazy-registration failed: %s", self.name, _redact_telegram_error_text(e))
+                logger.warning("[%s] Forum command lazy-registration failed: %s", self.name, type(e).__name__)
 
     _effective_update_message = staticmethod(effective_update_message)
 
@@ -6098,7 +6090,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             event.media_types = [mime]
             logger.info("[Telegram] Cached user %s at %s", kind, cached_path)
         except Exception as e:
-            logger.warning("[Telegram] Failed to cache %s: %s", kind, _redact_telegram_error_text(e), exc_info=True)
+            logger.warning("[Telegram] Failed to cache media: %s", type(e).__name__)
             await self._surface_media_cache_failure(msg, event, label, e)
 
     @staticmethod
@@ -6139,7 +6131,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 try:
                     cached_path = await cache_image_from_bytes_async(bytes(image_bytes), ext=image_ext)
                 except ValueError as e:
-                    logger.warning("[Telegram] Failed to cache image document: %s", _redact_telegram_error_text(e), exc_info=True)
+                    logger.warning("[Telegram] Failed to cache image document: %s", type(e).__name__)
                     return self._note_instead_of_media(event, f"Image document '{display}' could not be read as an image.")
                 self._set_cached_media(
                     event, cached_path, doc_mime if doc_mime.startswith(
@@ -6187,7 +6179,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 except UnicodeDecodeError:
                     pass  # binary — agent has the cached path
         except Exception as e:
-            logger.warning("[Telegram] Failed to cache document: %s", _redact_telegram_error_text(e), exc_info=True)
+            logger.warning("[Telegram] Failed to cache document: %s", type(e).__name__)
             await self._surface_media_cache_failure(msg, event, "attachment", e, display_name=getattr(doc, "file_name", None) or None)
         return False
 
@@ -6230,7 +6222,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 await self._route_photo_event(msg, event)
                 return
             except Exception as e:
-                logger.warning("[Telegram] Failed to cache photo: %s", _redact_telegram_error_text(e), exc_info=True)
+                logger.warning("[Telegram] Failed to cache photo: %s", type(e).__name__)
                 await self._surface_media_cache_failure(msg, event, "photo", e)
         if msg.voice:  # voice/audio cached for STT transcription; video for vision
             await cache_inbound_voice(self, msg, event, clips)
@@ -6285,7 +6277,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             else:
                 event.text = build_sticker_injection(fallback, emoji, set_name)
         except Exception as e:
-            logger.warning("[Telegram] Sticker analysis error: %s", _redact_telegram_error_text(e), exc_info=True)
+            logger.warning("[Telegram] Sticker analysis error: %s", type(e).__name__)
             event.text = build_sticker_injection(fallback, emoji, set_name)
 
     def _reload_dm_topics_from_config(self) -> None:
@@ -6310,7 +6302,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                         self._dm_topics[f"{cid}:{name}"] = int(tid)
                         logger.info("[%s] Hot-loaded DM topic from config: %s -> thread_id=%s", self.name, f"{cid}:{name}", tid)
         except Exception as e:
-            logger.debug("[%s] Failed to reload dm_topics from config: %s", self.name, e)
+            logger.debug("[%s] Failed to reload dm_topics from config: %s", self.name, type(e).__name__)
 
     def _get_dm_topic_info(self, chat_id: str, thread_id: Optional[str]) -> Optional[dict[str, Any]]:
         """Return the DM topic config dict (name, skill, ...) for this thread_id, or None."""
@@ -6500,9 +6492,9 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             return True
         except Exception as e:
             if emoji is None:
-                logger.debug("[%s] clear reactions failed: %s", self.name, _redact_telegram_error_text(e))
+                logger.debug("[%s] clear reactions failed: %s", self.name, type(e).__name__)
             else:
-                logger.debug("[%s] set_message_reaction failed (%s): %s", self.name, emoji, _redact_telegram_error_text(e))
+                logger.debug("[%s] set_message_reaction failed: %s", self.name, type(e).__name__)
             return False
 
     async def _clear_reactions(self, chat_id: str, message_id: str) -> bool:

@@ -9,7 +9,6 @@ import posixpath
 import shlex
 import subprocess
 import threading
-import uuid
 from dataclasses import dataclass
 from typing import Any, Iterator
 
@@ -298,22 +297,15 @@ printf '__HERMES_FS_TARGET__:%s\\n' "$(printf '%s' "$target" | base64 | tr -d '\
         encoded_size = len(content.encode("utf-8"))
         if encoded_size > max_bytes:
             raise SshWorkspaceFsError("EFBIG")
-        parent = posixpath.dirname(target) or "/"
-        temp_path = posixpath.join(parent, f".{posixpath.basename(target)}.hermes-tmp-{uuid.uuid4().hex[:12]}")
-        q_target = shlex.quote(target)
-        q_parent = shlex.quote(parent)
-        q_temp = shlex.quote(temp_path)
-        command = f"""
-target={q_target}
-parent={q_parent}
-tmp={q_temp}
-if [ ! -d "$parent" ]; then printf '__HERMES_FS_ERROR__:ENOENT\\n'; exit 44; fi
-if [ -e "$target" ] && [ ! -f "$target" ]; then printf '__HERMES_FS_ERROR__:ENOTREG\\n'; exit 45; fi
-trap 'rm -f "$tmp"' EXIT HUP INT TERM
-cat > "$tmp" && mv -f "$tmp" "$target"
-"""
-        result = self._execute(command, stdin_data=content)
+        if not target.startswith("/") or target.startswith("//") or target == "/":
+            raise SshWorkspaceFsError("EINVAL")
+        payload = _ssh_path_policy(self._env._remote_home)
+        payload.update(target=target, content=content)
+        command = f"python3 -I -S -c {shlex.quote(_SSH_WRITE_SCRIPT)}"
+        result = self._execute(command, stdin_data=json.dumps(payload))
         if result.get("returncode") != 0 or result.get("stdin_error"):
+            if result.get("returncode") == 127:
+                raise SshWorkspaceFsError("EUNSUPPORTED")
             raise SshWorkspaceFsError(self._error_code(result.get("output", "")))
         return target, encoded_size
 
@@ -369,8 +361,8 @@ exit 1
         if source in {"/", remote_home} or destination in {"/", remote_home}:
             raise SshWorkspaceFsError("EINVAL", "Refusing to rename a protected directory")
 
-        payload = _ssh_rename_payload(source, destination, remote_home)
-        command = f"python3 -c {shlex.quote(_SSH_RENAME_SCRIPT)}"
+        payload = json.dumps(dict(_ssh_path_policy(remote_home), source=source, destination=destination))
+        command = f"python3 -I -S -c {shlex.quote(_SSH_RENAME_SCRIPT)}"
         result = self._execute(command, stdin_data=payload)
         if result.get("returncode") != 0 or result.get("stdin_error"):
             code = self._error_code(result.get("output", ""))
@@ -382,14 +374,12 @@ exit 1
         return destination
 
 
-_SSH_RENAME_SCRIPT = r"""
-import ctypes, errno, json, os, platform, sys
+_SSH_PATH_POLICY = r"""
+import errno, json, os, sys
 
 cfg = json.loads(sys.stdin.read())
-src = cfg["source"]
-dst = cfg["destination"]
 home = os.path.realpath(cfg["remote_home"] or os.path.expanduser("~"))
-hermes_root = os.path.join(home, ".hgnull")
+protected_roots = [os.path.join(home, name) for name in (".hgnull", ".hermes")]
 casefold_fs = sys.platform == "darwin"
 sfiles = set(cfg["sensitive_files"])
 sseqs = [tuple(s) for s in cfg["sensitive_dir_seqs"]]
@@ -398,13 +388,6 @@ home_denied_dirs = [os.path.join(home, *p.split("/")) for p in cfg["home_denied_
 sys_denied_files = list(cfg["system_denied_files"])
 sys_denied_dirs = list(cfg["system_denied_dirs"])
 hermes_subpaths = [tuple(p.split("/")) for p in cfg["hermes_protected_subpaths"]]
-max_entries = int(cfg["max_entries"])
-linux_sys_nr = {
-    "x86_64": 316, "amd64": 316, "aarch64": 276, "arm64": 276,
-    "riscv64": 276, "i386": 353, "i686": 353, "armv7l": 382,
-    "ppc64": 357, "ppc64le": 357, "s390x": 347,
-}
-
 def fail(code):
     print("__HERMES_FS_ERROR__:" + code)
     sys.exit(42)
@@ -416,7 +399,7 @@ def under(p, base):
     kp, kb = k(p), k(base).rstrip("/")
     return kp == kb or kp.startswith(kb + "/")
 
-def under_hermes_protected(p):
+def under_hermes_protected(p, hermes_root):
     kp, kh = k(p), k(hermes_root).rstrip("/")
     if not (kp == kh or kp.startswith(kh + "/")):
         return False
@@ -446,16 +429,101 @@ def is_sensitive(p):
         return True
     if any(under(p, d) for d in (*home_denied_dirs, *sys_denied_dirs)):
         return True
-    return under_hermes_protected(p)
+    return any(under_hermes_protected(p, root) for root in protected_roots)
 
 def is_protected_root(p):
-    return p == "/" or under(home, p) or under(hermes_root, p)
+    return p == "/" or under(home, p) or any(under(root, p) for root in protected_roots)
 
 def check_pair(raw_p, resolved_p):
     if is_protected_root(raw_p) or is_protected_root(resolved_p):
         fail("EINVAL")
     if is_sensitive(raw_p) or is_sensitive(resolved_p):
         fail("EACCES")
+
+"""
+
+_SSH_WRITE_SCRIPT = _SSH_PATH_POLICY + r"""
+import secrets, stat
+
+target = cfg["target"]
+parent, name = os.path.split(target)
+check_pair(target, os.path.realpath(target))
+
+def open_parent():
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for part in parent.split("/"):
+            if not part:
+                continue
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def verify_leaf(fd):
+    try:
+        mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(mode):
+        fail("EACCES")
+    if not stat.S_ISREG(mode):
+        fail("ENOTREG")
+
+def save(fd):
+    verify_leaf(fd)
+    tmp = ".save-" + secrets.token_hex(16)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    temp_fd = os.open(tmp, flags, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(temp_fd, "wb") as stream:
+            stream.write(cfg["content"].encode("utf-8"))
+            stream.flush()
+            # Reopen the chain before commit to catch a moved parent. Keep both
+            # ends of replace pinned to the original directory even after this.
+            current = open_parent()
+            try:
+                if not os.path.samestat(os.fstat(fd), os.fstat(current)):
+                    fail("EACCES")
+            finally:
+                os.close(current)
+            verify_leaf(fd)
+            if not os.path.samestat(os.fstat(temp_fd), os.stat(tmp, dir_fd=fd, follow_symlinks=False)):
+                fail("EACCES")
+            os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+    except BaseException:
+        os.unlink(tmp, dir_fd=fd)
+        raise
+
+try:
+    fd = open_parent()
+    try:
+        save(fd)
+    finally:
+        os.close(fd)
+except (NotImplementedError, AttributeError):
+    fail("EUNSUPPORTED")
+except OSError as exc:
+    if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EACCES, errno.EPERM):
+        fail("EACCES")
+    fail("ENOENT" if exc.errno == errno.ENOENT else "EIO")
+"""
+
+_SSH_RENAME_SCRIPT = _SSH_PATH_POLICY + r"""
+import ctypes, platform
+
+src = cfg["source"]
+dst = cfg["destination"]
+max_entries = int(cfg["max_entries"])
+linux_sys_nr = {
+    "x86_64": 316, "amd64": 316, "aarch64": 276, "arm64": 276,
+    "riscv64": 276, "i386": 353, "i686": 353, "armv7l": 382,
+    "ppc64": 357, "ppc64le": 357, "s390x": 347,
+}
 
 parent = os.path.dirname(src) or "/"
 probe = parent
@@ -563,7 +631,7 @@ if not done:
 """.strip()
 
 
-def _ssh_rename_payload(source: str, destination: str, remote_home: str) -> str:
+def _ssh_path_policy(remote_home: str) -> dict[str, Any]:
     from agent.file_safety import (
         GOOGLE_WORKSPACE_CREDENTIAL_FILES,
         HOME_CREDENTIAL_DIRS,
@@ -603,21 +671,17 @@ def _ssh_rename_payload(source: str, destination: str, remote_home: str) -> str:
         *SECRET_CACHE_STORES,
         PROXY_TOKEN_FILE,
     ]
-    return json.dumps(
-        {
-            "source": source,
-            "destination": destination,
-            "remote_home": remote_home,
-            "sensitive_files": sensitive_files,
-            "sensitive_dir_seqs": dir_seqs,
-            "home_denied_files": home_denied_files,
-            "home_denied_dirs": list(HOME_CREDENTIAL_DIRS),
-            "system_denied_files": ["/etc/sudoers", "/etc/passwd", "/etc/shadow"],
-            "system_denied_dirs": ["/etc/sudoers.d", "/etc/systemd"],
-            "hermes_protected_subpaths": hermes_subpaths,
-            "max_entries": 10_000,
-        }
-    )
+    return {
+        "remote_home": remote_home,
+        "sensitive_files": sensitive_files,
+        "sensitive_dir_seqs": dir_seqs,
+        "home_denied_files": home_denied_files,
+        "home_denied_dirs": list(HOME_CREDENTIAL_DIRS),
+        "system_denied_files": ["/etc/sudoers", "/etc/passwd", "/etc/shadow"],
+        "system_denied_dirs": ["/etc/sudoers.d", "/etc/systemd"],
+        "hermes_protected_subpaths": hermes_subpaths,
+        "max_entries": 10_000,
+    }
 
 
 _RENAME_PROBE_LOCK = threading.Lock()

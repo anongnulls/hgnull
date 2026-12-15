@@ -12,6 +12,8 @@ harness failure (boot, timeout, lost turn) is a plain ``AssertionError`` and sti
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import os
 import pwd
 import secrets
@@ -100,7 +102,7 @@ def write_home(hermes_home: Path, base_url: str, *, api_key: str, config: str = 
         encoding="utf-8",
     )
     lines = {"OPENAI_API_KEY": api_key, **(env or {})}
-    (hermes_home / ".env").write_text("".join(f"{k}={v}\n" for k, v in lines.items()), encoding="utf-8")
+    write_fixture(hermes_home / ".env", "".join(f"{k}={v}\n" for k, v in lines.items()))
     return hermes_home
 
 

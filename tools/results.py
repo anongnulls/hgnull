@@ -45,6 +45,7 @@ from agent.model_metadata import CHARS_PER_TOKEN
 from agent.redaction.exact_stream import redact_exact_values
 from hermes_constants import hermes_home_key
 from session_rules.media import PRUNED_SUBDIR, SPILLOVER_SUBDIR, archive_refs_in_text
+from tools.private_output import write_private_bytes
 from tools.registry import _MAX_TOOL_ERROR_CHARS as _TOOL_ERROR_MAX_LEN, registry
 
 logger = logging.getLogger(__name__)
@@ -420,16 +421,19 @@ def _write_to_spillover(content: str, filename: str, subdir: str = SPILLOVER_SUB
     output saved": a partially-flushed or corrupted file (quota, ENOSPC race) fails closed to the
     bounded inline truncation instead of referencing an archive that silently lost bytes.
     """
-    data = content.encode("utf-8", errors="replace")
+    data = redact_exact_values(content).encode("utf-8", errors="replace")
     created = False
     try:
         from hermes_constants import get_hermes_home
         spill_dir = get_hermes_home() / subdir
-        spill_dir.mkdir(parents=True, exist_ok=True)
+        spill_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = spill_dir / filename
-        with open(path, "xb" if exclusive else "wb") as fh:  # exclusive: never overwrite another original
-            created = True
-            fh.write(data)
+        if exclusive:  # Never overwrite another original.
+            with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as fh:
+                created = True
+                fh.write(data)
+        else:
+            write_private_bytes(path, data)
         persisted_size = os.stat(path).st_size
         # Size first (cheap), then the bytes: the content is already in memory.
         exact = persisted_size == len(data) and path.read_bytes() == data
@@ -438,14 +442,14 @@ def _write_to_spillover(content: str, filename: str, subdir: str = SPILLOVER_SUB
             try:
                 path.unlink()
             except OSError as cleanup_error:
-                logger.warning("Partial archive cleanup failed for %s: %s", path, cleanup_error)
-        logger.warning("Archive write to %s failed for %s: %s", subdir, filename, exc)
+                logger.warning("Partial archive cleanup failed: %s", type(cleanup_error).__name__)
+        logger.warning("Archive write failed: %s", type(exc).__name__)
         return None
     if not exact:
         logger.warning(
-            "Spillover write for %s is not lossless (%d bytes on disk, "
+            "Spillover write is not lossless (%d bytes on disk, "
             "expected %d, or the bytes differ) — discarding archive",
-            filename, persisted_size, len(data),
+            persisted_size, len(data),
         )
         try:
             path.unlink()
@@ -929,7 +933,7 @@ def _write_to_sandbox(content: str, remote_path: str, env) -> bool:
     try:
         probe = env.execute(f"wc -c < {shlex.quote(remote_path)}", timeout=15)
     except Exception as exc:
-        logger.debug("Sandbox size probe failed for %s: %s", remote_path, exc)
+        logger.debug("Sandbox size probe failed: %s", type(exc).__name__)
         return True
     if probe.get("returncode", 1) != 0:
         return True
@@ -939,8 +943,8 @@ def _write_to_sandbox(content: str, remote_path: str, env) -> bool:
     persisted_size = int(raw[-1])
     if persisted_size == expected:
         return True
-    logger.warning("Sandbox spill for %s is not lossless (%d bytes in sandbox, expected %d) — discarding archive",
-                   remote_path, persisted_size, expected)
+    logger.warning("Sandbox spill is not lossless (%d bytes in sandbox, expected %d) — discarding archive",
+                   persisted_size, expected)
     try:
         env.execute(f"rm -f {shlex.quote(remote_path)}", timeout=15)
     except Exception:
@@ -991,15 +995,16 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
         return content
     # The size decision above stays on the raw inline result (that is what cost context); the file
     # and the preview carry the pageable text inside an MCP envelope (#90426).
-    page = _pageable_text(content)
+    page = _pageable_text(redact_exact_values(content))
+    page = _Pageable(redact_exact_values(page.text), redact_exact_values(page.lead),
+                     redact_exact_values(page.trail), page.command_output)
     persisted_content = page.content
     filename = _safe_result_filename(tool_use_id)
     preview, has_more = _head_tail_preview(page, config.preview_size) or generate_preview(
         persisted_content, max_chars=config.preview_size)
 
-    def _persisted(path: str, host_suffix: str = "") -> str:
-        logger.info("Persisted large tool result: %s (%s, %d chars -> %s%s)",
-                    tool_name, tool_use_id, len(persisted_content), path, host_suffix)
+    def _persisted(path: str) -> str:
+        logger.info("Persisted large tool result (%d chars)", len(persisted_content))
         return _build_persisted_message(preview, has_more, len(persisted_content), path)
 
     if (hosted_path := _persist_hosted(persisted_content, tool_use_id, env)) is not None:
@@ -1014,19 +1019,18 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
         # it, else write into the sandbox temp dir (containers without the spillover mount).
         visible = _sandbox_visible_spillover_path(host_path, env) if host_path else None
         if visible is not None:
-            return _persisted(visible, f" [host: {host_path}]")
+            return _persisted(visible)
         remote_path = f"{_resolve_storage_dir(env)}/{filename}"
         try:
             if _write_to_sandbox(persisted_content, remote_path, env):
                 return _persisted(remote_path)
         except Exception as exc:
-            logger.warning("Sandbox write failed for %s: %s", tool_use_id, exc)
+            logger.warning("Sandbox write failed: %s", type(exc).__name__)
     return _inline_truncated(preview, tool_name, content)
 
 
 def _inline_truncated(preview: str, tool_name: str, content: str) -> str:
-    logger.info("Inline-truncating large tool result: %s (%d chars, no sandbox write)",
-                tool_name, len(content))
+    logger.info("Inline-truncating large tool result (%d chars, no sandbox write)", len(content))
     return (f"{preview}\n\n[Truncated: tool response was {len(content):,} chars. "
             "Full output could not be saved to sandbox.]")
 
@@ -1045,7 +1049,7 @@ def _persist_hosted(content: str, tool_use_id: str, env) -> str | None:
     try:
         env = admit_env(env)
     except CrossAgentHandleRefused:
-        logger.warning("Refused to persist %s into another agent's sandbox", tool_use_id)
+        logger.warning("Refused to persist a tool result into another agent's sandbox")
         return ""
     if env is None:
         return ""
@@ -1053,8 +1057,8 @@ def _persist_hosted(content: str, tool_use_id: str, env) -> str | None:
     remote_path = f"{_resolve_storage_dir(env)}/{stem}-{_safe_result_filename(tool_use_id)}"
     try:
         return remote_path if _write_to_sandbox(content, remote_path, env) else ""
-    except Exception:  # health: allow BLE001 -- a backend's failure falls back to inline truncation, logged with its traceback
-        logger.warning("Sandbox write failed for %s", tool_use_id, exc_info=True)
+    except Exception:  # health: allow BLE001 -- a backend's failure falls back to inline truncation
+        logger.warning("Sandbox write failed")
         return ""
 
 
@@ -1102,7 +1106,7 @@ def enforce_turn_budget(tool_messages: list[dict], env=None,
             if saved:
                 total_size -= saved
                 tool_messages[idx]["content"] = parts
-                logger.info("Budget enforcement: persisted a text part of tool result %s (%d chars)", tool_use_id, saved)
+                logger.info("Budget enforcement: persisted a text part of a tool result (%d chars)", saved)
             continue
         replacement = maybe_persist_tool_result(
             content=content, tool_name=_BUDGET_TOOL_NAME, tool_use_id=tool_use_id,
@@ -1110,8 +1114,7 @@ def enforce_turn_budget(tool_messages: list[dict], env=None,
         if replacement != content:
             total_size += len(replacement) - size
             tool_messages[idx]["content"] = replacement
-            logger.info("Budget enforcement: persisted tool result %s (%d chars)",
-                        tool_use_id, size)
+            logger.info("Budget enforcement: persisted a tool result (%d chars)", size)
     return tool_messages
 
 

@@ -886,9 +886,12 @@ def _start_in_sandbox(wait_seconds: float) -> DesktopStatus:
         from browser.desktop_profile import dock_exec_line
         exe = sandbox_host.chromium_executable(env)
         browser = (exe, dock_exec_line(exe, sandbox_host.browser_profile_dir(env), sandbox_bypass=True)) if exe else (None, None)
-        published = sandbox_host.start(env, _profile_name(), geometry=geometry(), wait_seconds=max(wait_seconds, 20.0),
-                                       browser_exec=browser[0], browser_exec_line=browser[1])
-    (sd / "env").write_text("".join(f"{k}={v}\n" for k, v in published.items()), encoding="utf-8")
+        sandbox_host.start(env, _profile_name(), geometry=geometry(), wait_seconds=max(wait_seconds, 20.0),
+                           browser_exec=browser[0], browser_exec_line=browser[1])
+        # Preserve the idle timer's timestamp without mirroring the sandbox
+        # environment onto the host. published_env() reads it in the sandbox.
+        from utils.files import atomic_write_text
+        atomic_write_text(sd / "env", "", mode=0o600)
     touch_activity()
     return status()
 

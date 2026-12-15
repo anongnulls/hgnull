@@ -51,7 +51,7 @@ def _timeout_from_env_or_config(
             if value is not None:
                 return value
         except Exception:
-            logger.warning("Invalid %s=%r; using config/default", env_var, env_value)
+            logger.warning("Invalid %s; using config/default", env_var)
     try:
         cfg = _sched.load_config() or {}
         cron_cfg = cfg.get("cron", {}) if isinstance(cfg, dict) else {}

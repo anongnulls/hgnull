@@ -11,6 +11,8 @@ import contextlib
 import os
 import urllib.parse
 
+from hermes_cli.output_privacy import display_endpoint, display_text
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.cli_output import line_input
 from hermes_cli.providers import custom_provider_slug
 from hermes_cli.model_setup_flows_common import (
@@ -46,7 +48,7 @@ def _report_context_length_detection(model_name: str, base_url: str, api_key: st
     except Exception:  # a failing probe must never block the save
         return
     if detected and detected != DEFAULT_FALLBACK_CONTEXT:
-        print(f"  Context length auto-detected: {_format_context_length(detected)} tokens")
+        print(display_text(f"  Context length auto-detected: {_format_context_length(detected)} tokens"))
     else:
         print(f"  Context length: not detected — using the default {_format_context_length(DEFAULT_FALLBACK_CONTEXT)} tokens "
               f"(set model.context_length in config.yaml to override)")
@@ -58,18 +60,18 @@ def _probe_custom_endpoint(effective_key: str, effective_url: str) -> tuple[dict
     from hermes_cli.models import probe_api_models
     probe = probe_api_models(effective_key, effective_url)
     if probe.get("used_fallback") and probe.get("resolved_base_url"):
-        print(f"Warning: endpoint verification worked at {probe['resolved_base_url']}/models, "
+        print(f"Warning: endpoint verification worked at {display_endpoint(probe['resolved_base_url'])}/models, "
               f"not the exact URL you entered. Saving the working base URL instead.")
         effective_url = probe["resolved_base_url"]
     elif probe.get("models") is not None:
-        print(f"Verified endpoint via {probe.get('probed_url')} ({len(probe.get('models') or [])} model(s) visible)")
+        print(f"Verified endpoint via {display_endpoint(probe.get('probed_url'))} ({len(probe.get('models') or [])} model(s) visible)")
     else:
-        print(f"Warning: could not verify this endpoint via {probe.get('probed_url')}. hgnull will still save it.")
+        print(f"Warning: could not verify this endpoint via {display_endpoint(probe.get('probed_url'))}. hgnull will still save it.")
         suggested = probe.get("suggested_base_url")
         if suggested and suggested.endswith("/v1"):
-            print(f"  If this server expects /v1 in the path, try base URL: {suggested}")
+            print(f"  If this server expects /v1 in the path, try base URL: {display_endpoint(suggested)}")
         elif suggested:
-            print(f"  If /v1 should not be in the base URL, try: {suggested}")
+            print(f"  If /v1 should not be in the base URL, try: {display_endpoint(suggested)}")
     return probe, effective_url
 
 
@@ -128,14 +130,14 @@ def _model_flow_custom(config):
 
     print("Custom OpenAI-compatible endpoint configuration:")
     if current_url:
-        print(f"  Current URL: {current_url}")
+        print(f"  Current URL: {display_endpoint(current_url)}")
     if current_key:
-        print(f"  Current key: {current_key[:8]}...")
+        print("  Current key: configured")
     print()
 
     try:
-        base_url = line_input(f"API base URL [{current_url or 'e.g. https://api.example.com/v1'}]: ").strip()
-        api_key = masked_secret_prompt(f"API key [{current_key[:8] + '...' if current_key else 'optional'}]: ").strip()
+        base_url = line_input(f"API base URL [{display_endpoint(current_url) if current_url else 'e.g. https://api.example.com/v1'}]: ").strip()
+        api_key = masked_secret_prompt(f"API key [{'configured' if current_key else 'optional'}]: ").strip()
     except (KeyboardInterrupt, EOFError):
         print("\nCancelled.")
         return
@@ -145,7 +147,7 @@ def _model_flow_custom(config):
         return
     effective_url = base_url or current_url
     if not effective_url.startswith(_HTTP):
-        print(f"Invalid URL: {effective_url} (must start with http:// or https://)")
+        print("Invalid URL (must start with http:// or https://)")
         return
     effective_key = _key_for_endpoint(api_key, current_key, current_url, effective_url)
     if effective_key is None:
@@ -157,10 +159,10 @@ def _model_flow_custom(config):
     _looks_local = any(h in _url_lower for h in ("localhost", "127.0.0.1", "0.0.0.0", ":11434", ":8080", ":5000"))
     if _looks_local and not _url_lower.endswith("/v1"):
         _say("", "  Hint: Did you mean to add /v1 at the end?",
-             "  Most local model servers (Ollama, vLLM, llama.cpp) require it.", f"  e.g. {effective_url.rstrip('/')}/v1")
+             "  Most local model servers (Ollama, vLLM, llama.cpp) require it.", f"  e.g. {display_endpoint(effective_url).rstrip('/')}/v1")
         if _ask("  Add /v1? [Y/n]: ", raw=True, cancel_msg=None, on_cancel="n").lower() in {"", "y", "yes"}:
             effective_url = effective_url.rstrip("/") + "/v1"
-            print(f"  Updated URL: {effective_url}")
+            print(f"  Updated URL: {display_endpoint(effective_url)}")
         print()
 
     probe, effective_url = _probe_custom_endpoint(effective_key, effective_url)
@@ -204,7 +206,7 @@ def _model_flow_custom(config):
         except ValueError as exc:
             print(f"  ✗ {exc}")
             return
-        print(f"  API key saved to .env as {custom_key_env}")
+        print(display_text(f"  API key saved to .env as {custom_key_env}"))
 
     def _apply_endpoint(model: dict) -> None:
         from utils import same_base_url_origin
@@ -232,7 +234,7 @@ def _model_flow_custom(config):
         # Sync the caller's config dict so the setup wizard's final save_config(config)
         # doesn't overwrite model.provider/base_url with its stale values.
         config["model"] = dict(model)
-        print(f"Default model set to: {model_name} (via {effective_url})")
+        print(f"Default model set to: {safe_detail(model_name)} (via {display_endpoint(effective_url)})")
     else:
         if base_url or api_key:
             deactivate_provider()

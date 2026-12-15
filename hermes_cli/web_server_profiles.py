@@ -186,9 +186,18 @@ def _fallback_profile_dicts(profiles_mod) -> list[dict[str, Any]]:
     return profiles
 
 
+def checked_profile_id(name: str) -> str:
+    """Reject separators, control characters and trailing newlines before any profile lookup."""
+    from hermes_constants import PROFILE_ID_RE
+    if not PROFILE_ID_RE.fullmatch(name):
+        raise HTTPException(400, "Invalid profile name")
+    return name
+
+
 def _resolve_profile_dir(name: str) -> Path:
     """Validate ``name`` and resolve to its directory or raise an HTTPException."""
     from hermes_cli import profiles as profiles_mod
+    name = checked_profile_id(name)
     try:
         profiles_mod.validate_profile_name(name)
     except ValueError as e:

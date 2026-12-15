@@ -298,6 +298,8 @@ def _batch_prefix(delegation_id: Optional[str], task_index: int, task_count: int
 def _emit_parent_console(parent_agent, line: str) -> None:
     """Emit a progress line through ``parent_agent._safe_print`` when available so headless stdio hosts (ACP, gateway
     API) can redirect it to stderr; a bare ``print()`` would land on stdout and corrupt JSON-RPC framing."""
+    from agent.redact import redact_for_egress
+    line = redact_for_egress(line, urls=True)
     printer = getattr(parent_agent, "_safe_print", None)
     if callable(printer):
         with _quiet(None):

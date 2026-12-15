@@ -16,6 +16,7 @@ import sys
 import threading
 
 from rich.markup import escape as _escape
+from utils.safe_diagnostics import safe_detail
 from agent.i18n import t
 from utils import base_url_host_matches
 from hermes_cli.cli_agent_setup_mixin import _retire_agent
@@ -506,7 +507,7 @@ class CLIModelSwitchMixin:
         try:
             native_id = profile.normalize_model_id(current_model, api_key=self.api_key or "") if profile else None
         except Exception:  # a plugin hook failing must not block startup: generic repair continues
-            logger.debug("normalize_model_id(%s) failed", resolved_provider, exc_info=True)
+            logger.debug("normalize_model_id(%s) failed", safe_detail(resolved_provider))
             native_id = None
         if native_id is not None:  # a profile-owned id space also re-derives the wire for the new id
             from hermes_cli.model_switch import model_derived_api_mode

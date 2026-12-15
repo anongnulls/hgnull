@@ -148,7 +148,10 @@ OSRM_PROFILES = {
 
 def print_json(data):
     """Print data as pretty-printed JSON to stdout."""
-    print(json.dumps(data, indent=2, ensure_ascii=False))
+    # Structured command result for the caller. Keep location data out of
+    # diagnostics, which may be recorded separately.
+    json.dump(data, sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
 
 
 def error_exit(message, code=1):
@@ -179,7 +182,7 @@ def http_get(url, params=None, retries=MAX_RETRIES, silent=False):
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw)
         except urllib.error.HTTPError as exc:
-            last_error = f"HTTP {exc.code}: {exc.reason} for {url}"
+            last_error = f"HTTP {exc.code}"
             if exc.code in {429, 503, 502, 504}:
                 time.sleep(RETRY_DELAY * attempt)
             else:
@@ -187,7 +190,7 @@ def http_get(url, params=None, retries=MAX_RETRIES, silent=False):
                     raise RuntimeError(last_error)
                 error_exit(last_error)
         except urllib.error.URLError as exc:
-            last_error = f"URL error: {exc.reason}"
+            last_error = f"URL error: {type(exc.reason).__name__}"
             time.sleep(RETRY_DELAY * attempt)
         except json.JSONDecodeError as exc:
             last_error = f"JSON parse error: {exc}"
@@ -215,7 +218,7 @@ def http_get_text(url, params=None, retries=MAX_RETRIES, silent=False):
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return resp.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
-            last_error = f"HTTP {exc.code}: {exc.reason} for {url}"
+            last_error = f"HTTP {exc.code}"
             if exc.code in {429, 503, 502, 504}:
                 time.sleep(RETRY_DELAY * attempt)
             else:
@@ -223,7 +226,7 @@ def http_get_text(url, params=None, retries=MAX_RETRIES, silent=False):
                     raise RuntimeError(last_error)
                 error_exit(last_error)
         except urllib.error.URLError as exc:
-            last_error = f"URL error: {exc.reason}"
+            last_error = f"URL error: {type(exc.reason).__name__}"
             time.sleep(RETRY_DELAY * attempt)
 
     msg = f"Request failed after {retries} attempts. Last error: {last_error}"
@@ -254,13 +257,13 @@ def http_post(url, data_str, retries=MAX_RETRIES):
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw)
         except urllib.error.HTTPError as exc:
-            last_error = f"HTTP {exc.code}: {exc.reason}"
+            last_error = f"HTTP {exc.code}"
             if exc.code in {429, 503, 502, 504}:
                 time.sleep(RETRY_DELAY * attempt)
             else:
                 error_exit(last_error)
         except urllib.error.URLError as exc:
-            last_error = f"URL error: {exc.reason}"
+            last_error = f"URL error: {type(exc.reason).__name__}"
             time.sleep(RETRY_DELAY * attempt)
         except json.JSONDecodeError as exc:
             last_error = f"JSON parse error: {exc}"
@@ -286,7 +289,7 @@ def overpass_query(query):
             last_error = f"mirror {url} exhausted retries"
             continue
         except Exception as exc:
-            last_error = f"{url}: {exc}"
+            last_error = f"Mirror request failed: {type(exc).__name__}"
             continue
     error_exit(
         f"All Overpass mirrors failed. Last error: {last_error or 'unknown'}"
@@ -561,7 +564,7 @@ def cmd_reverse(args):
     data = nominatim_reverse(lat, lon)
 
     if "error" in data:
-        error_exit(f"Reverse geocode failed: {data['error']}")
+        error_exit("Reverse geocode failed")
 
     address = data.get("address", {})
 

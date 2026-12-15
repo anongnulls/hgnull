@@ -30,6 +30,8 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 _attempted: set[tuple[str, str]] = set()
@@ -132,7 +134,7 @@ def _plugin_choice(home: Path):
     if "${" in raw:
         # A reference may resolve through a secret source this scan does not load: which provider the agent
         # uses is unknown here, so its own start (full scope) migrates it, never a guess from the scan.
-        logger.info("memory provider migration: %s selects memory.provider %r; left to its agent start", home, raw)
+        logger.info("memory provider migration: %s selects memory.provider %r; left to its agent start", safe_detail(str(home)), safe_detail(raw))
         selected = ""
     enabled, disabled = (frozenset(v for v in plugins.get(key) if isinstance(v, str))
                          if isinstance(plugins.get(key), list) else frozenset() for key in ("enabled", "disabled"))

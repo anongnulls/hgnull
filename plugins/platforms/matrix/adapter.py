@@ -74,13 +74,12 @@ from gateway.approval_actor import approval_is_list_only, approval_refusal, pick
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import (
     gateway_trust_env, BasePlatformAdapter, ExecApprovalPrompt, transcode_to_ogg_opus,
-    SendResult, resolve_proxy_url, proxy_kwargs_for_aiohttp, safe_proxy_url_for_log, ssrf_redirect_guard, describe_proxy_error,
+    SendResult, resolve_proxy_url, proxy_kwargs_for_aiohttp, ssrf_redirect_guard,
 )
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 from gateway.platforms.helpers import ThreadParticipationTracker, hash_for_log
 from plugins.platforms.matrix.media_download import MatrixMediaTooLarge, download_mxc_capped, read_body_capped
 from plugins.platforms.matrix.adapter_html import _latex_to_tokens, _pre_sanitize_matrix_markdown, _sanitize_matrix_html
-from plugins.platforms.matrix.session_proxy import matrix_redaction_proxy
 from plugins.platforms.matrix.adapter_catch_up import CatchUpRateLimited, MatrixCatchUp, resolve_catch_up_window
 from plugins.platforms.matrix.adapter_sync import _is_permanent_matrix_auth_error
 from plugins.platforms.matrix.voice_mention import ParkedVoices, VoiceGate, has_voice_marker, is_voice_event
@@ -392,8 +391,7 @@ def _create_matrix_session(proxy_url: str | None):
             from aiohttp_socks import ProxyConnector
             return aiohttp.ClientSession(connector=ProxyConnector.from_url(proxy_url, rdns=True))
         except ImportError:
-            logger.warning(
-                "aiohttp_socks not installed — SOCKS proxy %s ignored. Run: pip install aiohttp-socks", safe_proxy_url_for_log(proxy_url))
+            logger.warning("aiohttp_socks not installed — SOCKS proxy ignored. Run: pip install aiohttp-socks")
             return aiohttp.ClientSession(trust_env=gateway_trust_env())
     return aiohttp.ClientSession(proxy=proxy_url)
 
@@ -500,33 +498,31 @@ def _get_matrix_recovery_key_output_target() -> tuple[Optional[Path], str]:
     return path, ""
 
 
-def _handle_generated_matrix_recovery_key(mxid: str, recovery_key: str) -> None:
+def _handle_generated_matrix_recovery_key(recovery_key: str) -> None:
     """Handle a freshly generated Matrix recovery key without logging it."""
     try:
         output_path = _write_matrix_recovery_key_output_file(recovery_key)
     except FileExistsError:
         logger.warning(
-            "Matrix: bootstrapped cross-signing for %s. Recovery key output file "
+            "Matrix: bootstrapped cross-signing. Recovery key output file "
             "already exists; refusing to overwrite. Store the generated key "
-            "securely and set MATRIX_RECOVERY_KEY for future restarts.", mxid)
+            "securely and set MATRIX_RECOVERY_KEY for future restarts.")
         return
     except Exception as exc:
         logger.warning(
-            "Matrix: bootstrapped cross-signing for %s, but failed to write "
+            "Matrix: bootstrapped cross-signing, but failed to write "
             "MATRIX_RECOVERY_KEY_OUTPUT_FILE: %s. Store the generated key "
-            "securely and set MATRIX_RECOVERY_KEY for future restarts.", mxid, exc)
+            "securely and set MATRIX_RECOVERY_KEY for future restarts.", type(exc).__name__)
         return
     if output_path:
         logger.warning(
-            "Matrix: bootstrapped cross-signing for %s. A new recovery key was written to %s with mode 0600. Move it "
-            "to your secret store and set MATRIX_RECOVERY_KEY for future restarts.",
-            mxid, output_path)
+            "Matrix: bootstrapped cross-signing. A new recovery key was written with mode 0600. Move it "
+            "to your secret store and set MATRIX_RECOVERY_KEY for future restarts.")
     else:
         logger.warning(
-            "Matrix: bootstrapped cross-signing for %s. A new recovery key was generated but will "
+            "Matrix: bootstrapped cross-signing. A new recovery key was generated but will "
             "not be logged. Set MATRIX_RECOVERY_KEY_OUTPUT_FILE to write it once with mode 0600, "
-            "or configure MATRIX_RECOVERY_KEY from your Matrix client before future restarts.",
-            mxid)
+            "or configure MATRIX_RECOVERY_KEY from your Matrix client before future restarts.")
 
 
 def _scoped_recovery_key() -> str:
@@ -710,7 +706,7 @@ class MatrixAdapter(BasePlatformAdapter):
         self._reaction_redaction_tasks: set[asyncio.Task] = set()
         self._proxy_url: str | None = resolve_proxy_url(platform_env_var="MATRIX_PROXY")
         if self._proxy_url:
-            logger.info("Matrix: proxy configured — %s", safe_proxy_url_for_log(self._proxy_url))
+            logger.info("Matrix: proxy configured")
         self._max_media_bytes = _env_number("MATRIX_MAX_MEDIA_BYTES", 100 * 1024 * 1024, int)
         # Text batching merges client-side splits (~4000 chars) of one long message.
         self._text_batch_delay_seconds = float(os.getenv("HGNULL_MATRIX_TEXT_BATCH_DELAY_SECONDS", "0.6"))
@@ -734,7 +730,7 @@ class MatrixAdapter(BasePlatformAdapter):
             try:
                 self._ignored_user_patterns.append(re.compile(pattern))
             except re.error as exc:
-                logger.warning("Matrix: ignoring invalid MATRIX_IGNORE_USER_PATTERNS entry %r: %s", pattern, exc)
+                logger.warning("Matrix: ignoring invalid MATRIX_IGNORE_USER_PATTERNS entry: %s", type(exc).__name__)
 
     def _is_duplicate_event(self, event_id) -> bool:
         """Return True if this event was already processed. Tracks the ID otherwise."""
@@ -823,8 +819,8 @@ class MatrixAdapter(BasePlatformAdapter):
         if not stored_device_id or stored_device_id == device_id:
             return False
         logger.warning(
-            "Matrix: access token belongs to a new device (%s -> %s) — resetting local Olm account "
-            "so fresh identity keys are generated for this device", stored_device_id, device_id)
+            "Matrix: access token belongs to a new device — resetting local Olm account to generate fresh "
+            "identity keys")
         await crypto_store.delete()
         return True
 
@@ -920,15 +916,15 @@ class MatrixAdapter(BasePlatformAdapter):
             return True
         if olm.account.shared:
             logger.error(
-                "Matrix: server has different identity keys for device %s — local crypto state is "
-                "stale. Delete %s and restart.", client.device_id, str(self._crypto_db_path))
+                "Matrix: server has different identity keys for this device — local crypto state is stale. "
+                "Delete the profile’s Matrix crypto.db and restart.")
             return False
-        logger.warning("Matrix: server has stale keys for device %s — attempting re-upload", client.device_id)
+        logger.warning("Matrix: server has stale keys for this device — attempting re-upload")
         with suppress(Exception):
             await client.api.request(
                 client.api.Method.DELETE if hasattr(client.api, "Method") else "DELETE",
                 f"/_matrix/client/v3/devices/{client.device_id}")
-            logger.info("Matrix: deleted stale device %s from server", client.device_id)
+            logger.info("Matrix: deleted stale device from server")
         return await _reupload(
             "Matrix: cannot upload device keys for %s: %s. Try generating a new access token to get a fresh device.",
             client.device_id)
@@ -955,10 +951,9 @@ class MatrixAdapter(BasePlatformAdapter):
                 # Configured device_id wins when whoami() reports none; on conflict whoami() wins, loudly.
                 if resolved_device_id and self._device_id and resolved_device_id != self._device_id:
                     logger.error(
-                        "Matrix: MATRIX_DEVICE_ID=%s does not match the device this access token "
-                        "belongs to (%s). A token can only upload keys for its own device, so the "
-                        "configured value is being ignored. Unset MATRIX_DEVICE_ID, or use a token "
-                        "issued for %s.", self._device_id, resolved_device_id, self._device_id)
+                        "Matrix: MATRIX_DEVICE_ID does not match the device this access token belongs to. "
+                        "Ignoring the configured value. Unset MATRIX_DEVICE_ID or use a token issued for the "
+                        "configured device.")
                     effective_device_id = resolved_device_id
                 else:
                     effective_device_id = self._device_id or resolved_device_id
@@ -971,23 +966,18 @@ class MatrixAdapter(BasePlatformAdapter):
                         if len(all_devices) == 1:
                             client.device_id = next(iter(all_devices))
                         elif not all_devices:
-                            logger.warning(
-                                "Matrix: no devices found for %s — key verification will be skipped", client.mxid)
+                            logger.warning("Matrix: no devices found — key verification will be skipped")
                     except Exception as exc:
                         logger.warning("Matrix: device list query failed: %s", exc)
                 if not client.device_id:
                     logger.warning(
-                        "Matrix: device_id could not be resolved for %s. Set MATRIX_DEVICE_ID for full "
-                        "key verification. E2EE will proceed without server-side device key confirmation.",
-                        client.mxid)
+                        "Matrix: device_id could not be resolved. Set MATRIX_DEVICE_ID for full key "
+                        "verification. E2EE will proceed without server-side device key confirmation.")
                     self._device_id_unverified = True
-                logger.info(
-                    "Matrix: using access token for %s%s", self._user_id or "(unknown user)",
-                    f" (device {effective_device_id})" if effective_device_id else "")
+                logger.info("Matrix: using access token")
             except Exception as exc:
-                proxy_error = describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver))
-                logger.error("Matrix: whoami failed — check MATRIX_ACCESS_TOKEN and MATRIX_HOMESERVER: %s",
-                             proxy_error or exc, exc_info=not proxy_error)
+                logger.error(
+                    "Matrix: whoami failed — check MATRIX_ACCESS_TOKEN and MATRIX_HOMESERVER: %s", type(exc).__name__)
                 return await self._abort_connect(api)
         elif self._password and self._user_id:
             try:
@@ -996,9 +986,9 @@ class MatrixAdapter(BasePlatformAdapter):
                     device_id=self._device_id or None)
                 if resp and hasattr(resp, "device_id"):
                     client.device_id = resp.device_id
-                logger.info("Matrix: logged in as %s", self._user_id)
+                logger.info("Matrix: logged in")
             except Exception as exc:
-                logger.error("Matrix: login failed — %s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+                logger.error("Matrix: login failed — %s", type(exc).__name__)
                 return await self._abort_connect(api)
         else:
             logger.error("Matrix: need MATRIX_ACCESS_TOKEN or MATRIX_USER_ID + MATRIX_PASSWORD")
@@ -1067,16 +1057,14 @@ class MatrixAdapter(BasePlatformAdapter):
             except Exception as exc:
                 if "already exists" in str(exc):
                     logger.error(
-                        "Matrix: device %s has stale one-time keys on the server signed with a "
-                        "previous identity key. Delete the device from the homeserver and restart, "
-                        "or generate a new access token to get a fresh device ID.", client.device_id)
+                        "Matrix: this device has stale one-time keys signed with a previous identity key. "
+                        "Delete the device from the homeserver and restart, or generate a new access token to "
+                        "get a fresh device ID.")
                     return await self._abort_connect(api, crypto_db)
                 logger.warning("Matrix: share_keys() warning during startup: %s", exc)
             await self._verify_or_bootstrap_cross_signing(olm, client)
             client.crypto = olm
-            logger.info(
-                "Matrix: E2EE enabled (store: %s%s)", str(self._crypto_db_path),
-                f", device_id={client.device_id}" if client.device_id else "")
+            logger.info("Matrix: E2EE enabled")
         except Exception as exc:
             return await self._e2ee_setup_failed(phase, exc, api)
         return True
@@ -1126,7 +1114,7 @@ class MatrixAdapter(BasePlatformAdapter):
                 else:
                     try:
                         new_recovery_key = await olm.generate_recovery_key()
-                        _handle_generated_matrix_recovery_key(str(client.mxid), new_recovery_key)
+                        _handle_generated_matrix_recovery_key(new_recovery_key)
                     except Exception as exc:
                         logger.warning(
                             "Matrix: cross-signing bootstrap failed (non-fatal — Element will show "
@@ -1146,7 +1134,7 @@ class MatrixAdapter(BasePlatformAdapter):
         except CatchUpRateLimited:  # fail the connect: the reconnect retries from the kept cursor
             raise
         except Exception as exc:
-            logger.warning("Matrix: initial sync error: %s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+            logger.warning("Matrix: initial sync error: %s", type(exc).__name__)
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         self._device_id_unverified = False
@@ -1674,7 +1662,7 @@ class MatrixAdapter(BasePlatformAdapter):
         p = Path(file_path).expanduser()
         if not p.exists():
             # file_path is host-local; never echo it into chat.
-            logger.warning("[%s] upload fallback: media file not found for %s", self.name, file_path)
+            logger.warning("Matrix: upload fallback: media file not found")
             text = t("platform.shared.media.attachment_failed")
             return await self.emit_media_warning(room_id, text, caption=caption, reply_to=reply_to, metadata=metadata)
         try:
@@ -1710,9 +1698,9 @@ class MatrixAdapter(BasePlatformAdapter):
                     return
                 # Detect permanent auth/permission failures. Transient 5xx outages must retry.
                 if _is_permanent_matrix_auth_error(exc):
-                    logger.error("Matrix: permanent auth error, stopping sync: %s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+                    logger.error("Matrix: permanent auth error, stopping sync: %s", type(exc).__name__)
                     return
-                logger.warning("Matrix: sync error: %s — retrying in 5s", describe_proxy_error(exc, matrix_redaction_proxy(self._proxy_url, self._homeserver)) or exc)
+                logger.warning("Matrix: sync error: %s — retrying in 5s", type(exc).__name__)
                 await asyncio.sleep(5)
 
     async def _absorb_sync(self, client: Any, sync_data: dict[str, Any], *, initial: bool = False) -> Optional[str]:

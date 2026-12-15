@@ -21,6 +21,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.display import (
     KawaiiSpinner,
     build_tool_preview as _build_tool_preview,
@@ -97,7 +99,7 @@ def _record_persisted_path_for_stub(agent, tool_call_id: str, function_result) -
         if path:
             agent._tool_guardrails.record_persisted_result(tool_call_id, path)
     except Exception as exc:
-        logger.debug("persisted-path record for result stub failed: %s", exc)
+        logger.debug("persisted-path record for result stub failed: %s", type(exc).__name__)
 
 
 def _ensure_file_checkpoint(agent, function_name: str, function_args: dict, effective_task_id: str) -> None:
@@ -226,7 +228,7 @@ def _flush_session_db_after_tool_progress(agent, messages: list, *, stage: str) 
         agent._incremental_persistence_failed = True
         from storage_errors import classify_persistence_error
         agent._last_persistence_error_cause = classify_persistence_error(exc)
-        logger.warning("Incremental tool-call persistence failed after %s: %s", stage, exc)
+        logger.warning("Incremental tool-call persistence failed after %s: %s", stage, type(exc).__name__)
         return False
 
 
@@ -1028,20 +1030,23 @@ def _safe_callback(callback, label: str, *args, **kwargs) -> None:
     try:
         callback(*args, **kwargs)
     except Exception as callback_error:
-        logging.debug("%s callback error: %s", label, callback_error)
+        logging.debug("%s callback error: %s", label, type(callback_error).__name__)
 
 
 def _begin_tool_execution(agent, ref: _ToolCallRef, display_index: int | None) -> None:
     """Run user-visible and checkpoint preflight on final tool arguments."""
     function_name, function_args, effective_task_id, tool_call_id = ref.name, ref.args, ref.task_id, ref.call_id
-    display_args = _redact_tool_args_for_display(function_name, function_args) or function_args
+    display_args = _redact_tool_args_for_display(function_name, function_args) or {}
     if _tool_progress_enabled(agent):
+        from agent.redact_structured import redact_structured
         prefix = f"Tool {display_index}" if display_index is not None else "Tool"
+        shown = redact_structured(display_args)
+        caption = f"  📞 {prefix}: {safe_detail(function_name)}({list(shown)})"
         if agent.verbose_logging:
-            print(f"  📞 {prefix}: {function_name}({list(display_args.keys())})")
-            print(agent._wrap_verbose("Args: ", json.dumps(display_args, indent=2, ensure_ascii=False)))
+            print(caption)
+            print(agent._wrap_verbose("Args: ", json.dumps(shown, indent=2, ensure_ascii=False)))
         else:
-            print(f"  📞 {prefix}: {function_name}({list(function_args.keys())}) - {_preview(json.dumps(display_args, ensure_ascii=False), agent.log_prefix_chars)}")
+            print(f"{caption} - {_preview(json.dumps(shown, ensure_ascii=False), agent.log_prefix_chars)}")
 
     agent._current_tool = function_name
     agent._touch_activity(f"executing tool: {function_name}")
@@ -1051,7 +1056,7 @@ def _begin_tool_execution(agent, ref: _ToolCallRef, display_index: int | None) -
         try:
             preview = _build_tool_preview(function_name, display_args)
         except Exception as callback_error:
-            logging.debug("Tool progress callback error: %s", callback_error)
+            logging.debug("Tool progress callback error: %s", type(callback_error).__name__)
         else:
             _safe_callback(agent.tool_progress_callback, "Tool progress", "tool.started", function_name, preview, display_args)
     _safe_callback(agent.tool_start_callback, "Tool start", tool_call_id, function_name, display_args)
@@ -1075,9 +1080,9 @@ def _emit_tool_complete_and_risk(agent, ref: _ToolCallRef, result, risk_metadata
     """Fire ``tool_complete_callback`` (unless blocked) then the ``tool.output_risk`` projection."""
     if not blocked and agent.tool_complete_callback:
         try:
-            display_args = _redact_tool_args_for_display(ref.name, ref.args) or ref.args
+            display_args = _redact_tool_args_for_display(ref.name, ref.args) or {}
         except Exception as cb_err:
-            logging.debug("Tool complete callback error: %s", cb_err)
+            logging.debug("Tool complete callback error: %s", type(cb_err).__name__)
         else:
             _safe_callback(agent.tool_complete_callback, "Tool complete", ref.call_id, ref.name, display_args, result)
     if risk_metadata is not None and risk_metadata.get("risk") != "low":
@@ -1100,7 +1105,6 @@ def _commit_tool_result(
     effect_disposition,
     observed: bool = False,
     data_use: frozenset[str] = frozenset(),
-    error_preview: Callable[[Any], Any] = lambda result: result,
     success_log_chars: Optional[int] = None,
     verbose_text: Callable[[Any], Any] = lambda result: result,
 ):
@@ -1124,7 +1128,7 @@ def _commit_tool_result(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
             )
         if is_error:
-            logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, error_preview(function_result))
+            logger.warning("Tool %s returned error (%.2fs)", safe_detail(function_name), tool_duration)
         elif success_log_chars is not None:
             logger.info("tool %s completed (%.2fs, %d chars)", function_name, tool_duration, success_log_chars)
         if not blocked:
@@ -1133,11 +1137,11 @@ def _commit_tool_result(
                     function_name, function_args, function_result, is_error, task_id=effective_task_id,
                 )
             except Exception as _ver_err:
-                logging.debug("file-mutation verifier record failed: %s", _ver_err)
+                logging.debug("file-mutation verifier record failed: %s", type(_ver_err).__name__)
         if agent.verbose_logging:
             logging.debug("Tool %s completed in %.2fs", function_name, tool_duration)
             _log_result = verbose_text(function_result)
-            logging.debug("Tool result (%d chars): %s", len(_log_result), _log_result)
+            logging.debug("Tool result (%d chars)", len(_log_result))
 
     agent._current_tool = None
     _status_suffix = " (error)" if is_error else ""
@@ -1180,12 +1184,12 @@ def _commit_tool_result(
     prepare_metadata = getattr(agent, "tool_result_metadata_callback", None)
     if not blocked and prepare_metadata:
         try:
-            display_args = _redact_tool_args_for_display(function_name, function_args) or function_args
+            display_args = _redact_tool_args_for_display(function_name, function_args) or {}
             metadata = prepare_metadata(tool_call_id, function_name, display_args, function_result)
             if metadata:
                 tool_message["display_metadata"] = metadata
         except Exception as callback_error:
-            logging.debug("Tool result metadata callback error: %s", callback_error)
+            logging.debug("Tool result metadata callback error: %s", type(callback_error).__name__)
     stamp_data_use(tool_message, sorted(data_use))
     messages.append(tool_message)
     if not _flush_session_db_after_tool_progress(agent, messages, stage=f"tool result {function_name}"):
@@ -1259,11 +1263,13 @@ def _preview(text: str, limit: int) -> str:
 
 def _print_tool_completed(agent, index: int, tool_duration: float, result) -> None:
     """Non-quiet ``✅ Tool N completed`` line (full result under verbose logging)."""
+    from agent.redact import redact_for_egress
+    result = redact_for_egress(str(result), urls=True)
     if agent.verbose_logging:
         print(f"  ✅ Tool {index} completed in {tool_duration:.2f}s")
         print(agent._wrap_verbose("Result: ", result))
     else:
-        print(f"  ✅ Tool {index} completed in {tool_duration:.2f}s - {_preview(result if isinstance(result, str) else str(result), agent.log_prefix_chars)}")
+        print(f"  ✅ Tool {index} completed in {tool_duration:.2f}s - {_preview(result, agent.log_prefix_chars)}")
 
 
 # ── Concurrent batch machinery ──────────────────────────────────────────────
@@ -1404,13 +1410,13 @@ class _ConcurrentBatch:
             return _ToolOutcome(ref, result, duration, True, False)
         except Exception as tool_error:
             result = f"Error executing tool '{ref.name}': {tool_error}"
-            logger.error("_invoke_tool raised for %s: %s", ref.name, tool_error, exc_info=True)
+            logger.error("_invoke_tool raised for %s: %s", safe_detail(ref.name), type(tool_error).__name__)
         duration = time.time() - start
         if not blocked and not dispatched:
             ref.emit_post(agent, result, duration_ms=int(duration * 1000))
         is_error, _ = _detect_tool_failure(ref.name, result)
         if is_error:
-            logger.info("tool %s failed (%.2fs): %s", ref.name, duration, str(result)[:200])
+            logger.info("tool %s failed (%.2fs)", safe_detail(ref.name), duration)
         else:
             result_chars = len(result) if isinstance(result, str) else len(str(result))
             logger.info(
@@ -1587,7 +1593,6 @@ def _append_batch_results(agent, messages: list, effective_task_id: str, batch: 
             agent, messages, ref, function_result,
             budget=budget, tool_duration=tool_duration, is_error=is_error, blocked=blocked,
             effect_disposition=effect_disposition, observed=r is not None, data_use=r.data_use if r else frozenset(),
-            error_preview=lambda res: _multimodal_text_summary(res)[:200],
         )
         if committed is None:
             return False
@@ -1660,7 +1665,7 @@ def _start_quiet_tool_spinner(agent, function_name: str, function_args: dict, *,
         return None
     face = random.choice(KawaiiSpinner.get_waiting_faces())
     if label is None:
-        display_args = _redact_tool_args_for_display(function_name, function_args) or function_args
+        display_args = _redact_tool_args_for_display(function_name, function_args) or {}
         label = f"{_tool_row_emoji(function_name, display_args)} {_build_tool_label(function_name, display_args) or function_name}"
     spinner = KawaiiSpinner(f"{face} {label}", spinner_type='dots', print_fn=agent._print_fn)
     spinner.start()
@@ -1834,7 +1839,7 @@ def _run_sequential_call(
         if dispatch.error_result is None:
             raise
         function_result = dispatch.error_result(tool_error)
-        logger.error(dispatch.error_log, ref.name, tool_error, exc_info=True)
+        logger.error(dispatch.error_log, safe_detail(ref.name), type(tool_error).__name__)
         managed = _ManagedToolResult(result=function_result, args=ref.args, middleware_trace=ref.trace, blocked=False, dispatched=False)
     finally:
         if dispatch.is_delegate:
@@ -1873,7 +1878,6 @@ def _publish_sequential_result(agent, messages: list, ref: _ToolCallRef, managed
         agent, messages, ref, function_result,
         budget=budget, tool_duration=tool_duration, is_error=_is_error_result, blocked=managed.blocked,
         effect_disposition="unknown" if _execution_timed_out else None, observed=True, data_use=managed.data_use,
-        error_preview=lambda res: res[:200] if isinstance(res, str) and not agent.verbose_logging else res,
         success_log_chars=_result_len,
         verbose_text=_multimodal_text_summary,
     )

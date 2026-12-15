@@ -376,7 +376,7 @@ class LintMixin:
                 future.add_done_callback(lambda f: _post_deferred(owner, abs_path, f, carry, token))
             return ""
         except Exception:  # LSP never breaks a write
-            logger.debug("LSP edit check failed for %s", path, exc_info=True)
+            logger.debug("LSP edit check failed")
             deferred.restore(owner, abs_path, carry)
             return ""
         if result.superseded:
@@ -395,7 +395,7 @@ def _format_lsp_block(path: str, diagnostics, header: str) -> str:
         block = report_for_file(path, diagnostics)
         return truncate(header + block) if block else ""
     except Exception:  # LSP never breaks a write
-        logger.debug("formatting LSP diagnostics for %s failed", path, exc_info=True)
+        logger.debug("Formatting LSP diagnostics failed")
         return ""
 
 

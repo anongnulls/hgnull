@@ -1300,7 +1300,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             value = _scoped_gate_env(env_key) or None
         return default if value is None or value == "" else value
 
-    def _warn_liveness_config_disabled(self, key: str, raw: Any) -> None:
+    def _warn_liveness_config_disabled(self, key: str) -> None:
         """Warn when a liveness knob value is unusable (#109521).
 
         Unparsable config (`"15s"`, `nan`, `true`) silently mapped to 0 and turned the whole
@@ -1315,10 +1315,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             else "the websocket liveness probe"
         )
         logger.warning(
-            "[%s] Discord liveness knob %s=%r is not a usable positive number; "
-            "%s is disabled by this value",
-            self.name, key, raw, scope,
-        )
+            "[Discord] liveness knob %s is not a usable positive number; %s is disabled by this value", key, scope)
 
     def _liveness_knob(self, key: str, default: Any, cast: type, *, env_key: Optional[str] = None):
         """Resolve a liveness knob: usable iff finite, >= 0 and exact for ``cast``; else warn and return 0.
@@ -1334,7 +1331,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         if value is not None and math.isfinite(value) and value >= 0 and cast(value) == value:
             return cast(value)
         if value != 0:
-            self._warn_liveness_config_disabled(key, raw)
+            self._warn_liveness_config_disabled(key)
         return cast(0)
 
     def _finite_positive_config_float(
@@ -1372,7 +1369,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         from gateway.platforms.base import describe_proxy_error, resolve_proxy_url as _proxy
         shown = describe_proxy_error(exc, _proxy("DISCORD_PROXY")) if exc else None  # raw text may echo a proxy secret
         message = f"Discord gateway task exited: {shown or exc}" if exc else "Discord gateway task exited without an exception"
-        logger.error("[%s] %s", self.name, message, exc_info=exc if exc and not shown else False)
+        logger.error("[Discord] Gateway task exited: %s", type(exc).__name__ if exc else "no exception")
         self._set_fatal_error("discord_gateway_task_exited", message, retryable=True)
 
         async def _notify() -> None:
@@ -1414,10 +1411,10 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
             )
             intents.voice_states = True
             # Resolve proxy (DISCORD_PROXY > generic env vars > macOS system proxy)
-            from gateway.platforms.base import proxy_kwargs_for_bot, resolve_proxy_url, safe_proxy_url_for_log
+            from gateway.platforms.base import proxy_kwargs_for_bot, resolve_proxy_url
             proxy_url = resolve_proxy_url(platform_env_var="DISCORD_PROXY")
             if proxy_url:
-                logger.info("[%s] Using proxy for Discord: %s", self.name, safe_proxy_url_for_log(proxy_url))
+                logger.info("[Discord] Using proxy for Discord")
             # proxy= for HTTP, connector= for SOCKS; allowed_mentions per _build_allowed_mentions.
             # Close any existing client first: a zombie client stays connected to the Discord gateway and
             # also fires on_message -> double responses (#18187).
@@ -1570,7 +1567,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         except Exception as e:  # pragma: no cover - defensive logging
             from gateway.platforms.base import describe_proxy_error, resolve_proxy_url as _proxy
             proxy_error = describe_proxy_error(e, _proxy(platform_env_var="DISCORD_PROXY"))
-            logger.error("[%s] Failed to connect to Discord: %s", self.name, proxy_error or e, exc_info=not proxy_error)
+            logger.error("[Discord] Failed to connect to Discord: %s", type(e).__name__)
             # Same zombie-client hazard: client.start() may already run when a later step raises.
             try:  # a cancel during the bounded wait still frees the token lock, then propagates
                 await self._cancel_bot_task()
@@ -2562,7 +2559,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
                     try:
                         channel = await self._client.fetch_channel(int(channel_id))
                     except Exception as exc:
-                        logger.debug("[%s] Cannot fetch backfill channel %s: %s", self.name, channel_id, exc)
+                        logger.debug("[Discord] Cannot fetch backfill channel: %s", type(exc).__name__)
                         continue
                 candidate_channels.append(channel)
         # Obfuscated placeholders (bot lost VIEW_CHANNEL) fail every history read — drop them
@@ -2962,10 +2959,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         if raw in _DISCORD_COMMAND_SYNC_POLICIES:
             return raw
         if raw:
-            logger.warning(
-                "[%s] Invalid DISCORD_COMMAND_SYNC_POLICY=%r; falling back to 'safe'", self.name,
-                raw,
-            )
+            logger.warning("[Discord] Invalid DISCORD_COMMAND_SYNC_POLICY; falling back to 'safe'")
         return "safe"
 
     @staticmethod
@@ -4673,10 +4667,7 @@ class DiscordAdapter(DiscordLiveGatesMixin, DiscordCommandSyncMixin, DiscordAuth
         try:
             value = int(configured)
         except (TypeError, ValueError):
-            logger.warning(
-                "[Discord] Invalid max_attachment_bytes value %r, falling back to 32 MiB",
-                configured,
-            )
+            logger.warning("[Discord] Invalid max_attachment_bytes value, falling back to 32 MiB")
             return 32 * 1024 * 1024
         return max(0, value)
 
@@ -6849,7 +6840,7 @@ async def _standalone_send(
     except Exception as e:
         # Include the exception type: str(TimeoutError()) is empty. The text may echo the proxy URL.
         shown = describe_proxy_error(e, _proxy)
-        logger.error("Discord standalone send failed%s", f": {shown}" if shown else "", exc_info=not shown)
+        logger.error("Discord standalone send failed: %s", type(e).__name__)
         return send_error(f"Discord send failed: {shown or f'{type(e).__name__}: {e}'}", nothing_sent=last_data is None and request_never_left(e))
 
 

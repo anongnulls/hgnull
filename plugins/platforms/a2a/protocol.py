@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from gateway.platforms._shared import coerce_port as _coerce_int
 from hermes_constants import get_hermes_home, mkdir_under_hermes_home
+from plugins.platforms.a2a.storage import archive_text, private_log_opener
 
 PROTOCOL_VERSION = "1.0"
 
@@ -469,8 +470,9 @@ def persist_message(context_id: str, role: str, text: str, task_id: str = "", in
     try:
         path = _conv_path(context_id)
         mkdir_under_hermes_home(path.parent)
-        entry = {"ts": time.time(), "role": role, "text": text, "task_id": task_id, **({"input_id": input_id} if input_id else {})}
-        with path.open("a", encoding="utf-8") as fh:
+        entry = {"ts": time.time(), "role": role, "text": archive_text(text), "task_id": task_id,
+                 **({"input_id": input_id} if input_id else {})}
+        with open(path, "a", encoding="utf-8", opener=private_log_opener) as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
         pass
@@ -493,7 +495,7 @@ def stamp_owner(context_id: str, owner: str) -> None:
     path = _conv_path(context_id)
     mkdir_under_hermes_home(path.parent)
     line = _owner_line(owner, context_id).encode("utf-8")
-    with path.open("a+b") as fh:
+    with open(path, "a+b", opener=private_log_opener) as fh:
         # A log cut off mid-record would otherwise swallow the owner line into that record.
         if fh.seek(0, os.SEEK_END):
             fh.seek(-1, os.SEEK_END)

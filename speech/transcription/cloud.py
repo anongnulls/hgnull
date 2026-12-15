@@ -317,8 +317,7 @@ def _transcribe_xai(
         return response
 
     def _log(transcript_text: str, result: dict[str, Any]) -> None:
-        logger.info("Transcribed %s via xAI Grok STT (lang=%s, %.1fs audio, %d chars)", Path(file_path).name,
-                    result.get("language", language), result.get("duration", 0), len(transcript_text))
+        logger.info("Transcribed via xAI Grok STT (%d chars)", len(transcript_text))
 
     return _rest_provider(file_path, "xai", "xAI STT", _post, lambda body: body.get("error", {}).get("message", ""),
                           lambda body: body.get("text", "").strip(), _log)

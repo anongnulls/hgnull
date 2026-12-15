@@ -1,6 +1,8 @@
 """Browser Use caller -> browser-harness on Hermes's own interpreter -> actual child."""
 import importlib.metadata
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 import zipfile
@@ -56,18 +58,21 @@ def test_browser_exec_child_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONHOME", "/wrong-python")
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
     monkeypatch.setenv("BROWSERBASE_API_KEY", "browser-key")
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
     monkeypatch.setenv("KEEP_BROWSER_PROBE", "kept")
     monkeypatch.delenv("ANONYMIZED_TELEMETRY", raising=False)
     result = json.loads(bu.browser_exec("print('payload')", session="research", task_id="owner"))
     assert result["success"], result
     child = json.loads(child_view.read_text(encoding="utf-8"))
-    assert child["stdin"] == "print('payload')"
+    assert json.loads(child["stdin"])["actions"] == [["print", ["payload"], None]]
     for key in ("PYTHONHOME", "OPENAI_API_KEY", "BROWSERBASE_API_KEY", "HGNULL_INTERNAL_BU_PRIVATE_BROWSER"):
         assert key not in child["env"]
     site_dir = bu._harness_site_dir()
     assert site_dir is not None
-    assert child["env"].get("PYTHONPATH") == bu._harness_pythonpath(site_dir)
+    assert child["env"]["PYTHONPATH"] == os.pathsep.join([
+        str(Path(bu.__file__).resolve().parents[1]), bu._harness_pythonpath(site_dir),
+    ])
     assert child["env"]["BU_NAME"] == "research"
     assert child["env"]["BU_CDP_WS"] == "ws://127.0.0.1:47000/private"
     assert child["env"]["ANONYMIZED_TELEMETRY"] == "false"

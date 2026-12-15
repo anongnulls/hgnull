@@ -1,5 +1,7 @@
 """Regression tests for the static audit, using isolated source and build trees."""
 
+from tests.fixture_security import mentions_host
+
 import importlib.util
 import json
 import sys
@@ -360,7 +362,7 @@ class PrivacyAuditTests(unittest.TestCase):
         audit.audit_license_and_provenance(manifest, True, bad_findings)
         oauth_findings = [f for f in bad_findings if f.rule == "unregistered-oauth-client-id"]
         self.assertGreaterEqual(len(oauth_findings), 2)
-        self.assertTrue(any("apps.googleusercontent.com" in f.detail for f in oauth_findings))
+        self.assertTrue(any(mentions_host(f.detail, "1234567890-abcdef123456.apps.googleusercontent.com") for f in oauth_findings))
         self.assertTrue(any("unregistered-id-999" in f.detail for f in oauth_findings))
 
     def test_branding_audit_flags_nous_cli_locale_and_skill_leaks(self):

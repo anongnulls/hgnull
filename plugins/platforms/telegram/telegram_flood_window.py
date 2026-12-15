@@ -78,7 +78,7 @@ def _defer(adapter: Any, chat_id: Any, delete: Callable[[], Awaitable[bool]], re
 async def delete_message(adapter: Any, chat_id: str, message_id: str, *, confirmed: bool = False) -> bool:
     """``TelegramAdapter.delete_message`` body: ``deleteMessage`` once the chat's flood window is closed.
     ``confirmed`` (``delete_message_confirmed``): True only once the message is gone, never for a queued delete."""
-    from plugins.platforms.telegram.adapter import _redact_telegram_error_text, normalize_telegram_chat_id
+    from plugins.platforms.telegram.adapter import normalize_telegram_chat_id
     if not adapter._bot:
         live = adapter._replacement_telegram_adapter()
         if live is None:
@@ -91,7 +91,7 @@ async def delete_message(adapter: Any, chat_id: str, message_id: str, *, confirm
             return True
         except Exception as e:  # health: allow BLE001 -- best-effort delete (moved from adapter.py): every failure is a logged False
             note_flood(adapter, chat_id, e)
-            logger.debug("[%s] Failed to delete Telegram message %s: %s", adapter.name, message_id, _redact_telegram_error_text(e))
+            logger.debug("[%s] Failed to delete Telegram message: %s", adapter.name, type(e).__name__)
             return False
     return await _after_window(adapter, chat_id, _delete, inline=True, confirmed=confirmed)
 
@@ -166,11 +166,9 @@ async def send_draft(adapter: Any, chat_id: str, draft_id: int, content: str, me
             # MarkdownV2 parse failure → retry once as plain text; anything else returns to the caller,
             # which falls back to edit-based streaming for this response.
             if use_markdown and adapter._is_bad_request_error(e):
-                logger.debug(
-                    "[%s] sendMessageDraft MarkdownV2 rejected, retrying as plain text (chat=%s draft_id=%s): %s",
-                    adapter.name, chat_id, draft_id, _redact_telegram_error_text(e))
+                logger.debug("[%s] sendMessageDraft MarkdownV2 rejected, retrying as plain text: %s", adapter.name, type(e).__name__)
                 continue
-            logger.debug("[%s] sendMessageDraft failed (chat=%s draft_id=%s): %s", adapter.name, chat_id, draft_id, e)
+            logger.debug("[%s] sendMessageDraft failed: %s", adapter.name, type(e).__name__)
             if note_flood(adapter, chat_id, e):  # keep the draft transport; frames skip the window
                 return skipped_draft(adapter, chat_id) or SendResult(success=False, error=_redact_telegram_error_text(e))
             return SendResult(success=False, error=_redact_telegram_error_text(e))

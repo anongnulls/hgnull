@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+from utils.safe_diagnostics import safe_detail
 from hermes_cli import auth as auth_mod
 from agent.credential_pool import (  # custom_provider_pool_key_candidates is read via origin by runtime_provider_custom
     AUTH_TYPE_OAUTH, CredentialPool, PooledCredential, _is_manual_source, credential_pool_matches_provider,
@@ -521,7 +522,7 @@ def _anthropic_model_reset(model: str) -> Optional[float]:
     try:
         entries = load_pool("anthropic").entries()
     except Exception:
-        logger.debug("Failed to read the Anthropic pool cooldowns for %s", model, exc_info=True)
+        logger.debug("Failed to read the Anthropic pool cooldowns for %s", safe_detail(model))
         return None
     if any(e.last_status in (STATUS_DEAD, STATUS_EXHAUSTED) for e in entries):
         return None
@@ -537,7 +538,7 @@ def _anthropic_model_refusal(token: str, model: str) -> str:
     try:
         reset = load_pool("anthropic").token_account_reset(token)
     except Exception:
-        logger.debug("Failed to read the Anthropic cooldown for %s", model, exc_info=True)
+        logger.debug("Failed to read the Anthropic cooldown for %s", safe_detail(model))
     if reset is not None:
         return (f"The Anthropic credential in use is rate-limited for every Claude model (a credential-wide "
                 f"429) until {format_local_reset(reset)}. Wait for the reset, use a different Anthropic "
@@ -1394,7 +1395,7 @@ def resolve_runtime_provider(*, requested: Optional[str] = None, explicit_api_ke
         requested_provider=requested_alias)
     if api_mode != runtime.get("api_mode"):
         logger.info("model.openai_runtime=codex_app_server overrides the %s runtime (source=%s); its credential/endpoint "
-                    "is not used — the app-server authenticates with its own login", runtime.get("provider"), runtime.get("source"))
+                    "is not used — the app-server authenticates with its own login", safe_detail(runtime.get("provider")), safe_detail(runtime.get("source")))
     runtime["api_mode"] = api_mode
     from hermes_cli.runtime_provider_missing_key import raise_if_declared_key_missing
     raise_if_declared_key_missing(requested_provider, runtime, _get_model_config(), _FROZEN_RUNTIME_CONFIG.get(),

@@ -4,6 +4,8 @@ Verifies the completion status rendering (done/total ✓) on all three
 todo tool call paths: read, create (merge=False), update (merge=True).
 """
 
+from tests.fixture_security import mentions_host
+
 import json
 from agent.display import get_cute_tool_message
 
@@ -73,7 +75,7 @@ class TestWebExtractDisplay:
             ]
         }
         msg = get_cute_tool_message("web_extract", args, 0.3)
-        assert "test.org" in msg
+        assert mentions_host(msg, "test.org")
 
     def test_web_extract_with_mixed_types(self):
         """Mix of string URLs and dict objects."""
@@ -85,4 +87,4 @@ class TestWebExtractDisplay:
         }
         msg = get_cute_tool_message("web_extract", args, 0.4)
         # First item is a string, so domain should come from it
-        assert "direct.com" in msg
+        assert mentions_host(msg, "direct.com")

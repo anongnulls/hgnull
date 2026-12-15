@@ -9,6 +9,8 @@ install.
 """
 from __future__ import annotations
 
+from tests.fixture_security import https_host
+
 import os
 from pathlib import Path
 import subprocess
@@ -88,7 +90,7 @@ def test_a_utf16_npmrc_reads_as_npm_reads_it_instead_of_failing_the_build(bridge
 
     env = source_build_env()
 
-    assert not any(value.startswith("https://utf16.invalid") for value in env.values())
+    assert not any(https_host(value, "utf16.invalid") for value in env.values())
     assert npm_registry({"NPM_CONFIG_USERCONFIG": str(npmrc)}) == NPM_PUBLIC_REGISTRY
 
 

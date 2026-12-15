@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 
 from hermes_cli.config import get_hermes_home
+from utils.files import atomic_write_text
 
 from .config import Platform, GatewayConfig, PlatformConfig
 from .session import SessionSource
@@ -201,6 +202,20 @@ async def _ensure_named_dm_topic(adapter: Any, chat_id: str, name: str, *, refre
     return str(thread_id)
 
 
+def _save_delivery(path: Path, content: str) -> None:
+    from cron.scheduler_delivery import _redact_cron_payload
+
+    if path.is_symlink() or path.parent.is_symlink():
+        raise PermissionError("Invalid local delivery destination")
+    atomic_write_text(path, _redact_cron_payload(content, "local output"), mode=0o600)
+
+
+def _output_id(job_id: str) -> str:
+    if job_id in (".", "..") or re.search(r"[/\\:\x00]", job_id):
+        raise ValueError("Invalid job id")
+    return job_id
+
+
 class DeliveryRouter:
     """Resolves delivery targets and dispatches messages to platform adapters."""
 
@@ -251,21 +266,21 @@ class DeliveryRouter:
                        metadata: Optional[dict[str, Any]]) -> dict[str, Any]:
         """Save content to local files."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = self.output_dir / (job_id or "misc") / f"{timestamp}.md"
+        output_path = self.output_dir / _output_id(job_id or "misc") / f"{timestamp}.md"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         lines = [f"# {job_name}" if job_name else "# Delivery Output", "",
                  f"**Timestamp:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"]
         lines += [f"**Job ID:** {job_id}"] if job_id else []
         lines += [f"**{key}:** {value}" for key, value in (metadata or {}).items()] + ["", "---", "", content]
-        output_path.write_text("\n".join(lines), encoding="utf-8")
+        _save_delivery(output_path, "\n".join(lines))
         return {"path": str(output_path), "timestamp": timestamp}
 
     def _save_full_output(self, content: str, job_id: str) -> Path:
         """Save full cron output to disk and return the file path."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = get_hermes_home() / "cron" / "output" / f"{job_id}_{timestamp}.txt"
+        path = get_hermes_home() / "cron" / "output" / f"{_output_id(job_id)}_{timestamp}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        _save_delivery(path, content)
         return path
 
     def _filter_silence_narration_enabled(self) -> bool:

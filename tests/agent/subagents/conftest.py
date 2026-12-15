@@ -11,5 +11,5 @@ from tests.tools.conftest import (
     _no_chromium_download,
     _no_host_bot_desktop_autostart,
     _no_host_browser_use_cli,
-    _no_shared_temp_socket_dirs,
+    _isolate_browser_directories,
 )

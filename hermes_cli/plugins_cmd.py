@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
+from utils.safe_diagnostics import safe_detail
 from hermes_constants import get_hermes_home, hermes_home_key, mkdir_under_hermes_home
 from hermes_cli.config import cfg_get
 from hermes_cli.plugin_capabilities import _child_dict
@@ -774,14 +775,14 @@ def _find_plugin_entry(name: str) -> Optional[tuple]:
         if len(name_matches) > 1:
             logger.warning(
                 "Multiple plugins declare manifest name '%s' (%s); using exact key '%s'",
-                target, ", ".join(f"{e[5]} ({e[4]})" for e in name_matches), key_match[5],
+                safe_detail(target), ", ".join(safe_detail(f"{e[5]} ({e[4]})") for e in name_matches), safe_detail(key_match[5]),
             )
         return key_match
     if name_matches:
         if len(name_matches) > 1:
             logger.warning(
                 "Ambiguous plugin name '%s' matches multiple directories: %s",
-                target, ", ".join(f"{e[5]} ({e[4]})" for e in name_matches),
+                safe_detail(target), ", ".join(safe_detail(f"{e[5]} ({e[4]})") for e in name_matches),
             )
             return None
         return name_matches[0]

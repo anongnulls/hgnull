@@ -82,8 +82,8 @@ def test_schema_and_installers_match_the_contract_exactly():
     assert re.search(r'Fail "[^\n]*-InstallDir\."\r?\n', pre_ladder)
     ps1 = ps1.replace(pre_ladder, "\n")
     # Every fail()/Fail call site passes a class from the contract, and every class is used somewhere.
-    sh_sites = re.findall(r'(?<![-\w])fail "(?:[^"\\$]|\\.|\$\([^)]*\)|\$)*" ?([a-z_]*)', sh)
-    ps1_sites = re.findall(r'(?<![-\w])Fail "(?:[^"`$]|`.|\$\([^)]*\)|\$)*" ?([a-z_$(]*)', ps1)
+    sh_sites = re.findall(r'(?<![-\w])fail "(?:[^"\\$]|\\.|\$\([^)]*\)|\$(?!\())*" ?([a-z_]*)', sh)
+    ps1_sites = re.findall(r'(?<![-\w])Fail "(?:[^"`$]|`.|\$\([^)]*\)|\$(?!\())*" ?([a-z_$(]*)', ps1)
     assert sh_sites and ps1_sites
     assert "" not in sh_sites, "an install.sh fail() call site passes no failure class"
     assert "" not in ps1_sites, "an install.ps1 Fail call site passes no failure class"

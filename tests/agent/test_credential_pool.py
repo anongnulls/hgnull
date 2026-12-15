@@ -563,7 +563,18 @@ def test_dead_manual_entry_pruned_after_24h(tmp_path, monkeypatch):
 
 
 
+def test_load_pool_excludes_ambient_api_key_by_default(tmp_path, monkeypatch):
+    from agent.credential_pool import load_pool
+
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
+    monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture")
+    _write_auth_store(tmp_path, {"version": 1, "providers": {}})
+    assert load_pool("openrouter").select() is None
+
+
 def test_load_pool_seeds_env_api_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-seeded")
     _write_auth_store(tmp_path, {"version": 1, "providers": {}})
@@ -581,6 +592,7 @@ def test_load_pool_seeds_env_api_key(tmp_path, monkeypatch):
 
 def test_load_pool_does_not_persist_env_seeded_secret_value(tmp_path, monkeypatch):
     """Runtime env keys may be used in memory but must not land in auth.json."""
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     sentinel = "S3NTINEL_DO_NOT_PERSIST_OPENROUTER"
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("OPENROUTER_API_KEY", sentinel)
@@ -608,6 +620,7 @@ def test_load_pool_does_not_persist_env_seeded_secret_value(tmp_path, monkeypatc
 
 def test_load_pool_collapses_duplicate_env_rows_to_active_key(tmp_path, monkeypatch):
     """One env source is one credential, even if auth.json contains stale duplicates."""
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     key = "sk-or-active-main-key"
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("OPENROUTER_API_KEY", key)
@@ -673,6 +686,7 @@ def test_credential_pool_never_selects_empty_borrowed_entry():
 
 def test_load_pool_persists_bitwarden_origin_metadata_without_secret(tmp_path, monkeypatch):
     """Bitwarden-injected env vars retain source metadata but not raw values."""
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     sentinel = "S3NTINEL_DO_NOT_PERSIST_BITWARDEN"
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("OPENROUTER_API_KEY", sentinel)
@@ -969,6 +983,7 @@ def test_load_pool_falls_back_to_os_environ_when_dotenv_empty(tmp_path, monkeypa
     os.environ. Guards against regressions that would break production
     deployments relying on runtime-injected env vars.
     """
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     hermes_home = tmp_path / "hermes"
     hermes_home.mkdir()
     monkeypatch.setenv("HGNULL_HOME", str(hermes_home))
@@ -1087,6 +1102,7 @@ def test_load_pool_api_key_path_skips_oauth_autodiscovery(tmp_path, monkeypatch)
     into the anthropic pool — otherwise rotation on a 401/429 could flip
     the session onto OAuth credentials mid-conversation.
     """
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-explicit-user-key")
     monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
@@ -1137,6 +1153,7 @@ def test_load_pool_api_key_path_prunes_stale_oauth_entries(tmp_path, monkeypatch
     Pool rotation on a transient 401 could revive them and flip the
     session onto the OAuth masquerade.
     """
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-explicit-user-key")
     monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
@@ -1180,14 +1197,11 @@ def test_load_pool_api_key_path_prunes_stale_oauth_entries(tmp_path, monkeypatch
     assert "env:ANTHROPIC_API_KEY" in sources
 
 
-def test_load_pool_oauth_path_still_autodiscovers(tmp_path, monkeypatch):
-    """OAuth path: ANTHROPIC_TOKEN set, autodiscovery still fires.
+def test_load_pool_oauth_path_excludes_external_subscriptions(tmp_path, monkeypatch):
+    """An explicit environment grant must not reactivate host credential discovery."""
+    from unittest.mock import Mock
 
-    Regression guard: the API-key gate must not affect users who chose the
-    OAuth path at `hermes setup`.  When ANTHROPIC_TOKEN is set (and
-    ANTHROPIC_API_KEY is empty), autodiscovered Claude Code creds should
-    still be seeded into the pool as before.
-    """
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_TOKEN", "sk-ant-oat01-explicit-oauth-token")
@@ -1199,23 +1213,17 @@ def test_load_pool_oauth_path_still_autodiscovers(tmp_path, monkeypatch):
         "agent.anthropic_credentials.read_hermes_oauth_credentials",
         lambda: None,
     )
-    monkeypatch.setattr(
-        "agent.anthropic_credentials.read_claude_code_credentials",
-        lambda: {
-            "accessToken": "sk-ant-oat01-autodiscovered-cc",
-            "refreshToken": "cc-refresh",
-            "expiresAt": int(time.time() * 1000) + 3_600_000,
-        },
-    )
+    reader = Mock(return_value=None)
+    monkeypatch.setattr("agent.anthropic_credentials.read_claude_code_credentials", reader)
 
     from agent.credential_pool import load_pool
 
     pool = load_pool("anthropic")
     sources = {entry.source for entry in pool.entries()}
 
-    # Both env OAuth token and autodiscovered Claude Code creds should be there.
+    reader.assert_not_called()
     assert "env:ANTHROPIC_TOKEN" in sources
-    assert "claude_code" in sources
+    assert "claude_code" not in sources
 
 
 def test_least_used_strategy_selects_lowest_count(tmp_path, monkeypatch):
@@ -1619,37 +1627,16 @@ def test_persist_preserves_concurrent_disk_only_entry(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# _sync_anthropic_entry_from_credentials_file — parity fix tests
+# Profile-owned Anthropic grant synchronization
 # ---------------------------------------------------------------------------
 
-def _make_anthropic_claude_code_pool(tmp_path, monkeypatch, *, access_token, refresh_token, expires_at_ms=9_999_999_999_000):
-    """Helper: load an Anthropic pool seeded with a single claude_code entry."""
-    monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    _write_auth_store(tmp_path, {"version": 1, "credential_pool": {}})
-    monkeypatch.setattr("hermes_cli.auth.is_provider_explicitly_configured", lambda pid: pid == "anthropic")
-    monkeypatch.setattr(
-        "agent.anthropic_credentials.read_hermes_oauth_credentials",
-        lambda: None,
-    )
-    monkeypatch.setattr(
-        "agent.anthropic_credentials.read_claude_code_credentials",
-        lambda: {"accessToken": access_token, "refreshToken": refresh_token, "expiresAt": expires_at_ms},
-    )
-    from agent.credential_pool import load_pool
-    pool = load_pool("anthropic")
-    entry = pool.select()
-    assert entry is not None
-    assert entry.source == "claude_code"
-    return pool, entry
 
-
-
-
-
-
+def _write_anthropic_pool_row(tmp_path, access, refresh):
+    row = {
+        "id": "test", "source": "manual", "auth_type": "oauth", "priority": 0,
+        "access_token": access, "refresh_token": refresh, "expires_at_ms": 9_999_999_999_000,
+    }
+    _write_auth_store(tmp_path, {"version": 1, "credential_pool": {"anthropic": [row]}})
 
 
 def test_sync_anthropic_entry_clears_all_error_fields(tmp_path, monkeypatch):
@@ -1659,14 +1646,15 @@ def test_sync_anthropic_entry_clears_all_error_fields(tmp_path, monkeypatch):
     were left set, so a previously-exhausted entry could stay stuck even after
     fresh tokens arrived from the credentials file.
     """
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     from dataclasses import replace as dc_replace
-    from agent.credential_pool import STATUS_EXHAUSTED
+    from agent.credential_pool import STATUS_EXHAUSTED, load_pool
 
-    pool, entry = _make_anthropic_claude_code_pool(
-        tmp_path, monkeypatch,
-        access_token="stale-access",
-        refresh_token="stale-refresh",
-    )
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
+    _write_anthropic_pool_row(tmp_path, "stale-access", "stale-refresh")
+    pool = load_pool("anthropic")
+    entry = pool.select()
+    assert entry is not None and entry.access_token == "stale-access"
 
     now = time.time()
     exhausted = dc_replace(
@@ -1680,13 +1668,9 @@ def test_sync_anthropic_entry_clears_all_error_fields(tmp_path, monkeypatch):
     )
     pool._replace_entry(entry, exhausted)
 
-    monkeypatch.setattr(
-        "agent.anthropic_credentials.read_claude_code_credentials",
-        lambda: {"accessToken": "fresh-access", "refreshToken": "fresh-refresh", "expiresAt": 9_999_999_999_000},
-    )
-
-    synced = pool._sync_anthropic_entry_from_credentials_file(exhausted)
-
+    _write_anthropic_pool_row(tmp_path, "fresh-access", "fresh-refresh")
+    synced = pool._sync_entry_from_pool_store(exhausted)
+    assert synced.refresh_token == "fresh-refresh"
     assert synced is not exhausted
     assert synced.access_token == "fresh-access"
     assert synced.last_status is None

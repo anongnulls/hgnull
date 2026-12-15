@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.files import atomic_write_bytes
 from hermes_cli._subprocess_compat import windows_hide_flags
 from speech.command_provider import (
     BUILTIN_TTS_PROVIDERS, DEFAULT_COMMAND_TTS_MAX_TEXT_LENGTH, _get_named_provider_config,
@@ -263,8 +264,7 @@ def _write_wav_bytes_as(wav_bytes: bytes, output_path: str) -> str:
     raises RuntimeError; without ffmpeg the raw WAV is written under the requested name
     (misleading extension, but the audio still plays)."""
     if output_path.lower().endswith(".wav"):
-        with open(output_path, "wb") as f:
-            f.write(wav_bytes)
+        atomic_write_bytes(output_path, wav_bytes, mode=0o600)
         return output_path
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         tmp.write(wav_bytes)
@@ -280,7 +280,7 @@ def _write_wav_bytes_as(wav_bytes: bytes, output_path: str) -> str:
                 raise RuntimeError(f"ffmpeg conversion failed: {stderr}")
         else:
             logger.warning("ffmpeg not found; writing raw WAV to %s (extension may be misleading)", output_path)
-            shutil.copyfile(wav_path, output_path)
+            atomic_write_bytes(output_path, wav_bytes, mode=0o600)
     finally:
         _remove_quietly(wav_path)
     return output_path

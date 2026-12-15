@@ -1,5 +1,6 @@
 """Request-local worker lifecycle, watchdog polling, and wait status."""
 
+from utils.safe_diagnostics import safe_detail
 from agent import chat_completion_helpers as h
 from agent import chat_completion_wait_notice as wn
 
@@ -83,7 +84,7 @@ class _NonStreamRequest:
             if self.codex_retired:
                 h.logger.info("Codex worker caught %s after request retirement — "
                     "discarding the stale partial instead of surfacing it as a completed response. %s",
-                    type(e).__name__, self.agent._client_log_context())
+                    type(e).__name__, safe_detail(self.agent._client_log_context()))
                 return
             if self.cancelled:
                 h.logger.debug("Non-streaming worker caught %s after request "

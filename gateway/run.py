@@ -4044,7 +4044,7 @@ def _housekeeping_misfire_catch_up(cron_provider, adapters, loop) -> None:
 def _housekeeping_curator(idle_fence=None) -> None:
     """The idle poll: the curator (gated by curator.interval_hours), then plugin idle tasks (their own intervals)."""
     from hermes_cli.plugins_idle_tasks import run_idle_jobs
-    run_idle_jobs(idle_for_seconds=float("inf"), on_summary=lambda msg: logger.info("curator: %s", msg), fence=idle_fence)
+    run_idle_jobs(idle_for_seconds=float("inf"), on_summary=lambda msg: logger.info("Curator completed an idle job"), fence=idle_fence)
 
 
 def _housekeeping_plugin_update_check() -> None:

@@ -13,7 +13,9 @@ Used by hermes_cli/skills_hub.py for CLI commands and the /skills slash command.
 
 import json
 import logging
+import os
 import socket
+import stat
 import threading
 import time
 from contextvars import ContextVar
@@ -338,10 +340,45 @@ class _JsonStateFile:
     def __init__(self, path: Optional[Path] = None):
         self.path = path if path is not None else type(self).DEFAULT_PATH()
 
+    @contextmanager
+    def _open_state(self):
+        # The profile itself may be a configured symlink. Once resolved,
+        # neither the hub subdirectories nor the state file may redirect it.
+        path = self.path
+        if path.name not in {"lock.json", "taps.json"}:
+            raise OSError("Unexpected hub state filename")
+        profile_layout = path.parent.parts[-2:] == ("skills", ".hub")
+        base = (path.parents[2] if profile_layout else path.parent).resolve(strict=True)
+        parts = ("skills", ".hub") if profile_layout else ()
+        if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+            target = base.joinpath(*parts, path.name)
+            expected = target.lstat()
+            if target.resolve(strict=True) != target or not stat.S_ISREG(expected.st_mode):
+                raise OSError("Invalid hub state path")
+            with target.open(encoding="utf-8-sig") as handle:
+                if not os.path.samestat(expected, os.fstat(handle.fileno())):
+                    raise OSError("Hub state changed during open")
+                yield handle
+            return
+
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        with ExitStack() as stack:
+            directory = os.open(base, flags)
+            stack.callback(os.close, directory)
+            for part in parts:
+                directory = os.open(part, flags, dir_fd=directory)
+                stack.callback(os.close, directory)
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, encoding="utf-8-sig") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise OSError("Invalid hub state file")
+                yield handle
+
     def _read(self) -> dict:
         try:
-            return json.loads(self.path.read_text(encoding="utf-8-sig"))
-        except (json.JSONDecodeError, OSError):
+            with self._open_state() as state:
+                return json.load(state)
+        except (ValueError, OSError):
             return json.loads(json.dumps(self.EMPTY))
 
     def _write(self, data: dict, **dumps_kwargs) -> None:

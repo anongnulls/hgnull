@@ -12,6 +12,12 @@ from gateway.platforms.send_targets import parse_nonempty, regex_groups_parser
 _TELEGRAM_USERNAME_RE = re.compile(r"@[A-Za-z0-9_]{4,32}")
 
 
+def log_id(value: Any) -> int | str:
+    """Only log bounded numeric Telegram IDs, never opaque identifiers or handles."""
+    raw = str(value)
+    return int(raw) if re.fullmatch(r"-?[0-9]{1,16}", raw) else "unknown"
+
+
 def normalize_telegram_chat_id(chat_id: Any) -> int | str:
     """Bot API-compatible chat_id: numeric values (incl. negative channel IDs) as ``int``, anything
     else (e.g. ``@username``) as a stripped string; never raises."""

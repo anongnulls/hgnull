@@ -988,7 +988,7 @@ def rebind_launch_key(authority, session, api_key):
     fingerprint); anything else is an override of the frozen route and is refused. Like the
     original, the key lives in this authority's memory only."""
     import hmac
-    from agent.credential_persistence import fingerprint_secret_value
+    from agent.credential_persistence import matches_secret_fingerprint
     from gateway.config import Platform
     if not isinstance(api_key, str) or not api_key.strip():
         _refuse('api_key', 'must be a non-empty string')
@@ -1008,7 +1008,7 @@ def rebind_launch_key(authority, session, api_key):
             raise AuthorityRefusal('admission_conflict')
         return
     _, _, fingerprint = ref.partition('#')
-    if not fingerprint or not hmac.compare_digest(fingerprint, fingerprint_secret_value(api_key) or ''):
+    if not fingerprint or not matches_secret_fingerprint(api_key, fingerprint):
         raise AuthorityRefusal('admission_conflict')
     keys[_key_slot(ref)] = api_key
 

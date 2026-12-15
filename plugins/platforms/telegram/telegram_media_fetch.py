@@ -79,7 +79,6 @@ async def fetch_telegram_file(source: Any, what: str, local_root: str | None = N
     """``(file_obj, bytes)`` for one attachment. ``get_file()`` and the download retry as one unit:
     a half-read download is not resumable. ``local_root`` (``extra.local_bot_api_root``): where a
     ``--local`` server's storage is mounted on this host (``local_bot_api_path``)."""
-    from plugins.platforms.telegram.adapter import _redact_telegram_error_text
     delays = list(FETCH_RETRY_DELAYS)
     attempt = 0
     while True:
@@ -94,8 +93,8 @@ async def fetch_telegram_file(source: Any, what: str, local_root: str | None = N
             if not delays or not is_retryable_fetch_error(exc):
                 raise
             delay = delays.pop(0)
-            logger.warning("[Telegram] %s: fetch failed on attempt %d/%d (%s), retrying in %ss",
-                           what, attempt, len(FETCH_RETRY_DELAYS) + 1, _redact_telegram_error_text(exc), delay)
+            logger.warning("[Telegram] Media fetch failed on attempt %d/%d (%s), retrying in %ss",
+                           attempt, len(FETCH_RETRY_DELAYS) + 1, type(exc).__name__, delay)
             await asyncio.sleep(delay)
 
 

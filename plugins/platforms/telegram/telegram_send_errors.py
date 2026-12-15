@@ -110,7 +110,7 @@ def classify_send_exception(adapter, e: Exception):
     from plugins.platforms.telegram.adapter import _redact_telegram_error_text, logger
 
     safe_error = _redact_telegram_error_text(e)
-    logger.error("[%s] Failed to send Telegram message: %s", adapter.name, safe_error)
+    logger.error("[%s] Failed to send Telegram message: %s", adapter.name, type(e).__name__)
     err_str = str(e).lower()
     # Content exceeded 4096 chars: fail so the stream consumer enters fallback mode.
     if "message_too_long" in err_str or "too long" in err_str:

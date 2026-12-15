@@ -101,7 +101,7 @@ test('channel smoke binds the complete admitted request, not a commit-build iden
       }
     }
     expect(run('identity', ['--tag', 'v1.2.3']).status).not.toBe(0)
-    for (const raw of ['', JSON.stringify(request).replace('{', '{"channel":"duplicate",')]) {
+    for (const raw of ['', '{"channel":"duplicate",' + JSON.stringify(request).slice(1)]) {
       fs.writeFileSync(requestPath, raw)
       expect(run('identity').status).not.toBe(0)
     }

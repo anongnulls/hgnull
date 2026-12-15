@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Literal, Optional, Tuple, overload
 from urllib.parse import urlparse
 
+from utils.safe_diagnostics import safe_detail
 from agent.auxiliary_unavailable import no_provider_message_for_profile
 from hermes_constants import OPENROUTER_BASE_URL, display_hermes_home, hermes_home_key, mkdir_under_hermes_home, secure_parent_dir
 from agent.credential_persistence import sanitize_borrowed_credential_payload
@@ -342,7 +343,7 @@ def _usable_declared_secret(provider_id: str, value: Any, source: str) -> Option
             "Ignoring %s for provider %r: value does not match the expected key "
             "prefix (%s). Falling back to the next credential source. Fix or "
             "remove the malformed key to silence this warning.",
-            source, provider_id, " or ".join(prefixes))
+            safe_detail(source), safe_detail(provider_id), " or ".join(prefixes))
         return None
     return val
 
@@ -1338,7 +1339,7 @@ def is_provider_explicitly_configured(provider_id: str) -> bool:
         except Exception as exc:
             if not best_effort:
                 raise
-            logger.debug("explicit-config check %s failed for %s: %s", check.__name__, provider_id, exc)
+            logger.debug("explicit-config check %s failed for %s: %s", check.__name__, safe_detail(provider_id), type(exc).__name__)
     return False
 
 
@@ -1588,7 +1589,7 @@ def _env_key_auto_detected(
                         "logged-in OAuth provider %r. If you meant to use the "
                         "OAuth login, unset %s or set `model.provider` "
                         "explicitly.",
-                        pid, env_var, oauth_active, env_var)
+                        safe_detail(pid), safe_detail(env_var), safe_detail(oauth_active), safe_detail(env_var))
                 return pid
     return None
 
@@ -1655,7 +1656,7 @@ def resolve_provider(
                 "Provider resolved to logged-in OAuth provider %r because "
                 "config.yaml `model` has no `provider` key. If you meant a "
                 "different provider, set `model.provider` explicitly.",
-                _oauth_active)
+                safe_detail(_oauth_active))
         return _oauth_active
 
     # Nous free tier, when this guest claimed the welcome trial and this is the desktop's local
@@ -2352,6 +2353,8 @@ def get_minimax_oauth_auth_status() -> dict[str, Any]:
 
 def logout_command(args) -> None:
     """Clear auth state for a provider."""
+    from hermes_cli.config import get_env_value_prefer_dotenv
+
     provider_id = getattr(args, "provider", None)
     if provider_id and not is_known_auth_provider(provider_id):
         print(f"Unknown provider: {provider_id}")

@@ -84,9 +84,12 @@ via `tasks/get`.
   card can instead drop its signature, so set `A2A_REQUIRE_CARD_SIGNATURE` to
   also reject unsigned or unfetchable peer cards.
 - Push callbacks are SSRF-guarded and HMAC-SHA256 signed (`X-A2A-Signature`).
-- Every exchange is logged to `~/.hermes/a2a_audit.jsonl`.
-- Conversations persist to `~/.hermes/a2a_conversations/` — they survive context
-  compaction and restarts (`a2a_history` recalls them).
+- `$HGNULL_HOME/a2a_audit.jsonl` records exchange metadata and message length.
+  New audit rows omit message bodies.
+- Conversations persist under `$HGNULL_HOME/a2a_conversations/` and survive
+  compaction and restarts. The `a2a_history` tool can recall them. The writer
+  masks recognized credentials before saving. These files remain readable
+  text, and earlier records are unchanged. Keep the profile directory private.
 
 ## Env vars
 

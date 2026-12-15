@@ -275,10 +275,10 @@ def _expected_final(path: Path) -> str | None:
     return os.path.join(os.path.realpath(home), *Path(os.path.abspath(path)).relative_to(home).parts)
 
 
-def _warn_refused(path: Path, exc: BaseException) -> None:
-    log.warning("Not granting the current user access to %s while elevated (%s): an elevated grant "
-                "never follows a junction or link out of the Hermes home. If this is your own link, "
-                "point HGNULL_HOME (or the link) at the real directory.", path, exc)
+def _warn_refused(exc: BaseException) -> None:
+    log.warning("Not granting the current user access while elevated (%s): an elevated grant "
+                "never follows a junction or link out of the application home. If this is your own link, "
+                "point HGNULL_HOME (or the link) at the real directory.", type(exc).__name__)
 
 
 def _elevated(elevated: bool | None) -> bool:
@@ -307,12 +307,14 @@ def grant_user_access(path: str | Path, *, elevated: bool | None = None, repair_
         expected = _expected_final(target)
         children_owed = _grant(target, expected=expected)
     except ReparsePointRefused as exc:
-        _warn_refused(target, exc)
+        _warn_refused(exc)
         return False
     except Exception as exc:  # health: allow BLE001 -- pywintypes.error is not an OSError; never fail the mkdir
-        log.warning("Could not grant the current user access to %s created while elevated (%s); a "
-                    "non-elevated Hermes may not be able to use it. To repair, from an elevated prompt run: "
-                    'icacls "%s" /reset /t', target, exc, target)
+        from utils.safe_diagnostics import safe_detail
+
+        log.warning("Could not grant the current user access while elevated (%s). "
+                    "To repair, from an elevated prompt run: "
+                    'icacls "%s" /reset /t', type(exc).__name__, safe_detail(str(target)))
         return False
     if repair_children and children_owed:
         real = expected or os.path.realpath(target)
@@ -320,8 +322,7 @@ def grant_user_access(path: str | Path, *, elevated: bool | None = None, repair_
         entries = [(p, d) for p, d in iter_tree_without_reparse_points(target, skipped) if p != target]
         _, _, failed = _grant_entries(target, real, entries, skipped)
         if failed:
-            log.debug("Granting the existing entries under %s failed for %d, e.g. %s: %s",
-                      target, len(failed), *failed[0])
+            log.debug("Granting access failed for %d existing entries", len(failed))
     return True
 
 
@@ -467,7 +468,7 @@ def _grant_dirs(target: Path, to_grant: list[Path], fresh: set[Path] = frozenset
     # existing ancestor inside the home: grant nothing, one warning (nothing past it is in the home).
     for component in dict.fromkeys([*_components_below_home(target), *to_grant]):
         if is_reparse_point(component):
-            _warn_refused(component, ReparsePointRefused("junction, symlink or other reparse point"))
+            _warn_refused(ReparsePointRefused("junction, symlink or other reparse point"))
             return
     for directory in to_grant:
         key = _identity(directory)

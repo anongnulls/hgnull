@@ -51,8 +51,12 @@ class _Origin:
                 origin.seen.append(({k.lower(): v for k, v in self.headers.items()}, body))
                 if origin.redirects:
                     target = origin.redirects.pop(0)
+                    location = (target() if callable(target) else target) + self.path
+                    if "\r" in location or "\n" in location:
+                        self.send_error(400)
+                        return
                     self.send_response(307)
-                    self.send_header("Location", (target() if callable(target) else target) + self.path)
+                    self.send_header("Location", location)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return

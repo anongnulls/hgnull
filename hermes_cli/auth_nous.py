@@ -7,7 +7,6 @@ so ``hermes_cli.auth.<name>`` patches still intercept (and no import cycle).
 from __future__ import annotations
 
 import logging
-import hashlib
 import json
 import os
 import threading
@@ -18,6 +17,7 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Optional
 from urllib.parse import urlparse
+from hermes_cli.output_privacy import display_text
 from hermes_cli.auth_codex import _pool_entries
 from hermes_cli.auth_constants import (
     _decode_jwt_claims, AUTH_LOCK_TIMEOUT_SECONDS, AuthError, DEFAULT_NOUS_CLIENT_ID,
@@ -54,7 +54,9 @@ def _unusable_invoke_jwt_error(reason: str, *, no_refresh_token: bool = False) -
 def _token_fingerprint(token: Any) -> Optional[str]:
     """Return a short hash fingerprint for telemetry without leaking token bytes."""
     cleaned = token.strip() if isinstance(token, str) else ""
-    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:12] if cleaned else None
+    from agent.fingerprints import cache_digest
+
+    return cache_digest("oauth-trace", cleaned).hex()[:12] if cleaned else None
 
 
 def _oauth_trace(event: str, *, sequence_id: Optional[str] = None, **fields: Any) -> None:
@@ -1619,7 +1621,7 @@ def _nous_device_code_login(
     if _is_remote_session():
         open_browser = False
     print(f"Starting login via {pconfig.name}...")
-    print(f"Portal: {portal_base_url}")
+    print(display_text(f"Portal: {portal_base_url}"))
     if insecure:
         print("TLS verification: disabled (--insecure)")
     elif ca_bundle:
@@ -1650,7 +1652,7 @@ def _nous_device_code_login(
         _validate_nous_inference_url_from_network(_optional_base_url(token_data.get("inference_base_url")))
         or requested_inference_url)
     if resolved_inference_url != requested_inference_url:
-        print(f"Using portal-provided inference URL: {resolved_inference_url}")
+        print(display_text(f"Using portal-provided inference URL: {resolved_inference_url}"))
     auth_state = {
         "portal_base_url": portal_base_url, "inference_base_url": resolved_inference_url,
         "client_id": client_id, "scope": token_data.get("scope") or scope,
@@ -1673,7 +1675,7 @@ def _nous_device_code_login(
             portal_url = auth_state.get("portal_base_url", DEFAULT_NOUS_PORTAL_URL).rstrip("/")
             print()
             print(format_auth_error(exc))
-            print(f"  Subscribe here: {portal_url}/billing")
+            print(display_text(f"  Subscribe here: {portal_url}/billing"))
             print()
             print("After subscribing, run `hgnull model` again to finish setup.")
             raise SystemExit(1)
@@ -1805,7 +1807,7 @@ def _pick_nous_model_after_login(
     if unavailable_models:
         _url = (_portal or DEFAULT_NOUS_PORTAL_URL).rstrip("/")
         print("No free models currently available.")
-        print(unavailable_message or f"Upgrade at {_url} to access paid models.")
+        print(display_text(unavailable_message or f"Upgrade at {_url} to access paid models."))
     else:
         print("No curated models available for Custom Portal.")
     return None

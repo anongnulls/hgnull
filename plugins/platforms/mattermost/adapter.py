@@ -406,7 +406,7 @@ class MattermostAdapter(BasePlatformAdapter):
         """Upload a local file and attach it to a post."""
         p = Path(file_path)
         if not p.exists():
-            logger.warning("Mattermost: local file not found, skipping: %s", file_path)
+            logger.warning("Mattermost: local file not found, skipping")
             return SendResult(success=True, message_id=None)
         fname = file_name or p.name
         file_id = await self._upload_file(chat_id, p.read_bytes(), fname,

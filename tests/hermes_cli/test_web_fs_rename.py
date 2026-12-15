@@ -802,7 +802,7 @@ def test_ssh_workspace_rename_executes_real_policy_and_atomic_script(tmp_path):
 
             # Substitute remote `python3` with the test interpreter so the exact remote script runs locally.
             argv = shlex.split(command)
-            assert argv[:2] == ["python3", "-c"]
+            assert argv[:4] == ["python3", "-I", "-S", "-c"]
             proc = subprocess.run(
                 [sys.executable, *argv[1:]],
                 input=stdin_data or "",

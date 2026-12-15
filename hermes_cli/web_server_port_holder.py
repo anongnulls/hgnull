@@ -108,6 +108,30 @@ def _requested_address(host: str, port: int):
         return None
 
 
+def probe_addresses(host: str) -> tuple[str, ...]:
+    """Test wildcard availability on concrete interfaces without acquiring a wildcard socket."""
+    import ipaddress
+    import socket
+
+    if host not in ("", "*"):
+        try:
+            if not ipaddress.ip_address(host).is_unspecified:
+                return (host,)
+        except ValueError:
+            return (host,)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    addresses = {"::1" if family == socket.AF_INET6 else "127.0.0.1"}
+    try:
+        import psutil
+        for group in psutil.net_if_addrs().values():
+            for interface in group:
+                if interface.family == family and not ipaddress.ip_address(interface.address).is_unspecified:
+                    addresses.add(interface.address)
+    except (ImportError, OSError, ValueError):
+        pass  # The eventual listener still handles any conflicts on unavailable interfaces.
+    return tuple(sorted(addresses))
+
+
 def _binds_overlap(held: str, host: str, port: int) -> bool:
     """Whether a listener on address *held* takes the address a bind of *host* asks for, proven in
     the probe's own address family: the same address, or a wildcard of that family on either side.

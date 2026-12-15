@@ -10,6 +10,8 @@ malformed unhashable stamps, and bootstrap Desktop installs.
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import json
 import socket
 import subprocess
@@ -79,7 +81,7 @@ class TestPackagedChannelRefusalHints:
 
         message = str(exc.value)
         assert message.startswith("channels don't apply here; updates are owned by desktop-app\n")
-        assert "Hermes Agent Canary" in message
+        assert "hgnull Canary" in message
         assert "hermes-canary" in message
         assert "nightly preview builds" in message
         assert "https://hermes-assets.nousresearch.com/releases/canary/index.html" in message
@@ -154,11 +156,11 @@ class TestPackagedChannelRefusalHints:
         assert message.startswith("channels don't apply here; updates are owned by desktop-app\n")
         assert "Canary" in message
         assert "nightly preview builds" in message
-        assert "Hermes Agent Canary" in message
+        assert "hgnull Canary" in message
         assert "hermes-canary" in message
         assert "macOS/Windows" in message
         assert "Linux" in message
-        assert "https://hermesagent.com/" in message
+        assert mentions_host(message, "https://hermesagent.com/")
         assert "hermes-assets.nousresearch.com" not in message
         assert cfg.read_bytes() == before
 
@@ -199,7 +201,7 @@ class TestPackagedChannelRefusalHints:
         assert message.startswith("channels don't apply here; updates are owned by desktop-app\n")
         assert "r2-preview" in message
         assert "side by side" in message
-        assert "https://hermesagent.com/" in message
+        assert mentions_host(message, "https://hermesagent.com/")
         assert "hermes-assets.nousresearch.com" not in message
         assert cfg.read_bytes() == before
 
@@ -244,7 +246,7 @@ class TestPackagedChannelRefusalHints:
         assert "shares the Stable" in message
         assert "side-by-side" not in message
         assert "side by side" not in message
-        assert "https://hermesagent.com/" in message
+        assert mentions_host(message, "https://hermesagent.com/")
         assert "hermes-assets.nousresearch.com" not in message
         assert cfg.read_bytes() == before
 
@@ -276,7 +278,7 @@ class TestPackagedChannelRefusalHints:
         assert "r2-minimal" in message
         assert "side-by-side" not in message
         assert "side by side" not in message
-        assert "https://hermesagent.com/" in message
+        assert mentions_host(message, "https://hermesagent.com/")
         assert cfg.read_bytes() == before
 
     def test_malformed_channel_build_bundle_falls_back_to_plain_refusal(self, tmp_path, monkeypatch):

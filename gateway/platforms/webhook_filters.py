@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_SCRIPT_TIMEOUT_SECONDS = 30
@@ -212,7 +214,9 @@ class WebhookRouteProcessor:
             # A veto normally says why; rc!=0 with NO output at all is the "interpreter never
             # started" signature (WSL stub, missing shebang target) and must reach errors.log.
             level = logging.WARNING if not stdout and not stderr else logging.INFO
-            logger.log(level, "[webhook] script ignored webhook path=%s code=%s stderr=%s", path.name, result.returncode, stderr[:200])
+            logger.log(
+                level, "[webhook] script ignored webhook path=%s code=%s",
+                safe_detail(path.name), result.returncode)
         if result.returncode != 0 or not stdout or stdout == "[SILENT]":
             return False, None
         try:

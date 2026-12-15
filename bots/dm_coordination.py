@@ -230,7 +230,7 @@ def cancel_own_delivery(delivery_id: str, raw_target: str, sender: Any) -> str:
             "profile": Path(home).name if Path(home).parent.name == "profiles" else "default"})
     except Exception as exc:
         # The owner may be down or refuse: the sender gets that as a tool error, never a crash.
-        logger.debug("message_agent cancel of %s failed", delivery_id, exc_info=True)
+        logger.debug("message_agent cancellation failed")
         return _err(f"Cancel failed: {exc}")
     detail = {"cancelled": "Withdrawn before it ran (or before its automatic retry); it will not run.",
               "stopping": "Its turn was running and was told to stop; its delivery process reports how it ended.",

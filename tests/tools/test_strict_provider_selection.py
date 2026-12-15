@@ -13,6 +13,8 @@ Per category these tests pin the three strict behaviors:
   (c) never-configured ⇒ legacy autodetect unchanged
 """
 
+from tests.fixture_security import https_host
+
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -215,7 +217,7 @@ class TestSttStrictSelection:
              patch("tools.managed_tool_gateway.resolve_managed_tool_gateway", return_value=MANAGED):
             api_key, base_url = tt._resolve_openai_audio_client_config()
         assert api_key == "managed-token"
-        assert base_url.startswith("https://gateway.nousresearch.com")
+        assert https_host(base_url, "gateway.nousresearch.com")
 
     def test_vendor_selection_missing_key_errors_without_managed_call(self):
         from speech.transcription import transcriber as tt

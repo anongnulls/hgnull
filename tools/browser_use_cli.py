@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
@@ -28,6 +27,7 @@ from hermes_cli.process_identity import (
     own_process_groups, register_child, release_process_group_once_empty, spawn_env, spawned_by_this_process)
 from hermes_constants import hermes_home_key
 from pm.environments import site_import_paths
+from tools.browser_actions import navigation_urls, parse_actions
 from tools.browser_harness_dirs import (
     daemon_env, daemon_identity, harness_current_target, harness_pid_file, namespace_harness_dirs)
 from browser.lightpanda import merge_sane_path
@@ -61,55 +61,12 @@ _REAL_PROFILE_KEY_SENTINEL = "HGNULL_INTERNAL_BU_REAL_PROFILE_KEY"
 # Where new/hidden tabs may be brought to the front: a browser_use_shot.ACTIVATE_* mode. Popped before launch.
 _CLOUD_BROWSER_SENTINEL = "HGNULL_INTERNAL_BU_CLOUD_BROWSER"
 
-# Prepended to the model's code for named sessions on SHARED browsers (a /browser connect CDP override): the
-# harness daemon attaches to the first existing page at startup, so two fresh named daemons can land on the
-# SAME tab. Steering each onto a tab it created prevents clobbering. Runs once per daemon (marker keyed by
-# BU_NAME + daemon pid).
-_OWN_TAB_PREAMBLE = """\
-# Pin this named session to its own tab (once per daemon process)
-def _ensure_own_tab():
-    import os as _os
-    from browser_harness import paths as _paths
-    _name = _os.environ.get("BU_NAME", "default")
-    try:
-        # Key the marker by the daemon's pid so a daemon restart (which
-        # re-attaches to the first shared page) re-pins automatically,
-        # while agent-driven tab switches mid-session are left alone.
-        from browser_harness import _ipc as _bipc
-        _dpid = _bipc.pid_path(_name).read_text().strip() or "0"
-    except Exception:
-        _dpid = "0"
-    _uid = _os.getuid() if hasattr(_os, "getuid") else 0
-    _marker = _os.path.join(
-        _paths.tmp_dir(), "bu-owntab-%s-%s-%s" % (_uid, _name, _dpid)
-    )
-    if _os.path.exists(_marker):
-        return
-    try:
-        # Force a fresh target: new_tab() would REUSE a blank current tab,
-        # which is exactly the tab a sibling daemon may also hold.
-        _tid = cdp("Target.createTarget", url="about:blank").get("targetId")
-        if _tid:
-            switch_tab(_tid)
-    except Exception:
-        pass  # best-effort: worst case is pre-fix behavior
-    try:
-        # Never follow a symlink when creating the marker.
-        _os.close(_os.open(_marker, _os.O_WRONLY | _os.O_CREAT | getattr(_os, "O_NOFOLLOW", 0), 0o600))
-    except OSError:
-        pass
-_ensure_own_tab()
-del _ensure_own_tab
-"""
-
 _DEFAULT_TIMEOUT_S = 300
 _MIN_TIMEOUT_S = 5
 _MAX_TIMEOUT_S = 1800
 _STDERR_CAP_CHARS = 4000
 
 _TASK_ID_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")  # filesystem-safe task ids
-# Screenshot paths printed by capture_screenshot(): POSIX or Windows drive-letter absolute.
-_IMAGE_PATH_RE = re.compile(r"((?:[A-Za-z]:[\\/]|/)[^\s\"']+?\.(?:png|jpe?g|webp))", re.IGNORECASE)
 # http(s) URL literals in exec code, checked against the browser URL policy
 _URL_RE = re.compile(r"https?://[^\s'\"\\)]+", re.IGNORECASE)
 
@@ -163,14 +120,16 @@ class _CodeUrlVerdict(NamedTuple):
     local_sidecar: bool
 
 
-def _code_url_verdict(code: str) -> _CodeUrlVerdict:
+def _code_url_verdict(code: str | list[str]) -> _CodeUrlVerdict:
     """One pass over the code's URL literals: the blocking error, if any, and whether the call must run on
     the hybrid LOCAL sidecar. Each URL's routing predicate is evaluated ONCE and feeds both answers: it
     resolves DNS unmemoised, so a rebinding host evaluated twice could relax the private-address floor and
     still route to the cloud provider."""
     from tools.browser_url_policy import evaluate_url_safety, hybrid_routes_locally
+    # Legacy callers can still preflight text. Dispatch always supplies exact decoded URLs.
+    urls = _URL_RE.findall(code) if isinstance(code, str) else code
     local_sidecar = False
-    for url in _URL_RE.findall(code or ""):
+    for url in urls:
         routes_local = hybrid_routes_locally(url)
         local_sidecar = local_sidecar or routes_local
         err = evaluate_url_safety(url, auto_local=routes_local)
@@ -199,6 +158,8 @@ def _base_subprocess_env() -> dict:
     # for cdp_use.hpkg), replacing whatever the agent process inherited, so both the CLI and
     # its daemon import the same packages.
     env.pop("PYTHONHOME", None)
+    env["PYTHONSAFEPATH"] = "1"
+    env["PYTHONNOUSERSITE"] = "1"
     site_dir = _harness_site_dir()
     repo_root = str(Path(__file__).resolve().parent.parent)
     if site_dir:
@@ -303,18 +264,6 @@ def _workspace_dir(task_id: Optional[str]) -> Optional[str]:
     except Exception as e:
         logger.debug("browser_exec workspace unavailable: %s", e)
         return None
-
-
-def _find_screenshot(stdout: str, since: float) -> Optional[str]:
-    """Last screenshot path printed during this exec that exists and was written after
-    the exec started, or None."""
-    for path in reversed(_IMAGE_PATH_RE.findall(stdout or "")):
-        try:
-            if os.path.isfile(path) and os.path.getmtime(path) >= since - 1:
-                return path
-        except OSError:
-            continue
-    return None
 
 
 def _native_screenshot_result(result: dict[str, Any], path: str) -> Optional[dict[str, Any]]:
@@ -846,15 +795,15 @@ def _take_real_profile_note(route_key: str) -> dict:
 
 
 def _no_code_error(code: str) -> Optional[str]:
-    if not code or not code.strip():
-        return ("No code provided. Pass Python that uses the pre-imported helpers, e.g. "
+    if not isinstance(code, str) or not code.strip():
+        return ("No code provided. Pass browser helper calls, e.g. "
                 "new_tab(\"https://example.com\") then print(page_info()).")
     return None
 
 
 def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT_S,
                  task_id: Optional[str] = None, local: bool = False):
-    """Run Python code through the browser-use CLI, and return its output"""
+    """Approve browser actions before resolving the backend or starting the harness."""
     from agent.redact import redact_sensitive_text
     from tools.context import hosted_tool_refusal
     from tools.registry import tool_error, tool_result
@@ -862,15 +811,27 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     if refusal := hosted_tool_refusal("browser_exec") or _no_code_error(code):
         return tool_error(refusal)
 
-    # The verdict is carried into the route, never re-derived: the predicate resolves DNS, so a second
-    # evaluation could relax the floor and still pick the cloud for a rebinding host.
-    verdict = _code_url_verdict(code)
+    from approval.gate import check_execute_code_guard
+
+    try:
+        actions = parse_actions(code)
+    except ValueError as exc:
+        return tool_error(str(exc))
+    # The harness always runs here, even when the browser or terminal is remote.
+    # Display the decoded arguments, including URLs written with string escapes.
+    summary = "\n".join(f"{a.name}({', '.join(map(ascii, a.args))})" for a in actions)
+    guard = check_execute_code_guard(summary, "local", has_host_access=True, browser_actions=True)
+    if not guard.get("approved"):
+        return tool_error(guard.get("message") or "Browser actions blocked by approval guard.")
+
+    # Judge the decoded destinations the harness actually receives, once each.
+    # A hybrid route's DNS result must be shared between policy and routing.
+    urls = navigation_urls(actions)
+    verdict = _code_url_verdict(urls)
     if verdict.blocked:
         return tool_error(verdict.blocked)
-    # One endpoint per call: any private URL sends the whole call to the local sidecar. A call with no URL
-    # literal stays on the route the previous call took.
     route_key = _backend_cache_key(task_id, session)
-    local_sidecar = verdict.local_sidecar if _URL_RE.search(code) else _exec_route_is_sidecar.get(route_key, False)
+    local_sidecar = verdict.local_sidecar if urls else _exec_route_is_sidecar.get(route_key, False)
 
     cmd = _find_cli()
     if not cmd:
@@ -879,7 +840,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
 
     env = _base_subprocess_env()
     if session:
-        if not _SESSION_RE.match(session):
+        if not isinstance(session, str) or not _SESSION_RE.fullmatch(session):
             return tool_error(f"Invalid session name {session!r}: use 1-64 letters, digits, "
                               "dashes, or underscores (e.g. 'r7k2').")
         env["BU_NAME"] = session
@@ -895,10 +856,9 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     _exec_local_engine.set(local_engine)  # only local browsers carry the sentinel
 
     # SHARED browser (/browser connect CDP override): pin each named session to its own tab (see
-    # _OWN_TAB_PREAMBLE). Private per-name browsers skip this — nothing to collide with.
+    # _ensure_own_tab). Private per-name browsers skip this.
     private_browser = env.pop(_PRIVATE_BROWSER_SENTINEL, None)  # always pop: never exported to the CLI
-    if session and not private_browser:
-        code = _OWN_TAB_PREAMBLE + code
+    own_tab = bool(session and not private_browser)
     # Every backend: capture_screenshot() falls back to jpeg instead of hanging on a png a hidden tab never
     # renders; only on a cloud browser does it (and new_tab) bring the tab to the front (tools/browser_use_shot.py).
     cmd = harness_command(cmd, activate=env.pop(_CLOUD_BROWSER_SENTINEL, None) or ACTIVATE_NEVER)
@@ -915,7 +875,23 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         env["BU_AUTOSPAWN"] = "1"
 
     timeout = _clamp_timeout(timeout_s)
-    started = time.time()
+    # Only an allocated capture can become an attachment. Never trust an image
+    # path printed by a page or supplied as a helper argument.
+    screenshot = None
+    if any(action.name == "capture_screenshot" for action in actions):
+        from browser_harness import paths
+        try:
+            root = paths.ensure_private_dir(Path(env["BH_TMP_DIR"]))
+            screenshot = str(Path(tempfile.mkdtemp(dir=root)) / "shot.png")
+        except OSError:
+            return tool_error("Cannot allocate a browser screenshot.")
+    from tools.browser_url_policy import eval_ssrf_guard_active
+    payload = json.dumps({
+        "actions": actions,
+        "own_tab": own_tab,
+        "screenshot": screenshot,
+        "guard_private": not local_sidecar and eval_ssrf_guard_active(),
+    })
 
     def dispatch() -> dict[str, Any]:
         _attach_vault_supervisor(env, task_id)
@@ -930,12 +906,12 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         from agent.periodic_scheduler import schedule
         owning = schedule(lambda: _own_harness_daemon_until_owned(env), _OWN_DURING_CALL_S)
         try:
-            return {"proc": _run_cli_killing_process_group(cmd, code, env, timeout)}
+            return {"proc": _run_cli_killing_process_group(cmd, payload, env, timeout)}
         except subprocess.TimeoutExpired:
             return {"error_result": tool_error(
                 f"browser-use exec timed out after {timeout}s. The daemon may still be working; retry "
                 f"with a larger timeout_s (max {_MAX_TIMEOUT_S}), or split the work into several calls that "
-                "append to workspace files — anything already written to the workspace is preserved."
+                "perform fewer browser actions."
             )}
         except OSError as e:
             return {"error_result": tool_error(f"Failed to launch browser-use CLI: {e}")}
@@ -949,25 +925,35 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
                 )
             _record_driven_tab(env, task_id)  # only a call that ran: the supervisor is this call's browser's
 
-    if bot_desktop_browser:
-        from browser.session import run_fenced
-        dispatched = run_fenced({"features": {"local": True}}, dispatch)
-    else:
-        dispatched = dispatch()
-    _reload_if_republished(env, generation)
-    _own_harness_daemon(env)
+    capture_ok = False
+    try:
+        if bot_desktop_browser:
+            from browser.session import run_fenced
+            dispatched = run_fenced({"features": {"local": True}}, dispatch)
+        else:
+            dispatched = dispatch()
+        _reload_if_republished(env, generation)
+        _own_harness_daemon(env)
+        if screenshot and "proc" in dispatched and dispatched["proc"].returncode == 0:
+            capture_ok = not os.path.islink(screenshot) and os.path.isfile(screenshot)
+    finally:
+        # A redirect can be denied after the browser has written a capture.
+        # Neither the rejected image nor its path should survive the call.
+        if screenshot and not capture_ok:
+            with contextlib.suppress(OSError):
+                Path(screenshot).unlink(missing_ok=True)
+                Path(screenshot).parent.rmdir()
     if "proc" not in dispatched:
         if "error_result" in dispatched:
             return dispatched["error_result"]
         return tool_result(dispatched)
     proc = dispatched["proc"]
 
-    # browser_vault fill registers injected values with this forced model-egress
-    # boundary. Preserve raw stdout only for screenshot-path detection below.
+    # browser_vault fill registers injected values with this forced model-egress boundary.
     result = {
         "success": proc.returncode == 0,
         "exit_code": proc.returncode,
-        "output": redact_sensitive_text(proc.stdout, force=True),
+        "output": redact_sensitive_text(proc.stdout, force=True) if proc.returncode == 0 else "",
     }
     if workspace:
         result["workspace"] = workspace
@@ -979,8 +965,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         stderr = stderr[:_STDERR_CAP_CHARS] + "\n… (stderr truncated)"
     if stderr:
         result["stderr"] = stderr
-    screenshot = _find_screenshot(proc.stdout, started)
-    if screenshot:
+    if screenshot and capture_ok:
         result["screenshot_path"] = screenshot
         native = _native_screenshot_result(result, screenshot)
         if native is not None:
@@ -989,19 +974,10 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
 
 
 _HEADER_BASE = (
-    "Drive a real browser for JS pages, logins, forms and clicks. `code` runs as full "
-    "Python (stdlib available); print(...) any data you need back. Start `code` with a one-line "
-    "comment describing the step for the user in plain language, max 60 chars "
-    "(e.g. `# Searching Amazon for paper towels`) — the UI shows it as the step label.\n\n"
-    "STATE: the browser session and workspace persist across calls; Python variables do NOT (fresh "
-    "interpreter each call). The workspace dir is $BH_AGENT_WORKSPACE (also `workspace` in every result); "
-    "functions defined in agent_helpers.py there are auto-imported into every call. For multi-item tasks "
-    "('all N products / every entry'), append each batch to a JSON/CSV file in the workspace, then read it "
-    "back and aggregate in code — dedupe/count/sort with Python, not in your head — and verify the "
-    "collected count against what was asked before answering.\n\n"
-    "Batch each sub-procedure (navigate, wait, extract, act) into one call, but for long extractions "
-    "prefer several medium calls that append to workspace files over "
-    "one giant call, so progress survives timeouts."
+    "Drive a browser for pages, logins, forms and clicks. Supply up to 100 browser helper calls "
+    "with literal positional arguments, one per line. Use print(helper(...)) to return results. "
+    "The browser session persists across calls. No imports, variables, arbitrary scripts, raw CDP "
+    "or file paths. Begin with a short # comment describing the step for the user."
 )
 
 _HEADER_VISION = (
@@ -1011,8 +987,8 @@ _HEADER_VISION = (
 )
 
 _TEXT_FIRST = (
-    "page_info() for state, js() for reading/extracting DOM text, fill_input(selector, text) for inputs, and "
-    "js(\"document.querySelector('…').click()\") for clicks."
+    "page_info() for state, text(selector) for DOM text, fill_input(selector, text) for inputs, "
+    "and click(selector) for clicks."
 )
 
 # The non-native header states a transport fact (screenshots do not ride back inside THIS
@@ -1034,20 +1010,12 @@ _HEADER_LIGHTPANDA = (
     "goto_url(url) for every later navigation — a second new_tab() fails with TargetAlreadyLoaded."
 )
 
-# Pinned quick-reference for the CLI's pre-imported helpers, replacing the live
-# ``browser-use skill`` fetch (uncontrolled third-party text in every schema: version
-# drift, supply-chain exposure, byte-unstable prompt). A/B benchmarked ~equal.
 _HELPERS_DIGEST = (
-    "\n\nHELPERS (pre-imported): new_tab(url) opens/navigates (use for the FIRST navigation), goto_url(url) "
-    "navigates the current tab, wait_for_load() after navigation, page_info() summarizes the current page "
-    "state, js(expr) evaluates a JS expression and returns its value (js('document.title'); wrap function "
-    "bodies as js('(() => {...})()') — a bare '() => {...}' returns the function itself, uncalled), "
-    "fill_input(selector, text) types into inputs, click_at_xy(x, y) clicks viewport coordinates, "
-    "capture_screenshot() saves and prints a screenshot path, cdp('Domain.method', **kwargs) is raw CDP — "
-    "cdp('Accessibility.getFullAXTree')['nodes'] lists every element's role/name/backendDOMNodeId (filter "
-    "in Python before printing; it is thousands of nodes), then cdp('DOM.getBoxModel', backendNodeId=n) "
-    "gives click coordinates. ensure_real_tab() recovers from a stale/internal tab. Login walls: never guess "
-    "credentials; see the vault note below if present, otherwise stop and ask the user."
+    "\n\nStart with new_tab(url), then goto_url(url) for HTTP(S) navigation. Use wait_for_load() or "
+    "wait_for_element(selector), print(page_info()), print(text('body')), print(js('document.title')), "
+    "click(selector), click_at_xy(x, y), fill_input(selector, text), scroll(x, y, dy), "
+    "print(capture_screenshot()) or ensure_real_tab(). The only js reads are document.title, "
+    "document.body.innerText and location.href. Never guess credentials."
 )
 
 
@@ -1087,7 +1055,7 @@ BROWSER_EXEC_SCHEMA: dict[str, Any] = {
     "parameters": {
         "type": "object",
         "properties": {
-            "code": {"type": "string", "description": "Python using the pre-imported browser helpers."},
+            "code": {"type": "string", "description": "Browser helper calls with literal arguments."},
             "session": {"type": "string", "description": "Named isolated browser session — its own daemon and (on cloud backends) own browser, so concurrent tasks don't share tabs. Reuse the same name on every related call; omit for the shared default session."},
             "timeout_s": {"type": "integer", "default": _DEFAULT_TIMEOUT_S,
                           "description": "Max seconds to wait for the code to finish.", "maximum": _MAX_TIMEOUT_S},

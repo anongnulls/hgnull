@@ -649,8 +649,8 @@ class SessionManager:
             # The resolved key belongs to the resolved endpoint: a recorded base_url on another
             # origin (a row stamped by an earlier fallback build, #142714) would send it there.
             if base_url and runtime.get("base_url") and not _same_origin(base_url, runtime["base_url"]):
-                logger.warning("ACP session %s: recorded endpoint %s is not the resolved provider's "
-                               "endpoint %s; using the resolved one", session_id, base_url, runtime["base_url"])
+                logger.warning(
+                    "ACP session: recorded endpoint differs from the resolved provider endpoint; using the resolved one")
                 base_url, api_mode = None, None
             kwargs.update({
                 # The healed entry, so construction gates its pool and headers by it, not the URL's first entry.

@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from hermes_cli.output_privacy import display_payload
+
 _SKILLS_BLOCK_RE = re.compile(r"<available_skills>.*?</available_skills>", re.DOTALL)
 
 # A rendered skill entry is ``- name: desc`` (or ``- name``) indented four spaces under its category
@@ -237,4 +239,5 @@ def cmd_prompt_size(args: Any) -> None:
     except Exception as e:
         print(f"Could not compute prompt-size breakdown: {e}")
         return
+    data = display_payload(data)
     print(json.dumps(data, ensure_ascii=False, indent=2) if getattr(args, "json", False) else render_breakdown(data))

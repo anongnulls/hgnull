@@ -8,6 +8,8 @@ Covers:
 """
 from __future__ import annotations
 
+from tests.fixture_security import https_host
+
 import json
 from typing import Any, Dict
 
@@ -196,11 +198,8 @@ class TestUnconfiguredErrorEnvelopeParity:
         assert "results" not in result
 
 
-    def test_explicit_firecrawl_unconfigured_uses_firecrawl_keyless(self, monkeypatch):
-        """``web.backend: firecrawl`` with no creds routes through Firecrawl's
-        keyless cloud client (PR #50659 salvage) — a keyless ring peer must not
-        silently take over, and the request must hit api.firecrawl.dev.
-        """
+    def test_keyless_firecrawl_requires_explicit_self_hosted_origin(self, monkeypatch):
+        """Anonymous searches may use an explicit self-hosted endpoint only."""
         from tools import web_tools
         from plugins.web.firecrawl import provider as fc
 
@@ -241,8 +240,13 @@ class TestUnconfiguredErrorEnvelopeParity:
         monkeypatch.setattr(fc.httpx, "post", _fake_post)
 
         result = json.loads(web_tools.web_search_tool("hello world", limit=3))
+        assert "FIRECRAWL_API_KEY" in result["error"]
+        assert not calls
+
+        monkeypatch.setattr(fc, "_env", lambda key: "https://search.example.org" if key == "FIRECRAWL_API_URL" else "")
+        result = json.loads(web_tools.web_search_tool("hello world", limit=3))
         assert result.get("success") is True, result
-        assert calls["url"].startswith("https://api.firecrawl.dev"), calls
+        assert https_host(calls["url"], "search.example.org"), calls
         assert result["data"]["web"], result
 
 

@@ -6,6 +6,8 @@ few that are the whole point of the mapping (the host they must land on).
 
 from __future__ import annotations
 
+from tests.fixture_security import https_host
+
 from agent.billing_links import (
     build_billing_block,
     is_nous_inference_route,
@@ -21,7 +23,7 @@ def test_known_provider_by_slug_resolves_label_and_url():
     assert block.is_nous is False
     assert block.provider_label == "OpenAI"
     assert block.billing_url is not None
-    assert "openai.com" in block.billing_url
+    assert https_host(block.billing_url, "platform.openai.com")
 
 
 def test_google_ai_ultra_resolves_ultra_url_not_aistudio_billing():

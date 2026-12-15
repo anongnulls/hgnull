@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, TYPE_CHECKING
 from urllib.parse import urlparse
+from hermes_cli.output_privacy import display_endpoint
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.auth_codex import _load_auth_store_maybe_locked, _refresh_payload_access_token
 from hermes_cli.auth_constants import (
     AUTH_LOCK_TIMEOUT_SECONDS, AuthError, DEFAULT_XAI_API_BASE_URL, DEFAULT_XAI_GROK_CLIENT_VERSION,
@@ -294,7 +296,7 @@ def _xai_validate_inference_base_url(
     if problem is None:
         return candidate
     expected = "x.ai, a *.x.ai subdomain, or cli-chat-proxy.grok.com" if allow_grok_proxy else "x.ai or a *.x.ai subdomain"
-    logger.warning(_XAI_BASE_URL_REJECTIONS[problem], {"host": host, "fallback": fallback, "expected": expected})
+    logger.warning(_XAI_BASE_URL_REJECTIONS[problem], {"host": safe_detail(host), "fallback": display_endpoint(fallback), "expected": safe_detail(expected)})
     return fallback
 
 

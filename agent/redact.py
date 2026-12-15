@@ -1,7 +1,6 @@
 """Regex-based secret redaction for logs and tool output.
 
-Short tokens (< 18 chars) are fully masked; longer ones keep the first 6 and
-last 4 characters for debuggability.
+Log tokens never retain secret bytes. Known formats can keep a public vendor label.
 """
 
 import copy
@@ -276,11 +275,11 @@ _CLI_LOGIN_GATE = re.compile(r"(?:docker|podman|nerdctl)\s+login\b", re.IGNORECA
 
 # Lowercase env names: only underscore-boundary forms (``openai_key=``) — NOT
 # bare ``password=``/``token=``, which appear in prose, URLs, and form bodies.
-# The lookbehind anchors each attempt to the start of an identifier run; without
+# The ASCII word boundary anchors each attempt to the start of an identifier run; without
 # it re.sub retries the greedy prefix at every byte of a long opaque payload.
 # See #77484.
 _ENV_ASSIGN_LOWER_RE = re.compile(
-    r"(?<![a-z0-9_])([a-z0-9_]+(?:_|^)(?:key|pass|pw|token|secret|password|passwd|credential|auth)(?=[^a-z0-9_]|$))\s*=\s*(['\"]?)(\S+)\2",
+    r"(?a:\b([a-z0-9_]+_(?:key|pass|pw|token|secret|password|passwd|credential|auth)))\s*=\s*(['\"]?)(\S+)\2",
     re.IGNORECASE,
 )
 
@@ -628,7 +627,7 @@ def _redact_telegram_token(match: re.Match) -> str:
             return match.group(0)
     return f"{boundary}{match.group('bot') or ''}{match.group('id')}:***"
 
-_PRIVATE_KEY_RE = re.compile(r"-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----")
+_PRIVATE_KEY_RE = re.compile(r"-----(BEGIN|END)[A-Z ]*PRIVATE KEY-----")
 # A base64-encoded PEM private key: kubeconfig's ``client-key-data`` and the ``*_b64``
 # fields around it (``kubectl config view --raw``, cloud-init, CI secrets). The name is
 # not reliable — kubeconfig writes ``client-key-data`` in YAML and JSON alike, and the
@@ -640,7 +639,7 @@ _B64_PEM_RE = re.compile(r"LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}")
 # base64 under a \`Private-Lines:\` header (the usual SSH key format on Windows), and age
 # writes a bech32 AGE-SECRET-KEY-1… string.
 _PGP_PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----"
+    r"-----(BEGIN|END) PGP PRIVATE KEY BLOCK-----"
 )
 # Line ends may be CRLF (Windows writes .ppk that way) or a JSON-escaped ``\\n``.
 _PPK_EOL = r"(?:\r?\n|\\r\\n|\\n)"
@@ -936,10 +935,11 @@ def redact_approval_display(text: str | None, *, force: bool = False, prose: boo
 
 
 def _mask_token(token: str) -> str:
-    """Mask a log token — 18-char floor, preserves 6 prefix / 4 suffix; empty → ``***``."""
-    if not token:
+    """Keep only a registered, public format label, never bytes sliced from the token."""
+    if not token or len(token) < 18:
         return "***"
-    return mask_secret(token, head=6, tail=4, floor=18)
+    label = next((p for p in _PREFIX_SUBSTRINGS if p and len(p) < len(token) and token.startswith(p)), "")
+    return f"{label}...***" if label else "***"
 
 
 # Output of an earlier pass: masking it again would erase the kind it keeps visible. Only a
@@ -1027,12 +1027,29 @@ def _redact_cli_secrets(text: str, mask=None) -> str:
     return text
 
 
+def _mask_key_blocks(text: str, armor: re.Pattern[str]) -> str:
+    """Pair the first opening delimiter with the next closing one in one pass."""
+    output = []
+    start = None
+    pos = 0
+    for marker in armor.finditer(text):
+        if marker[1] == "BEGIN":
+            if start is None:
+                start = marker.start()
+        elif start is not None:
+            output.extend((text[pos:start], "[REDACTED PRIVATE KEY]"))
+            pos = marker.end()
+            start = None
+    output.append(text[pos:])
+    return "".join(output)
+
+
 def _redact_private_key_blocks(text: str) -> str:
     """Whole private-key blocks (PEM, base64 PEM, PGP, PuTTY, age). Runs before the
     flag/connection-string passes: those stop a value at whitespace, so masking
     ``AccountKey=-----BEGIN`` first would break the PEM header and leave the body visible."""
-    if "-----BEGIN" in text and "-----END" in text:  # no END, no match: skip the quadratic scan
-        text = _PRIVATE_KEY_RE.sub("[REDACTED PRIVATE KEY]", text)
+    if "-----BEGIN" in text and "-----END" in text:
+        text = _mask_key_blocks(text, _PRIVATE_KEY_RE)
     if "PRIVATE KEY-----" in text:
         text = _redact_partial_private_keys(text)
     if "LS0tLS1CRUdJTi" in text:
@@ -1040,8 +1057,8 @@ def _redact_private_key_blocks(text: str) -> str:
             lambda m: "[REDACTED PRIVATE KEY]" if _is_b64_pem_key(m.group(0)) else m.group(0),
             text,
         )
-    if "END PGP PRIVATE KEY BLOCK" in text:  # no END, no match: skip the quadratic scan
-        text = _PGP_PRIVATE_KEY_RE.sub("[REDACTED PRIVATE KEY]", text)
+    if "END PGP PRIVATE KEY BLOCK" in text:
+        text = _mask_key_blocks(text, _PGP_PRIVATE_KEY_RE)
     if "Private-Lines:" in text:
         text = _PUTTY_PRIVATE_LINES_RE.sub(
             lambda m: m.group(1) + "[REDACTED PRIVATE KEY]" + m.group("eol"), text

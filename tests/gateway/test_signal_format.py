@@ -5,6 +5,8 @@ strikethrough, monospace, code blocks, headings, and — critically — the
 false-positive regressions that caused spurious italics in production.
 """
 
+from tests.fixture_security import mentions_host
+
 import pytest
 
 from plugins.platforms.signal.signal_format import markdown_to_signal
@@ -190,7 +192,7 @@ class TestMarkdownStripPatch:
         md = "Check [this link](https://example.com) for details"
         text, _styles = _m2s(md)
         # Links should pass through — either as markdown or just preserved
-        assert "https://example.com" in text
+        assert mentions_host(text, "https://example.com")
 
     def test_heading_h1(self):
         """# H1 becomes bold text."""

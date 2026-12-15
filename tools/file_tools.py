@@ -460,7 +460,7 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
         try:
             sync_manager.sync(force=True)
         except Exception:  # health: allow BLE001 -- a failed push leaves the read to report what the sandbox has
-            logger.debug("Archive sync before read failed for %s", path, exc_info=True)
+            logger.debug("Archive sync before read failed")
     # The sandbox resolves its own ``~`` and cwd: _resolved expanded them with the host's, so a sandbox
     # gets the path as the model gave it, like the ordinary read in read_file_tool.
     byte_path = str(_resolved) if _file_ops_uses_host_paths(file_ops) else path
@@ -478,7 +478,7 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
         else:
             extracted_text = extract_document_bytes(document_bytes, str(_resolved))
     except (ExtractionError, ValueError, binascii.Error) as exc:
-        logger.debug("document extraction failed for %s", path, exc_info=True)
+        logger.debug("Document extraction failed")
         # Binary formats surface the specific failure (fallthrough would only
         # give a generic binary error); .ipynb and byte-transport errors fall through.
         _doc_ext = _resolved.suffix.lower()

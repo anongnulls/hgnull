@@ -381,7 +381,7 @@ class PlatformRegistry:
             if event is None:
                 return
             if not is_loader and load_key in self._loading.get():
-                logger.warning("Deferred platform '%s' recursively requested while loading", name)
+                logger.warning("Deferred platform recursively requested while loading")
                 return
         if not is_loader:
             event.wait()
@@ -394,7 +394,7 @@ class PlatformRegistry:
         try:
             loader()
         except Exception as e:
-            logger.warning("Deferred load of platform '%s' failed: %s", name, e, exc_info=True)
+            logger.warning("Deferred platform load failed (%s)", type(e).__name__)
         finally:
             self._loading.reset(token)
             with self._lock:

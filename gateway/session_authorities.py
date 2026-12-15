@@ -191,6 +191,8 @@ def served_profile_name(home) -> str:
 
 def authority_for_home(runner, home):
     """Explicit per-home lookup for callers that already know the routed home."""
+    if ".." in Path(home).parts:
+        return None
     registry = getattr(runner, 'session_authorities', None)
     if registry is None:
         authority = getattr(runner, 'session_authority', None)

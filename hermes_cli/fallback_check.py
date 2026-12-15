@@ -17,6 +17,9 @@ import time
 from datetime import UTC, datetime
 from typing import Any, Optional
 
+from hermes_cli.output_privacy import display_text
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 # Room for reasoning models, which spend their first tokens thinking (same rationale as the local
@@ -213,7 +216,7 @@ def check_entry_live(entry: dict[str, Any], result: EntryCheck) -> EntryCheck:
         result.inference_ready, result.error_class = False, f"live_{verdict.reason.value}"
         result.error = _redacted(exc, secrets, max_chars=300) or type(exc).__name__
         # No traceback: exception text can carry the key, and log redaction is pattern-based too.
-        logger.debug("fallback check: live probe of %s/%s failed: %s", result.provider, result.model, result.error)
+        logger.debug("fallback check: live probe of %s/%s failed: %s", safe_detail(result.provider), safe_detail(result.model), safe_detail(result.error))
     return result
 
 
@@ -300,10 +303,10 @@ def _print_table(results: list[EntryCheck], *, live: bool) -> None:
     for index, r in enumerate(results, 1):
         latency = f"{r.latency_ms} ms" if r.latency_ms is not None else "—"
         label = f"{r.provider} / {r.model}"
-        print(f"  {index:<3}{label[:43]:<44}{mark(r.configured):<8}{mark(r.auth_ready if r.configured else None):<8}"
-              f"{mark(r.inference_ready):<8}{latency:<10}{r.status}")
+        print(display_text(f"  {index:<3}{label[:43]:<44}{mark(r.configured):<8}{mark(r.auth_ready if r.configured else None):<8}"
+              f"{mark(r.inference_ready):<8}{latency:<10}{r.status}"))
         if r.error:
-            print(f"     {r.error}")
+            print(display_text(f"     {r.error}"))
     print()
     if not live:
         print("  Static check only (no inference request sent). Use --live to send one minimal request per entry.")
