@@ -484,7 +484,6 @@ def _validate_auxiliary_config(config_path, issues: list) -> None:
     from hermes_cli.config import read_user_config_raw
     from hermes_cli.left_core_migration import provider_install_hint
     from hermes_cli.runtime_provider import resolve_runtime_provider
-    from utils import base_url_hostname
     aux = read_user_config_raw(config_path).get("auxiliary")
     routed = {name: block for name, block in (aux.items() if isinstance(aux, dict) else ())
               if isinstance(block, dict) and str(block.get("provider") or "").strip().lower() not in ("", "auto")}
@@ -493,17 +492,17 @@ def _validate_auxiliary_config(config_path, issues: list) -> None:
         provider, model, base_url, api_key = (str(block.get(k) or "").strip() or None for k in ("provider", "model", "base_url", "api_key"))
         try:
             runtime = resolve_runtime_provider(requested=provider, target_model=model, explicit_api_key=api_key, explicit_base_url=base_url)
-        except Exception as exc:
-            reason, moved = str(exc).splitlines()[0], provider_install_hint(provider or "")
+        except Exception:
+            reason, moved = "check the provider configuration", provider_install_hint(provider or "")
             _fail_and_issue(f"auxiliary.{task}.provider '{provider}' does not resolve", f"({reason})",
                             f"auxiliary.{task}.provider '{provider}' cannot be resolved ({reason}); the task silently runs "
                             f"on the main model. " + (moved or f"Fix the provider name/credentials in auxiliary.{task}."),
                             issues)
             continue
         if not runtime.get("api_key") and not runtime.get("command"):
-            check_warn(f"auxiliary.{task}.provider '{provider}' resolved without credentials", f"({runtime.get('provider')} @ {runtime.get('base_url')})")
+            check_warn(f"auxiliary.{task}.provider '{provider}' resolved without credentials")
             continue
-        ok.append(f"{task}→{runtime.get('provider')}@{base_url_hostname(str(runtime.get('base_url') or '')) or '?'}")
+        ok.append(f"{task}→{provider}")
     if ok:
         check_ok("auxiliary task routing resolves: " + ", ".join(ok))
 

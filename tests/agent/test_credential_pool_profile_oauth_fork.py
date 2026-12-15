@@ -574,8 +574,8 @@ def test_heal_consolidates_existing_forks_to_the_live_copy(fleet, caplog):
     assert fleet["rows"](forge) is None
     assert fleet["rows"](fleet["root"])[0]["refresh_token"] == "sk-ant-ort-RT2"
     assert fleet["rows"](fleet["root"])[0]["id"] == "abc123"
-    healed = [r.message for r in caplog.records if "consolidated forked anthropic OAuth grant" in r.message]
-    assert len(healed) == 1 and "profile forge" in healed[0] and "root updated" in healed[0]
+    healed = [r.message for r in caplog.records if "Consolidated forked OAuth grant" in r.message]
+    assert len(healed) == 1 and "forge" not in healed[0] and "abc123" not in healed[0] and "root updated" in healed[0]
 
     for home in (atlas, fleet["root"], forge):
         fleet["use"](home)
@@ -601,14 +601,14 @@ def test_heal_is_idempotent_and_logs_once(fleet, caplog):
         load_pool("anthropic")
         assert fleet["rows"](kid) is None
         notices = consume_oauth_heal_notices()
-        assert len(notices) == 1 and "profile kid" in notices[0]
+        assert len(notices) == 1 and "kid" not in notices[0] and "root" in notices[0]
         root_before = (fleet["root"] / "auth.json").read_text()
         # Second and third loads: nothing to do, nothing written, nothing logged.
         assert heal_forked_single_use_oauth_grants("anthropic") is None
         load_pool("anthropic")
     assert consume_oauth_heal_notices() == []
     assert (fleet["root"] / "auth.json").read_text() == root_before
-    assert sum("consolidated forked" in r.message for r in caplog.records) == 1
+    assert sum("Consolidated forked" in r.message for r in caplog.records) == 1
 
 
 def test_heal_never_deletes_the_only_surviving_copy(fleet):

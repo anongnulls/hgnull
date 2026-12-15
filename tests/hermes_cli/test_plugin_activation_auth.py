@@ -96,8 +96,11 @@ def test_process_credential_is_activation_only_and_dashboard_login_still_works(b
         {}, {"X-Hgnull-Session-Token": "stale-token"},
         {"Authorization": f"Bearer {token}"},
         [("X-Hgnull-Session-Token", token), ("X-Hgnull-Session-Token", token)],
-        {**valid, "Origin": "https://example.test"}, {**valid, "Origin": ""},
+        {**valid, "Origin": "http://127.0.0.1:9231"},
     ]
+    # Foreign and malformed origins fail before the activation credential check.
+    for origin in ("https://example.test", ""):
+        assert client.post(ACTIVATE, json=body, headers={**valid, "Origin": origin}).status_code == 403
     for headers in rejected_headers:
         assert client.post(ACTIVATE, json=body, headers=headers).status_code == 401
     assert client.post(ACTIVATE, json=body, params={"token": token}).status_code == 401

@@ -587,7 +587,7 @@ from hermes_cli.personality import (
 
 from hermes_cli.config_version_stamp import (
     check_config_version, newer_stamp_message, note_first_stamp, read_config_version_stamp, stamp_missing_config)
-from hermes_cli.config_secret_display import _maskable_secret_text, redact_config_value
+from hermes_cli.config_secret_display import redact_config_value
 
 
 # ---- Config Migration System ----
@@ -2108,8 +2108,8 @@ def _strip_managed_keys_for_save(config: dict[str, Any]) -> dict[str, Any]:
     config, _stripped = _strip_dotted_keys(copy.deepcopy(config), managed_keys)
     if _stripped:
         print(
-            display_text(f"Note: {len(_stripped)} managed setting(s) were not saved "
-            f"(managed by your administrator): {', '.join(sorted(_stripped))}"), file=sys.stderr)
+            f"Note: {len(_stripped)} managed setting(s) were not saved "
+            "(managed by your administrator).", file=sys.stderr)
     return config
 
 
@@ -2399,7 +2399,9 @@ def _env_write_blocked(key: str, action: str) -> bool:
     """Shared write-lock check for ``.env`` writers; prints the refusal and returns True when blocked."""
     refusal = env_write_refusal(key, action)
     if refusal:
-        print(display_text(refusal), file=sys.stderr)
+        print("Cannot change .env settings in a managed installation." if is_managed()
+              else "Cannot change this .env setting. It is managed by your administrator.",
+              file=sys.stderr)
     return refusal is not None
 
 
@@ -2587,10 +2589,10 @@ def redact_key(key: str) -> str:
 _SECRET_CONFIG_KEYS = frozenset({
     "api_key", "apikey", "key", "token", "access_token", "refresh_token", "id_token",
     "secret", "client_secret", "password", "passwd", "authorization",
-    "private_key", "bearer", "jwt"})
+    "private_key", "bearer", "jwt", "password_hash", "cookie", "set_cookie"})
 # Env-map shapes (``mcp_servers.<s>.env.FOO_API_KEY``, ``FAL_KEY``, ``AWS_SECRET_ACCESS_KEY``) and
 # the suffixes ``_is_env_config_key`` routes to .env. Suffix-only so ``token_count`` stays visible.
-_SECRET_CONFIG_KEY_SUFFIXES = ("_api_key", "_token", "_secret", "_password", "_key", "_access_key")
+_SECRET_CONFIG_KEY_SUFFIXES = ("_api_key", "_token", "_secret", "_password", "_key", "_access_key", "_password_hash")
 # .env-routed keys are credentials by default; these suffixes name the non-secret exceptions
 # (``TERMINAL_SSH_HOST``, ``TOOL_GATEWAY_URL``, ``BROWSERBASE_PROJECT_ID``).
 _NON_SECRET_KEY_SUFFIXES = ("_url", "_host", "_user", "_id", "_domain", "_scheme")
@@ -2601,6 +2603,9 @@ def _is_secret_config_key(key: str) -> bool:
     """Whether the LAST segment of a config key names a credential value. Header names
     (``mcp_servers.<s>.headers.X-API-Key``) are folded to snake_case before matching."""
     leaf = key.rsplit(".", 1)[-1].lower().replace("-", "_")
+    meta = OPTIONAL_ENV_VARS.get(leaf.upper())
+    if isinstance(meta, dict) and meta.get("password") is True:
+        return True
     if _is_env_config_key(key):
         return not leaf.endswith(_NON_SECRET_KEY_SUFFIXES)
     return leaf in _SECRET_CONFIG_KEYS or leaf.endswith(_SECRET_CONFIG_KEY_SUFFIXES)
@@ -3083,7 +3088,7 @@ def set_config_value(key: str, value: str, force: bool = False):
     from hermes_cli.config_section_guard import _guard_section_overwrite
     key = _guard_section_overwrite(key, value, user_config, force)
     value = _refuse_container_type_mismatch(key, value, user_config, force)
-    from hermes_cli.config_secret_refs import config_set_secret_value, masked_display_value
+    from hermes_cli.config_secret_refs import config_set_secret_value
     value = config_set_secret_value(key, value, user_config)
     # A provider switch re-points its block at a new route; the old provider's base_url/api_mode
     # must not survive it (#113719, #40862 for ``model``; #141832 for ``auxiliary.<task>``, where
@@ -3120,7 +3125,7 @@ def set_config_value(key: str, value: str, force: bool = False):
         from agent.i18n import reset_language_cache
         reset_language_cache()
 
-    print(display_text(f"✓ Set {key} = {masked_display_value(key, value)} in {config_destination(config_path)}"))
+    print(display_text(f"✓ Set {key} in {config_destination(config_path)}"))
     if _route_notice:
         print(display_text(_route_notice))
 
@@ -3131,17 +3136,16 @@ def set_config_value(key: str, value: str, force: bool = False):
 
 
 def get_config_value(key: str, *, as_json: bool = False, raw: bool = False):
-    """Print a resolved configuration value. Credentials are masked unless ``--raw`` or
-    ``security.redact_secrets: false``: ``print`` bypasses the log redactor, and the agent runs
-    this command from sessions whose transcripts persist (#84106, #110758)."""
+    """Print a resolved setting. Credential fields stay masked even with ``--raw``
+    because stdout can become part of a persistent session transcript."""
     from hermes_cli.config_env_routing import is_env_setting_key, read_env_setting
 
-    if _is_env_config_key(key):
-        env_value = get_env_value(key.upper())
-        value = _MISSING if env_value is None else env_value
-    elif is_env_setting_key(key):
-        env_value = read_env_setting(key)
-        value = _MISSING if env_value is None else env_value
+    if _is_env_config_key(key) or is_env_setting_key(key):
+        if _is_secret_config_key(key):
+            value = _MISSING if get_env_value(key.upper()) is None else "[redacted]"
+        else:
+            env_value = read_env_setting(key)
+            value = _MISSING if env_value is None else env_value
     else:
         # Mirror set_config_value: read the canonical display.platforms path.
         # See #71047.
@@ -3155,14 +3159,8 @@ def get_config_value(key: str, *, as_json: bool = False, raw: bool = False):
     if value is _MISSING:
         _exit_invalid(f"Config key not set: {key}")
 
-    from agent.redact import _redact_enabled, mask_secret
-    if not raw and _redact_enabled():
-        if text := _maskable_secret_text(value):
-            if _is_secret_config_key(key) and not _ENV_PLACEHOLDER_RE.match(text):
-                value = mask_secret(text)
-        else:
-            value = redact_config_value(value)
-
+    value = redact_config_value(value, key=key)
+    if not raw:
         value = display_fields(value)
     print(_format_config_get_value(value, as_json=as_json), flush=True)
 

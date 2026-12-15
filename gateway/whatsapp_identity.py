@@ -113,16 +113,23 @@ def expand_whatsapp_aliases(identifier: str, bridge_home: Path | None = None) ->
         if not current or current in resolved or not _SAFE_IDENTIFIER_RE.fullmatch(current):
             continue
         resolved.add(current)
-        for suffix in ("", "_reverse"):
-            mapped = _read_mapping(session_dir / f"lid-mapping-{current}{suffix}.json")
+        for reverse in (False, True):
+            mapped = _read_mapping(session_dir, current, reverse=reverse)
             if mapped and mapped not in resolved:
                 queue.append(mapped)
     return resolved
 
 
-def _read_mapping(mapping_path: Path) -> str:
+def _read_mapping(session_dir: Path, identifier: str, *, reverse: bool = False) -> str:
     """The normalized id one ``lid-mapping`` file points at; ``""`` when absent or unreadable."""
-    if not re.fullmatch(r"lid-mapping-[A-Za-z0-9@.+-]+(?:_reverse)?\.json", mapping_path.name):
+    # Validate the identifier before constructing a single, bounded filename. A mapping
+    # value can itself become the next identifier, so treat every hop as untrusted.
+    suffix = "_reverse" if reverse else ""
+    if len(identifier) > 255 - len(f"lid-mapping-{suffix}.json") or not _SAFE_IDENTIFIER_RE.fullmatch(identifier):
+        return ""
+    filename = f"lid-mapping-{identifier}{suffix}.json"
+    mapping_path = session_dir / os.path.basename(filename)
+    if not os.path.abspath(mapping_path).startswith(os.path.join(os.path.abspath(session_dir), "")):
         return ""
     try:
         # utf-8-sig: our fix for BOM'd lid-mapping files written on Windows.
@@ -135,8 +142,8 @@ def _read_mapping(mapping_path: Path) -> str:
 
 
 # Baileys' LID mapping store: ``lid-mapping-<phone>.json`` holds that phone's LID and
-# ``lid-mapping-<lid>_reverse.json`` that LID's phone. Namespace -> (file suffix, namespace it maps to).
-_MAPPING_STEP = {"pn": ("", "lid"), "lid": ("_reverse", "pn")}
+# ``lid-mapping-<lid>_reverse.json`` that LID's phone. Namespace -> (reverse lookup, namespace it maps to).
+_MAPPING_STEP = {"pn": (False, "lid"), "lid": (True, "pn")}
 _PHONE_DOMAINS = frozenset({"", "s.whatsapp.net", "c.us"})
 
 
@@ -158,8 +165,8 @@ def whatsapp_principals(identifier: str, bridge_home: Path | None = None) -> fro
         if node in resolved or not _SAFE_IDENTIFIER_RE.fullmatch(node[1]):
             continue
         resolved.add(node)
-        suffix, mapped_namespace = _MAPPING_STEP[node[0]]
-        if mapped := _read_mapping(session_dir / f"lid-mapping-{node[1]}{suffix}.json"):
+        reverse, mapped_namespace = _MAPPING_STEP[node[0]]
+        if mapped := _read_mapping(session_dir, node[1], reverse=reverse):
             queue.append((mapped_namespace, mapped))
     return frozenset(resolved)
 

@@ -31,17 +31,10 @@ def _scope_to_profile(profile: Optional[str]):
         yield
         return
 
-    from hermes_cli import profiles as profiles_mod
+    from hermes_cli.web_server_profiles import _resolve_profile_dir
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
 
-    try:
-        profiles_mod.validate_profile_name(requested)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if not profiles_mod.profile_exists(requested):
-        raise HTTPException(status_code=404, detail=f"Profile '{requested}' does not exist.")
-
-    token = set_hermes_home_override(str(profiles_mod.get_profile_dir(requested)))
+    token = set_hermes_home_override(str(_resolve_profile_dir(requested)))
     try:
         yield
     finally:

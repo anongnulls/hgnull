@@ -1721,7 +1721,7 @@ def select_provider_and_model(args=None):
     if active and active in _custom_provider_map:
         active_label = _custom_provider_map[active]["name"]
     else:
-        active_label = provider_labels.get(active, active) if active else "none"
+        active_label = provider_labels.get(active, "configured provider") if active else "none"
 
     print()
     from hermes_cli.output_privacy import display_text

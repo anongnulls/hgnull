@@ -14,7 +14,6 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional
 
-from utils.safe_diagnostics import safe_detail
 
 from agent.lazy_forward import forward_static as _forward_static
 from session_rules.turns import _is_multimodal_tool_result, _multimodal_text_summary
@@ -230,9 +229,8 @@ class VisionMessagePrepMixin:
             key = _provider_model_key(self)
             if key in (getattr(self, "_no_list_tool_content_models", None) or ()):
                 logger.debug(
-                    "Tool %s: model %s/%s known to reject list-type tool "
-                    "content this session — sending text summary",
-                    safe_detail(tool_name), safe_detail(key[0]), safe_detail(key[1]),
+                    "This route rejected list-type tool content earlier in the session. Sending a text "
+                    "summary.",
                 )
                 return _multimodal_text_summary(result)
             return content
@@ -249,11 +247,7 @@ class VisionMessagePrepMixin:
                 "text_summary": summary,
             })
 
-        logger.warning(
-            "Tool %s returned image content for non-vision model %s/%s; "
-            "falling back to text summary",
-            safe_detail(tool_name), safe_detail(self.provider), safe_detail(self.model),
-        )
+        logger.warning("Tool returned image content for a non-vision model. Falling back to a text summary.")
         return summary
 
     _try_shrink_image_parts_in_messages = _forward_static("agent.conversation_compression_image_shrink", "try_shrink_image_parts_in_messages")

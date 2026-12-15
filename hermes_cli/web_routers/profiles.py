@@ -112,9 +112,7 @@ def _profile_to_dict(info) -> dict[str, Any]:
 def _profile_setup_argv(name: str) -> list[str]:
     """Always invoke the same CLI, regardless of the profile name or wrapper availability."""
     from hermes_cli.web_server_profiles import checked_profile_id
-    name = checked_profile_id(name)
-    _resolve_profile_dir(name)
-    return ["hgnull", "--profile", name, "setup"]
+    return ["hgnull", "--profile", checked_profile_id(name), "setup"]
 
 
 # Returned by the offloaded file readers below to mean "the file is not there", which a plain
@@ -1119,7 +1117,7 @@ async def open_profile_terminal_endpoint(name: str):
             script = ('on run argv\ntell application "Terminal"\nactivate\n'
                       'do script ("hgnull --profile " & quoted form of (item 1 of argv) & " setup")\n'
                       'end tell\nend run')
-            subprocess.Popen(["osascript", "-e", script, name])  # noqa: ASYNC220
+            subprocess.Popen(["osascript", "-e", script, argv[2]])  # noqa: ASYNC220
         else:
             for executable, popen_args in _linux_terminal_commands(argv):
                 if await asyncio.to_thread(subprocess.call, ["which", executable], stdout=subprocess.DEVNULL,

@@ -128,7 +128,7 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
                                **({"title": title} if title and callback_accepts(approval_callback, "title") else {})}
             return approval_callback(display_command, display_description, **callback_kwargs)
         except Exception as e:
-            logger.error("Approval callback failed: %s", e, exc_info=True)
+            logger.error("Approval callback failed (%s)", type(e).__name__)
             return Unanswered(f"the approval callback failed: {type(e).__name__}")
 
     # Fail-closed guard: when prompt_toolkit owns the terminal and no callback is registered on this thread, the
@@ -157,10 +157,10 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         shape = "smart_deny" if once_only else "long" if allow_permanent else "short"
         prompt_key, menu_key = f"approval.prompt_{shape}", f"approval.choose_{shape}"
         header = title or t('approval.dangerous_header', description=display_description)
-        print(f"\n  {header}"
-              f"\n      {display_command}\n\n{t(menu_key)}\n")
-        sys.stdout.flush()
-        choice = _read_choice(t(prompt_key), timeout_seconds)
+        # Keep the redacted context with the question so alternate readers
+        # do not duplicate it in the output log.
+        question = f"\n  {header}\n      {display_command}\n\n{t(menu_key)}\n\n{t(prompt_key)}"
+        choice = _read_choice(question, timeout_seconds)
         if choice is None:
             print("\n" + t("approval.timeout", **_ctx.approval_timeout_notice_kwargs()))
             return "timeout"  # distinct from deny: the user never answered

@@ -25,13 +25,15 @@ class TestResolveVerifyFallback:
     """Verify _resolve_verify falls back to default trust when the CA bundle
     path doesn't exist."""
 
-    def test_missing_ca_bundle_in_auth_state_falls_back(self):
+    def test_missing_ca_bundle_in_auth_state_falls_back(self, caplog):
         import ssl
         from hermes_cli.auth import _resolve_verify
 
         result = _resolve_verify(auth_state={
             "tls": {"insecure": False, "ca_bundle": "/nonexistent/ca-bundle.pem"},
         })
+        assert "CA bundle path does not exist" in caplog.text
+        assert "/nonexistent/ca-bundle.pem" not in caplog.text
         # The subject is "falls back to _default_verify()", not the literal
         # True. Deriving the expectation from the real host keeps the
         # regression covered on the macOS lane too, where _default_verify
@@ -1159,18 +1161,32 @@ def test_poll_for_token_timeout_raises_actionable_message():
 # =============================================================================
 
 
-def _run_device_login_with_portal_inference_url(monkeypatch, portal_inference_url):
+def _run_device_login_with_portal_inference_url(monkeypatch, portal_inference_url, **kwargs):
     from hermes_cli import auth
 
     monkeypatch.delenv("NOUS_INFERENCE_BASE_URL", raising=False)
     monkeypatch.setattr(auth, "_request_device_code", lambda **kw: {
-        "verification_uri_complete": "https://portal.example/device?code=ABCD",
+        "verification_uri_complete": "https://portal.example/device?code=ABCD-1234",
         "user_code": "ABCD-1234", "device_code": "dev", "expires_in": 600, "interval": 5})
     monkeypatch.setattr(auth, "_poll_for_token", lambda **kw: {
         "access_token": "t", "scope": "inference:invoke", "expires_in": 3600,
         "inference_base_url": portal_inference_url})
     monkeypatch.setattr(auth, "refresh_nous_oauth_from_state", lambda state, **kw: state)
-    return auth._nous_device_code_login(open_browser=False, on_verification=lambda url, code: None)
+    return auth._nous_device_code_login(open_browser=False, **kwargs)
+
+
+def test_piped_device_login_uses_verification_callback(monkeypatch, capsys):
+    delivered = []
+    state = _run_device_login_with_portal_inference_url(
+        monkeypatch, "https://inference-api.nousresearch.com/v2/",
+        portal_base_url="https://portal.example/tenant", client_id="fixture-client",
+        inference_base_url="https://inference.example/v1",
+        on_verification=lambda url, code: delivered.append((url, code)))
+    assert delivered == [("https://portal.example/device?code=ABCD-1234", "ABCD-1234")]
+    assert state["access_token"] == "t"
+    output = capsys.readouterr()
+    assert "ABCD" not in output.out + output.err
+    assert "https://" not in output.out + output.err
 
 
 def test_device_login_refuses_portal_inference_url_outside_allowlist(monkeypatch):

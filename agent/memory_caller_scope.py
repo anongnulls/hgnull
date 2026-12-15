@@ -22,7 +22,6 @@ import threading
 import weakref
 from typing import Any, Callable, Optional
 
-from utils.safe_diagnostics import safe_detail
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +62,7 @@ def _explicit_caller_home() -> Optional[str]:
 
 
 def _refuse(label: str, reason: str, caller_home: Any, bound_home: Any, multiplexed: bool) -> None:
-    logger.warning("Memory %s refused (%s): %s; caller profile home %r, provider bound to %r, multiplexed=%s",
-                   safe_detail(label), CALLER_PROFILE_REFUSAL, safe_detail(reason), safe_detail(str(caller_home)), safe_detail(str(bound_home)), multiplexed)
+    logger.warning("Memory access refused (%s, multiplexed=%s)", CALLER_PROFILE_REFUSAL, multiplexed)
 
 
 def bound_scope(hermes_home: Any, agent_identity: Any = None) -> dict[str, Any]:

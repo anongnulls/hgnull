@@ -860,12 +860,12 @@ def _prompt_secret(
     key: str, label: str, url: str, default_val: str, *, reconfigure: bool, url_label: str, strip: bool = False,
 ) -> bool:
     """One env-var prompt; True unless the new-enable flow skipped the key.
-    Reconfigure mode shows the current value and re-prompts ("Enter to keep current"); the new-enable
+    Reconfigure mode shows configuration status and re-prompts ("Enter to keep current"); the new-enable
     flow prompts with ``default_val`` visible when one exists, else as a password, and ``strip`` decides
     whether whitespace is trimmed (and whitespace-only counts as skipped)."""
     existing = get_env_value(key) if reconfigure else ""
     if existing:
-        _print_info(f"  {key}: configured ({existing[:8]}...)")
+        _print_info(f"  {key}: configured")
     if url:
         _print_info(f"  {url_label}: {url}")
     if reconfigure:
@@ -1063,7 +1063,7 @@ def _configure_vision_provider_model(config: dict, vision_cfg: dict) -> None:
     vision_cfg.pop("base_url", None)
     vision_cfg.pop("api_key", None)
     save_config(config)
-    _print_success(f"  Vision set to {slug} / {model}")
+    _print_success("  Vision provider and model saved")
 
 
 def _configure_simple_requirements(ts_key: str, *, reconfigure: bool = False):

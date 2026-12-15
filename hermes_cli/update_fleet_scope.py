@@ -294,7 +294,7 @@ def describe_skipped_runtime(kind: str, name: str, home: str | None, *, checkout
         return f"  ↷ {name}: {kind} of another hgnull checkout ({checkout}) — left alone (not restarted)"
     if home is None:
         return f"  ↷ {name}: {kind} whose hgnull home could not be read — left alone (not restarted)"
-    return f"  ↷ {name}: {kind} of another hgnull home ({home}) — left alone (not restarted)"
+    return f"  ↷ {name}: {kind} of another hgnull home — left alone (not restarted)"
 
 
 def announce_skipped_runtime(kind: str, name: str, home: str | None, *, checkout: str | None = None) -> None:
@@ -305,7 +305,10 @@ def announce_skipped_runtime(kind: str, name: str, home: str | None, *, checkout
     that process) knows what the pause already announced. No open receipt: every call prints.
     """
     from hermes_cli import update_receipt
-    entry = [kind, name, checkout or home]
+    # The receipt crosses the update handoff. Keep the scope category, never
+    # a path from another process's environment.
+    scope = "other-checkout" if checkout is not None else "other-home" if home is not None else "unknown"
+    entry = [kind, name, scope]
     current = update_receipt._current.get()
     announced = list((current.data if current is not None else {}).get("runtimes_left_alone") or [])
     if entry in announced:

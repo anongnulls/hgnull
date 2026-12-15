@@ -14,7 +14,6 @@ import re
 import sys
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
-from utils.safe_diagnostics import safe_detail
 from hermes_cli.config_defaults import OPTIONAL_ENV_VARS
 
 # Display masks, legacy head/tail previews and public vendor labels followed by three stars.
@@ -122,10 +121,9 @@ def _is_mask_write_back(key: str, value: Any, stored: Iterable[Any]) -> bool:
 
 
 def _is_credential_env_name(key: str) -> bool:
-    from hermes_cli.config import OPTIONAL_ENV_VARS, _is_secret_config_key
+    from hermes_cli.config import _is_secret_config_key
 
-    meta = OPTIONAL_ENV_VARS.get(key.upper())
-    return _is_secret_config_key(key) or (isinstance(meta, dict) and meta.get("password") is True)
+    return _is_secret_config_key(key)
 
 
 def _stored_env_values(key: str) -> tuple[Any, ...]:
@@ -269,16 +267,9 @@ def _check_non_ascii_credential(key: str, value: str) -> str:
     if value.isascii():
         return value
 
-    bad_positions = [i for i, ch in enumerate(value) if ord(ch) > 127]
-    sanitized = value.encode("ascii", errors="ignore").decode("ascii")
-
     print(
-        f"\n  Warning: {safe_detail(key)} contains non-ASCII characters that will break API requests.\n"
-        f"  This usually happens when copy-pasting from a PDF, rich-text editor,\n"
-        f"  or web page that substitutes lookalike Unicode glyphs for ASCII letters.\n\n"
-        + "\n".join(f"  position {i}" for i in bad_positions[:5])
-        + ("\n  ... and more" if len(bad_positions) > 5 else "")
-        + "\n\n  The non-ASCII characters have been stripped automatically.\n"
+        "\n  Warning: The credential contains non-ASCII characters that will break API requests.\n"
+        "  The non-ASCII characters have been stripped automatically.\n"
         "  If authentication fails, re-copy the key from the provider's dashboard.\n",
         file=sys.stderr)
-    return sanitized
+    return value.encode("ascii", errors="ignore").decode("ascii")

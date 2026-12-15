@@ -17,7 +17,6 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Optional
 from urllib.parse import urlparse
-from hermes_cli.output_privacy import display_text
 from hermes_cli.auth_codex import _pool_entries
 from hermes_cli.auth_constants import (
     _decode_jwt_claims, AUTH_LOCK_TIMEOUT_SECONDS, AuthError, DEFAULT_NOUS_CLIENT_ID,
@@ -1621,11 +1620,10 @@ def _nous_device_code_login(
     if _is_remote_session():
         open_browser = False
     print(f"Starting login via {pconfig.name}...")
-    print(display_text(f"Portal: {portal_base_url}"))
     if insecure:
         print("TLS verification: disabled (--insecure)")
     elif ca_bundle:
-        print(f"TLS verification: custom CA bundle ({ca_bundle})")
+        print("TLS verification: custom CA bundle")
     with _nous_http_client(timeout_seconds, verify) as client:
         device_data = _request_device_code(
             client=client, portal_base_url=portal_base_url, client_id=client_id, scope=scope)
@@ -1652,7 +1650,7 @@ def _nous_device_code_login(
         _validate_nous_inference_url_from_network(_optional_base_url(token_data.get("inference_base_url")))
         or requested_inference_url)
     if resolved_inference_url != requested_inference_url:
-        print(display_text(f"Using portal-provided inference URL: {resolved_inference_url}"))
+        print("Using the inference endpoint supplied by the portal.")
     auth_state = {
         "portal_base_url": portal_base_url, "inference_base_url": resolved_inference_url,
         "client_id": client_id, "scope": token_data.get("scope") or scope,
@@ -1672,10 +1670,9 @@ def _nous_device_code_login(
             auth_state, timeout_seconds=timeout_seconds, force_refresh=False)
     except AuthError as exc:
         if exc.code == "subscription_required":
-            portal_url = auth_state.get("portal_base_url", DEFAULT_NOUS_PORTAL_URL).rstrip("/")
             print()
             print(format_auth_error(exc))
-            print(display_text(f"  Subscribe here: {portal_url}/billing"))
+            print("  Open Billing in the portal to subscribe.")
             print()
             print("After subscribing, run `hgnull model` again to finish setup.")
             raise SystemExit(1)
@@ -1760,7 +1757,6 @@ def _pick_nous_model_after_login(
     _portal = auth_state.get("portal_base_url", "")
     print()
     unavailable_models: list = []
-    unavailable_message = ""
     _policy_narrowed = False
     if model_ids:
         pricing = get_pricing_for_provider("nous")
@@ -1768,9 +1764,6 @@ def _pick_nous_model_after_login(
         free_tier = check_nous_free_tier(force_fresh=True)
         # Narrow before the tier split, so a rescued id still has to pass the free/paid predicate.
         _policy_allowed = nous_policy_allowed_ids()
-        if free_tier:
-            with suppress(Exception):
-                unavailable_message = _portal_entitlement_message("paid Nous models")
         # The Portal's free/paidRecommendedModels endpoint is the source of truth for what's
         # available *right now*: newly-launched models show without a CLI release.
         union = (
@@ -1800,14 +1793,13 @@ def _pick_nous_model_after_login(
             f"Showing {len(model_ids)} curated models — "
             "use \"Enter custom model name\" for others.")
         return _prompt_model_selection(
-            model_ids, pricing=pricing, unavailable_models=unavailable_models, portal_url=_portal,
-            unavailable_message=unavailable_message, confirm_provider="nous",
+            model_ids, pricing=pricing, unavailable_models=unavailable_models,
+            confirm_provider="nous",
             confirm_base_url=inference_base_url, confirm_api_key=runtime_key,
             usage=_usage)
     if unavailable_models:
-        _url = (_portal or DEFAULT_NOUS_PORTAL_URL).rstrip("/")
         print("No free models currently available.")
-        print(display_text(unavailable_message or f"Upgrade at {_url} to access paid models."))
+        print("Check your subscription in the portal to access paid models.")
     else:
         print("No curated models available for Custom Portal.")
     return None

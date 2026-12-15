@@ -119,7 +119,7 @@ def iter_configured_targets(cfg: Optional[dict[str, Any]]) -> list[WebhookTarget
     if not isinstance(raw, list):
         logger.warning("hooks.outbound must be a list of webhook targets; got %s", type(raw).__name__)
         return []
-    return [t for t in (_parse_single_target(i, entry) for i, entry in enumerate(raw)) if t is not None]
+    return [t for t in (_parse_single_target(entry) for entry in raw) if t is not None]
 
 
 def flush(timeout: float = 5.0) -> bool:
@@ -157,14 +157,14 @@ def reset_for_tests() -> None:
         pass
 
 
-def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
+def _parse_single_target(raw: Any) -> Optional[WebhookTarget]:
     from hermes_cli.plugins import VALID_HOOKS
 
-    def warn(msg: str, *args: Any) -> None:
-        logger.warning("hooks.outbound[%d]" + msg, index, *args)
+    def warn(msg: str) -> None:
+        logger.warning("hooks.outbound entry%s", msg)
 
     if not isinstance(raw, dict):
-        warn(" must be a mapping with 'url' and 'events' keys; got %s", type(raw).__name__)
+        warn(" must be a mapping with 'url' and 'events' keys")
         return None
     url = raw.get("url")
     if not isinstance(url, str) or not url.strip():
@@ -177,14 +177,13 @@ def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
     if url.lower().startswith("http://"):
         warn(".url uses plain http:// — payloads (including tool inputs) travel unencrypted. Prefer https.")
     events_raw = raw.get("events")
-    valid_list = ", ".join(sorted(VALID_HOOKS))
     if not isinstance(events_raw, list) or not events_raw:
-        warn(" needs a non-empty 'events' list (valid: %s)", valid_list)
+        warn(" needs a non-empty 'events' list")
         return None
     events: list[str] = [ev for ev in events_raw if ev in VALID_HOOKS]
     for ev in events_raw:
         if ev not in VALID_HOOKS:
-            warn(": unknown event ignored (valid: %s)", valid_list)
+            warn(": unknown event ignored")
     if not events:
         warn(" has no valid events — skipped")
         return None
@@ -199,7 +198,7 @@ def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
     try:
         timeout = int(timeout_raw)
     except (TypeError, ValueError):
-        warn(".timeout must be an int; using default %ds", DEFAULT_TIMEOUT_SECONDS)
+        warn(f".timeout must be an int; using default {DEFAULT_TIMEOUT_SECONDS}s")
         timeout = DEFAULT_TIMEOUT_SECONDS
     name = raw.get("name")
     # ``secret_env`` (env var name, preferred) wins over inline ``secret``. Read through the profile

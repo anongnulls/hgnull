@@ -310,11 +310,9 @@ def grant_user_access(path: str | Path, *, elevated: bool | None = None, repair_
         _warn_refused(exc)
         return False
     except Exception as exc:  # health: allow BLE001 -- pywintypes.error is not an OSError; never fail the mkdir
-        from utils.safe_diagnostics import safe_detail
-
         log.warning("Could not grant the current user access while elevated (%s). "
-                    "To repair, from an elevated prompt run: "
-                    'icacls "%s" /reset /t', type(exc).__name__, safe_detail(str(target)))
+                    "Check directory permissions with icacls before using /reset.",
+                    type(exc).__name__)
         return False
     if repair_children and children_owed:
         real = expected or os.path.realpath(target)

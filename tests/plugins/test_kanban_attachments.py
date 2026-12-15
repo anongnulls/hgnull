@@ -446,3 +446,47 @@ def test_cancelled_upload_preserves_replacement(kanban_home):
             dest.write_bytes(b"replacement")
             raise RuntimeError("cancelled")
     assert (directory / "item").read_bytes() == b"replacement"
+
+
+@pytest.mark.platforms("posix")
+def test_board_workdir_refuses_sibling_prefix_and_linked_escape(client, tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace-private"
+    sibling.mkdir()
+    (root / "escape").symlink_to(sibling, target_is_directory=True)
+    (sibling / "back").symlink_to(root, target_is_directory=True)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    endpoint = "/api/plugins/kanban/boards"
+    for bad in (sibling, root / "escape", sibling / "back"):
+        assert client.post(endpoint, json={"slug": "one", "default_workdir": str(bad)}).status_code == 403
+    assert not kb.board_exists("one")
+    local = root / "checkout"
+    local.mkdir()
+    assert client.post(endpoint, json={"slug": "one", "default_workdir": str(local)}).status_code == 200
+    assert kb.read_board_metadata("one")["default_workdir"] == str(local.resolve())
+
+
+@pytest.mark.platforms("posix")
+def test_auto_description_uses_only_installed_profiles(client, tmp_path, monkeypatch):
+    from hermes_cli import profiles, profile_describer
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    monkeypatch.setattr(profiles, "_get_profiles_root", lambda: root)
+    local = root / "local"
+    local.mkdir()
+    (local / "config.yaml").write_text("{}")
+    (root / "alias").symlink_to(local, target_is_directory=True)
+    seen = []
+
+    def describe(name, *, overwrite):
+        seen.append((name, overwrite))
+        return profile_describer.DescribeOutcome(name, False, "no model")
+
+    monkeypatch.setattr(profile_describer, "describe_profile", describe)
+    for name in ("missing", "alias", "Local"):
+        response = client.post(f"/api/plugins/kanban/profiles/{name}/describe-auto", json={"overwrite": True})
+        assert response.status_code == 200
+        assert response.json()["ok"] is False
+    assert seen == [("local", True)]

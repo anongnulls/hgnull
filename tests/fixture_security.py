@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 from urllib.parse import urlsplit
+from uuid import UUID
 
 
 def https_host(url: str, host: str) -> bool:
@@ -34,3 +35,25 @@ def write_fixture(path: Path | str, text: str) -> None:
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def owner_fixture_request(frame: dict, session: str, text: str) -> dict:
+    """Accept only the two RPCs the local prompt-forwarding fixtures expect."""
+    if not isinstance(frame, dict) or type(frame.get("id")) is not int:
+        raise ValueError("invalid fixture request")
+    expected = {"jsonrpc": "2.0", "id": int(frame["id"])}
+    if frame.get("method") == "session.resume":
+        expected.update(method="session.resume", params={"session_id": session, "omit_messages": True})
+    elif frame.get("method") == "prompt.submit":
+        params = frame.get("params")
+        submission = params.get("submission_id") if isinstance(params, dict) else None
+        if not isinstance(submission, str) or not re.fullmatch(r"desktop-forward-[0-9a-f]{32}", submission):
+            raise ValueError("invalid submission id")
+        request_id = "desktop-forward-" + UUID(submission.removeprefix("desktop-forward-")).hex
+        expected.update(method="prompt.submit", params={"session_id": session, "text": text,
+                                                        "submission_id": request_id})
+    else:
+        raise ValueError("unexpected fixture method")
+    if frame != expected:
+        raise ValueError("unexpected fixture request")
+    return expected

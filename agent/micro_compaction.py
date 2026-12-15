@@ -6,12 +6,11 @@ breaks the provider prompt cache.
 """
 from __future__ import annotations
 
-import json
 import logging
 import time
 from typing import Any, Dict, List, Optional
 
-from agent.compaction_events import publish_micro
+from agent.compaction_events import compaction_log_record, publish_micro
 from agent.context_compressor_telemetry import _safe_int
 from agent.conversation_compression_scaffolding import is_user_role_scaffolding
 from session_rules.turns import _content_text_for_contains, record_absorbed_message
@@ -414,10 +413,10 @@ class MicroCompactionMixin:
                 "threshold_tokens": _safe_int(threshold), "context_limit": _safe_int(self._resolved_context_length),
                 "occupancy_pct": occupancy, "main_model": self.model or "", "aux_model": self.summary_model or "",
             }
-            logger.info("micro compaction telemetry: %s", json.dumps(payload, sort_keys=True, separators=(",", ":")))
+            logger.info("micro compaction telemetry: %s", compaction_log_record(payload, micro=True))
             publish_micro(payload, turn_session_id=turn_session_id)
         except Exception as exc:
-            logger.debug("failed to emit micro-compaction telemetry: %s", exc)
+            logger.debug("failed to emit micro-compaction telemetry: %s", type(exc).__name__)
 
     def _micro_start_watermark(self, held: list[dict[str, Any]]) -> tuple[Optional[str], Optional[int]]:
         """``(skip_outcome, watermark)`` taken before a pass's slow step; *skip_outcome* is the telemetry

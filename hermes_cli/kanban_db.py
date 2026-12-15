@@ -21,6 +21,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import string
 import subprocess
 import sys
 import logging
@@ -373,20 +374,20 @@ def scoped_current_board(slug: str):
 
 # Slug = directory name: strict enough to stop traversal / separators, loose
 # enough for kebab-case. Display names (spaces, emoji) live in board.json.
-_BOARD_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9\-_]{0,63}$")
+_BOARD_SLUG_CHARS = {c: c.lower() for c in string.ascii_letters + string.digits + "-_"}
 
 
 def _normalize_board_slug(slug: Optional[str]) -> Optional[str]:
-    """Lowercase + strip a slug; validate; return ``None`` for empty."""
-    s = str(slug).strip().lower() if slug is not None else ""
+    """Build the directory name only from the board alphabet, before Unicode case folding."""
+    s = str(slug).strip() if slug is not None else ""
     if not s:
         return None
-    if not _BOARD_SLUG_RE.fullmatch(s):
-        raise ValueError(
-            f"invalid board slug {slug!r}: must be 1-64 chars, lowercase "
-            f"alphanumerics / hyphens / underscores, not starting with '-' or '_'"
-        )
-    return os.path.basename(s)
+    if len(s) <= 64 and s[0] not in "-_" and all(c in _BOARD_SLUG_CHARS for c in s):
+        return "".join(_BOARD_SLUG_CHARS[c] for c in s)
+    raise ValueError(
+        f"invalid board slug {slug!r}: must be 1-64 chars, ASCII "
+        f"alphanumerics / hyphens / underscores, not starting with '-' or '_'"
+    )
 
 
 def _slug_or_default(board: Optional[str]) -> str:

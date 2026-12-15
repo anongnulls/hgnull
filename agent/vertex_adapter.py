@@ -13,7 +13,6 @@ import os
 import time
 from typing import Any, Optional, Tuple
 
-from utils.safe_diagnostics import safe_detail
 
 from agent.credential_source import VERTEX_OAUTH, tag_credential_source
 from agent.secret_scope import get_secret as _get_secret, is_multiplex_active
@@ -199,7 +198,7 @@ def get_vertex_credentials(credentials_path: Optional[str] = None) -> tuple[Opti
         # up — it may have been added after startup. Keyed on this attempt being ADC.
         sa_path = None if resolved_path else _resolve_credentials_path(credentials_path)
         if sa_path:
-            logger.info("ADC failed, retrying with service account: %s", safe_detail(str(sa_path)))
+            logger.info("ADC failed, retrying with the configured service account")
             return get_vertex_credentials(sa_path)
         return None, None
 

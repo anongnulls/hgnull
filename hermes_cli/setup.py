@@ -480,9 +480,9 @@ def setup_agent_settings(config: dict):
     elif mode.lower() in {"off", "new", "all", "verbose", "log"}:
         config.setdefault("display", {})["tool_progress"] = mode.lower()
         save_config(config)
-        print_success(f"Tool progress set to: {mode.lower()}")
+        print_success("Tool progress mode saved")
     else:
-        print_warning(f"Unknown mode '{mode}', keeping '{current_mode or 'per-platform defaults'}'")
+        print_warning("Unknown mode. Keeping the current tool progress settings.")
 
     # ── Context Compression ──
     print_header("Context Compression")

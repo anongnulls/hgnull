@@ -187,24 +187,32 @@ def _fallback_profile_dicts(profiles_mod) -> list[dict[str, Any]]:
 
 
 def checked_profile_id(name: str) -> str:
-    """Reject separators, control characters and trailing newlines before any profile lookup."""
-    from hermes_constants import PROFILE_ID_RE
-    if not PROFILE_ID_RE.fullmatch(name):
-        raise HTTPException(400, "Invalid profile name")
-    return name
+    """Return a live, registered profile id suitable for filesystem and argv use."""
+    from hermes_cli import profiles as profiles_mod
+    try:
+        profiles_mod.validate_profile_name(name)
+        registered = profiles_mod.registered_profile_id(name)
+        if registered == "default":
+            return "default"
+        # A local alias can point at a sibling profile. Never follow it outside
+        # the profile root, into a nested directory or to an abandoned home.
+        root = profiles_mod._get_profiles_root().resolve(strict=True)
+        target = (root / registered).resolve(strict=True)
+        if target.parent == root and target.name != "default":
+            profiles_mod.validate_profile_name(target.name)
+            if profiles_mod.named_profile_is_live(target) and profiles_mod.profile_exists(registered):
+                return registered
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except (OSError, RuntimeError):
+        pass
+    raise HTTPException(status_code=404, detail="Profile does not exist.")
 
 
 def _resolve_profile_dir(name: str) -> Path:
-    """Validate ``name`` and resolve to its directory or raise an HTTPException."""
+    """Validate a named target before resolving its home."""
     from hermes_cli import profiles as profiles_mod
-    name = checked_profile_id(name)
-    try:
-        profiles_mod.validate_profile_name(name)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if not profiles_mod.profile_exists(name):
-        raise HTTPException(status_code=404, detail=f"Profile '{name}' does not exist.")
-    return profiles_mod.get_profile_dir(name)
+    return profiles_mod.get_profile_dir(checked_profile_id(name))
 
 
 # Skills & Tools endpoints accept an optional ``profile`` query param so the dashboard can
@@ -384,9 +392,7 @@ def _profile_cli_args(profile: Optional[str]) -> list[str]:
     requested = (profile or "").strip()
     if not requested or requested.lower() == "current":
         return []
-    from hermes_cli import profiles as profiles_mod
-    _resolve_profile_dir(requested)
-    return ["-p", profiles_mod.normalize_profile_name(requested)]
+    return ["-p", checked_profile_id(requested)]
 
 
 def _hub_action_name(verb: str, key: str, profile: Optional[str] = None) -> str:

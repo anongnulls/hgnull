@@ -15,7 +15,7 @@ def test_oauth_config_comparison_is_local_and_tracks_changes(monkeypatch):
     first = _config_fingerprint({"scope": "read", "client_secret": "fixture-value"})
     assert first == _config_fingerprint({"client_secret": "fixture-value", "scope": "read"})
     assert first != _config_fingerprint({"client_secret": "another-value", "scope": "read"})
-    monkeypatch.setattr("tools.mcp.auth.coordinator._CONFIG_KEY", bytes(32))
+    monkeypatch.setattr("agent.fingerprints._PROCESS_KEY", bytes(32))
     assert first != _config_fingerprint({"scope": "read", "client_secret": "fixture-value"})
 
 
@@ -91,18 +91,15 @@ def test_search_tokens_preserve_semantics_on_long_inputs():
     assert not version.search("ripgrep 14.2.0-" + "--." * 5000 + "!")
 
 
-def test_credential_helper_rejects_regular_output_files(tmp_path):
-    import subprocess
-    import sys
-
-    script = Path("skills/software-development/github/scripts/git-credential-token.py")
-    source = tmp_path / "input"
-    source.write_text("https://example:fixture-value@github.com\n")
-    output = tmp_path / "output"
-    with output.open("wb") as target:
-        result = subprocess.run([sys.executable, str(script), str(source)], stdout=target, stderr=subprocess.PIPE)
-    assert result.returncode != 0
-    assert output.read_bytes() == result.stderr == b""
+def test_github_skill_does_not_read_or_expose_plaintext_credentials():
+    skill = Path(__file__).resolve().parents[2] / "skills/software-development/github"
+    assert not (skill / "scripts/git-credential-token.py").exists()
+    for path in [skill / "scripts/gh-env.sh", *skill.rglob("*.md")]:
+        text = path.read_text()
+        assert "git-credential-token.py" not in text
+        assert ".git-credentials" not in text
+        assert "$GITHUB_TOKEN" not in text
+        assert "gh auth token" not in text
 
 
 def test_private_cache_overwrite_does_not_follow_final_symlink(tmp_path, monkeypatch):

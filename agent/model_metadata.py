@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from agent.diagnostics import endpoint_label
-from utils.safe_diagnostics import safe_detail
 
 import hermes_yaml as yaml
 
@@ -123,7 +121,10 @@ def _note_endpoint_blackholed(base_url: str) -> None:
     key = _endpoint_host_key(base_url)
     if key is not None:
         _endpoint_blackhole_cache[key] = time.monotonic()
-        logger.debug("Endpoint %s timed out connecting — skipping further probes for %.0fs", endpoint_label(key), _ENDPOINT_BLACKHOLE_TTL_SECONDS)
+        logger.debug(
+            "Endpoint connection timed out. Skipping further probes for %.0fs",
+            _ENDPOINT_BLACKHOLE_TTL_SECONDS,
+        )
 
 
 def _endpoint_blackholed(base_url: str) -> bool:
@@ -1027,7 +1028,7 @@ def fetch_endpoint_model_metadata(base_url: str, api_key: object = "", force_ref
             last_error = exc
             _note_if_connect_timeout(exc, normalized)
     if last_error:
-        logger.debug("Failed to fetch model metadata from %s/models: %s", endpoint_label(normalized), type(last_error).__name__)
+        logger.debug("Failed to fetch the model catalog (%s)", type(last_error).__name__)
     return _remember_endpoint_models(memo_key, {})
 
 
@@ -1085,7 +1086,7 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     """Persist a discovered context length under ``model@base_url`` (same model, different providers, different limits)."""
     # 0/negative is always a bug and would make get_model_context_length() return 0 (`0 is not None`).
     if length <= 0:
-        logger.warning("Refusing to cache non-positive context length %s -> %s tokens", safe_detail(model), length)
+        logger.warning("Refusing to cache a non-positive context length (%d tokens)", length)
         return
     key = _context_cache_key(model, base_url)
     document = _load_context_cache_document()
@@ -1104,7 +1105,7 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     cache[key] = length
     try:
         _write_context_cache(cache, confirmed)
-        logger.info("Cached context length %s -> %s tokens", safe_detail(key.partition("@")[0]), f"{length:,}")
+        logger.info("Cached context length of %s tokens", f"{length:,}")
     except Exception as e:
         logger.debug("Failed to save context length cache: %s", e)
 
@@ -2013,10 +2014,10 @@ def _resolve_custom_codex_route_context_length(model: str, base_url: str, api_ke
         _fetch_codex_oauth_context_lengths_with_source(api_key, base_url)
         cap = _cached_codex_catalog_max(api_key, base_url, _bare_codex_slug(strip_codex_context_variant_suffix(model)))
         if cap and cap < ctx:
-            logger.info("Route catalog at %s caps %r at max_context_window %s", endpoint_label(base_url), safe_detail(model), f"{cap:,}")
+            logger.info("Route catalog limits max_context_window to %s tokens", f"{cap:,}")
             ctx = cap
     if ctx:
-        logger.info("Using Codex OAuth context length %s for model %r (codex_responses route at %s)", f"{ctx:,}", safe_detail(model), endpoint_label(base_url))
+        logger.info("Using Codex OAuth context length of %s tokens for the Responses route", f"{ctx:,}")
         return ctx
     return _resolve_custom_endpoint_context_length(model, base_url, api_key, provider)
 

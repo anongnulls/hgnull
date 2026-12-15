@@ -1419,7 +1419,8 @@ def test_a_gateway_unit_of_another_home_is_refused_before_any_change(home, capsy
 
     assert engine.cmd_apply(host, _args(dry_run=dry_run)) == engine.EXIT_BLOCKED
 
-    assert "belongs to another Hermes home (it runs HGNULL_HOME=/srv/team/profiles/work)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "belongs to another hgnull home" in out and host.foreign_home not in out
     _nothing_applied(host, home, before)
 
 

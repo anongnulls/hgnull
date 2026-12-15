@@ -5,7 +5,6 @@ Handles: hgnull gateway [run|start|stop|restart|status|install|uninstall|setup]
 
 import asyncio
 import contextlib
-from hermes_cli.output_privacy import display_text
 from hermes_cli.cli_output import line_input
 from hermes_cli.gateway_host_record import _discard_dead_host_record, _forget_host_gateway_probe
 import json
@@ -1610,7 +1609,8 @@ def kill_gateway_processes(force: bool = False, exclude_pids: set | None = None,
         from hermes_cli.update_fleet_scope import partition_gateway_pids_by_scope
         pids, foreign = partition_gateway_pids_by_scope(pids)
         for pid, home in foreign:
-            print(display_text(f"↷ PID {pid}: gateway of {'another hgnull home (' + home + ')' if home else 'an unreadable home'} — left alone"))
+            ownership = "another hgnull home" if home else "an unreadable home"
+            print(f"↷ PID {pid}: gateway of {ownership} — left alone")
     for pid in pids:
         try:
             expected_start_time = None

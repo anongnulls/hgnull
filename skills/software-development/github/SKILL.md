@@ -31,15 +31,15 @@ starting that workflow, the body below only routes.
 | Review someone's PR: diffs, inline comments, verdict | `references/code-review.md` |
 | Clone/create/fork repos, remotes, releases | `references/repo-management.md` |
 
-Supporting assets: `scripts/gh-env.sh` + `scripts/git-credential-token.py`
-(auth helpers), `templates/` (PR bodies, bug report, feature request),
+Supporting assets: `scripts/gh-env.sh` (authentication check), `templates/` (PR bodies, bug report, feature request),
 `references/ci-troubleshooting.md`, `references/conventional-commits.md`,
 `references/github-api-cheatsheet.md`, `references/review-output-template.md`.
 
 ## Core discipline (applies to every workflow)
 
-- Preflight once per session: `gh auth status` — if it fails, go to
-  `references/auth.md` before anything else.
+- Source `scripts/gh-env.sh` once per session. Stop on failure and follow
+  `references/auth.md`. The curl fallback requires curl 8.3+ and a preconfigured
+  `GITHUB_TOKEN` in the environment. Never inspect or copy credential files.
 - Prefer `gh` over raw REST; drop to `gh api` only for endpoints the
   porcelain lacks (the cheatsheet lists them).
 - Never report CI green without checking `gh pr checks` yourself; never

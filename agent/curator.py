@@ -898,8 +898,7 @@ def _llm_meta(summary: str, error: Optional[str] = None) -> dict[str, Any]:
 def _notify(on_summary: Optional[Callable[[str], None]], message: str) -> None:
     if on_summary:
         with contextlib.suppress(Exception):
-            from agent.redact import redact_for_egress
-            on_summary(redact_for_egress(message, urls=True))
+            on_summary(message)
 
 
 def _safe_curated_report() -> list[dict[str, Any]]:
@@ -967,7 +966,7 @@ def run_curator_review(
             try:
                 snap = curator_backup.snapshot_skills(reason="pre-curator-run")
                 if snap is not None:
-                    _notify(on_summary, f"curator: snapshot created ({snap.name})")
+                    _notify(on_summary, "curator: snapshot created")
             except Exception as e:
                 logger.debug("Curator pre-run snapshot failed: %s", e, exc_info=True)
         else:
@@ -1013,7 +1012,9 @@ def run_curator_review(
             logger.debug("Curator report write failed: %s", e, exc_info=True)
         save_state(state2)
         _record_run_metric(trigger, dry_run, counts, before_report, after_report, llm_meta, hermes_home)
-        _notify(on_summary, f"curator: {final_summary}")
+        # Summary callbacks may be loggers. Keep model prose and skill names in the report.
+        status = "skipped" if not consolidate else "failed" if llm_meta.get("error") else "finished"
+        _notify(on_summary, f"curator: {prefix}{auto_summary}, consolidation {status}")
         _notify_post_curator_run(report_path, dry_run)
 
     if synchronous:

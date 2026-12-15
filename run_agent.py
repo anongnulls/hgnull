@@ -1604,14 +1604,14 @@ def main(
             save_trajectories=save_trajectories, verbose_logging=verbose, log_prefix_chars=log_prefix_chars,
         )
     except RuntimeError as e:
-        print(f"❌ Failed to initialize agent: {e}")
+        print(f"❌ Failed to initialize agent ({type(e).__name__})")
         return
 
     user_query = query if query is not None else ("Tell me about the latest developments in Python 3.13 and what new features "
                                                   "developers should know about. Please search for current information and try it out.")
     from agent.redact import redact_for_egress
 
-    print(f"\n📝 User Query: {redact_for_egress(user_query, urls=True)}")
+    print("\n📝 Processing query")
     print("\n" + "=" * 50)
 
     result = agent.run_conversation(user_query)

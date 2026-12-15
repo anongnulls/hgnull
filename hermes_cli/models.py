@@ -27,7 +27,6 @@ from typing import Any, Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import TypeGuard
 
-from utils.safe_diagnostics import safe_detail
 from agent.proxy_bypass import is_loopback_host
 from agent.bedrock_service_tiers import BEDROCK_ULTRAFAST_ROUTES, bedrock_fast_mode_overrides
 from hermes_cli.route_identity import normalize_route_base_url
@@ -1541,8 +1540,8 @@ def _profile_live_catalog(normalized: str) -> Optional[list[str]]:
     if profile.auth_type == "external_process":
         try:
             live = profile.fetch_models()
-        except Exception as exc:  # a failed subprocess launch degrades to the curated list, like api_key below
-            logger.debug("external_process catalog fetch failed for %s: %s", safe_detail(normalized), type(exc).__name__)
+        except Exception:  # a failed subprocess launch degrades to the curated list, like api_key below
+            logger.debug("External process model catalog fetch failed")
             live = None
         # Same merge as setup (`_model_flow_plugin_provider`) so /model, the Desktop picker and
         # `hermes model` offer one list: live ids plus any pinned id the probe omitted.

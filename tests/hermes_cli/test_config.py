@@ -173,8 +173,9 @@ class TestLoadConfigParseFailure:
             assert baks[0].read_text() == broken
             # Original config.yaml is left untouched (not reset to clean state)
             assert (tmp_path / "config.yaml").read_text() == broken
-            # User is told where the backup landed
-            assert str(baks[0]) in err
+            # Locate the backup relative to this profile, without exposing its path.
+            assert "backups/config/" in err
+            assert str(tmp_path) not in err
 
 
 

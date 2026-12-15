@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Literal, Optional, Tuple, overload
 from urllib.parse import urlparse
 
-from utils.safe_diagnostics import safe_detail
 from agent.auxiliary_unavailable import no_provider_message_for_profile
 from hermes_constants import OPENROUTER_BASE_URL, display_hermes_home, hermes_home_key, mkdir_under_hermes_home, secure_parent_dir
 from agent.credential_persistence import sanitize_borrowed_credential_payload
@@ -339,11 +338,16 @@ def _usable_declared_secret(provider_id: str, value: Any, source: str) -> Option
         return None
     prefixes = KNOWN_PROVIDER_KEY_PREFIXES.get(provider_id)
     if prefixes and not _matches_key_prefix(provider_id, val):
+        # Both the provider id and the name of a custom key variable can be
+        # user supplied. Only echo built-in source names from the allowlist.
+        origin = {
+            "OPENROUTER_API_KEY": "OPENROUTER_API_KEY",
+            "OPENAI_API_KEY": "OPENAI_API_KEY",
+        }.get(source, "the credential pool entry" if source.startswith("credential_pool:") else "the configured key")
         logger.warning(
-            "Ignoring %s for provider %r: value does not match the expected key "
-            "prefix (%s). Falling back to the next credential source. Fix or "
-            "remove the malformed key to silence this warning.",
-            safe_detail(source), safe_detail(provider_id), " or ".join(prefixes))
+            "Ignoring %s: value does not match the expected key prefix. "
+            "Falling back to the next credential source. Fix or remove the malformed key.",
+            origin)
         return None
     return val
 
@@ -1339,7 +1343,7 @@ def is_provider_explicitly_configured(provider_id: str) -> bool:
         except Exception as exc:
             if not best_effort:
                 raise
-            logger.debug("explicit-config check %s failed for %s: %s", check.__name__, safe_detail(provider_id), type(exc).__name__)
+            logger.debug("Explicit provider configuration check %s failed: %s", check.__name__, type(exc).__name__)
     return False
 
 
@@ -1585,11 +1589,8 @@ def _env_key_auto_detected(
                         # An exported API key now wins over a logged-in OAuth provider (the #29285 fix).
                         # Surface that so a user who deliberately uses OAuth but has a stale key in
                         # ~/.hermes/.env isn't silently switched without knowing why.
-                        "Provider resolved to %r via %s, preempting your "
-                        "logged-in OAuth provider %r. If you meant to use the "
-                        "OAuth login, unset %s or set `model.provider` "
-                        "explicitly.",
-                        safe_detail(pid), safe_detail(env_var), safe_detail(oauth_active), safe_detail(env_var))
+                        "An exported API key is overriding your logged-in OAuth provider. "
+                        "To use OAuth, unset the API key or set `model.provider` explicitly.")
                 return pid
     return None
 
@@ -1653,10 +1654,9 @@ def resolve_provider(
     if _oauth_active:
         if isinstance(_model_cfg, dict) and _model_cfg and not _model_cfg.get("provider"):
             logger.warning(
-                "Provider resolved to logged-in OAuth provider %r because "
+                "Using the logged-in OAuth provider because "
                 "config.yaml `model` has no `provider` key. If you meant a "
-                "different provider, set `model.provider` explicitly.",
-                safe_detail(_oauth_active))
+                "different provider, set `model.provider` explicitly.")
         return _oauth_active
 
     # Nous free tier, when this guest claimed the welcome trial and this is the desktop's local

@@ -17,6 +17,7 @@ from gateway.session_controls import AuthorityConnection
 from gateway.session_settlement_recovery import commit_and_publish
 from hermes_cli import gateway_client
 from persistence_assembly import open_persistence, profile_scope
+from tests.fixture_security import owner_fixture_request
 from tests.fixtures.storage_seed import seed_session, seed_messages
 from tui_gateway import owner_forward
 
@@ -77,7 +78,7 @@ async def test_long_history_forward_admits_once_and_relays_completion(tmp_path, 
         pump = asyncio.create_task(transport.pump())
         try:
             async for raw in ws:
-                request = json.loads(raw)
+                request = owner_fixture_request(json.loads(raw), key, "my question")
                 reply = await conn.dispatch(request)
                 if request["method"] == "session.resume":
                     resumes.append(reply)

@@ -49,7 +49,9 @@ async def _git_op(fn, *args):
 
 
 def _git_path(path: str) -> str:
-    return str(_fs_path(path))
+    target = _fs_path(path)
+    _hosted_fs_read_guard(target)
+    return str(target)
 
 
 @router.get("/api/git/status")
@@ -182,11 +184,18 @@ def _diff_target(file: str, cwd: str, request: Request) -> str:
     resolves symlinks, so an in-repo link to a file outside the repository is refused too, and a
     credential store relocated into the repository (``~/.ssh -> <repo>/keys``) is refused by where
     it resolves, not only by name."""
+    root = Path(_web_git.repo_root(cwd) or cwd).resolve()
+    # Diff paths can climb from a package directory to a sibling inside
+    # the repository. Interpret such requests relative to the checkout.
+    if ".." in Path(file).parts and not Path(file).anchor and not file.lower().startswith("file:"):
+        if not _within(Path(cwd), root):
+            raise HTTPException(status_code=403, detail="Path is outside the repository")
+        file = str(Path(cwd).relative_to(root) / file)
+        cwd = str(root)
     target = _fs_path(file, cwd=cwd)
     _hosted_fs_read_guard(target, request)
     if _is_local_sensitive_path(target):
         raise HTTPException(status_code=403, detail="Access to sensitive files is not allowed")
-    root = Path(_web_git.repo_root(cwd) or cwd).resolve()
     if not _within(target, root):
         raise HTTPException(status_code=403, detail="Path is outside the repository")
     return str(target)

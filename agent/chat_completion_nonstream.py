@@ -1,6 +1,5 @@
 """Request-local worker lifecycle, watchdog polling, and wait status."""
 
-from utils.safe_diagnostics import safe_detail
 from agent import chat_completion_helpers as h
 from agent import chat_completion_wait_notice as wn
 
@@ -82,9 +81,10 @@ class _NonStreamRequest:
             # (a watchdog discarded output the provider already sent — what an
             # operator debugging a truncated reply needs); cancellation at debug.
             if self.codex_retired:
-                h.logger.info("Codex worker caught %s after request retirement — "
-                    "discarding the stale partial instead of surfacing it as a completed response. %s",
-                    type(e).__name__, safe_detail(self.agent._client_log_context()))
+                h.logger.info(
+                    "Codex worker caught %s after request retirement. Discarding stale partial response.",
+                    type(e).__name__,
+                )
                 return
             if self.cancelled:
                 h.logger.debug("Non-streaming worker caught %s after request "

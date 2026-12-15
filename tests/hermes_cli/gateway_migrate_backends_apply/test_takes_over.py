@@ -180,8 +180,8 @@ def test_the_legacy_units_own_gateway_is_replaced_not_reported_as_outside_its_se
 
 @pytest.mark.parametrize(("unit", "env", "expected"), [
     ({"system": True}, ({}, None), "legacy system-wide gateway unit"),
-    ({}, ({"HGNULL_HOME": "/srv/other"}, None), "it serves another Hermes home (/srv/other)"),
-    ({}, ({}, "an EnvironmentFile cannot be read"), "which Hermes home it serves cannot be told"),
+    ({}, ({"HGNULL_HOME": "/srv/other"}, None), "it serves another hgnull home"),
+    ({}, ({}, "an EnvironmentFile cannot be read"), "which hgnull home it serves cannot be told"),
 ])
 def test_a_legacy_unit_it_cannot_replace_blocks(home, tmp_path, capsys, unit, env, expected):
     host, _ = _legacy_host(home, tmp_path, **unit)
@@ -191,7 +191,8 @@ def test_a_legacy_unit_it_cannot_replace_blocks(home, tmp_path, capsys, unit, en
 
     assert engine.cmd_apply(host, _args()) == engine.EXIT_BLOCKED
 
-    assert expected in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert expected in out and "/srv/other" not in out
     _nothing_applied(host, home, before)
 
 

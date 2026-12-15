@@ -16,8 +16,6 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from utils.safe_diagnostics import safe_detail
-
 logger = logging.getLogger(__name__)
 
 BACKUPS_SUBDIR = Path("backups") / "config"
@@ -84,7 +82,7 @@ def backup_config(config_path: Path, reason: str, *, keep: int = DEFAULT_KEEP) -
         _prune_backups([dest, *existing], reason, keep)
         return dest
     except OSError as exc:
-        logger.warning("Could not back up %s (%s): %s", safe_detail(str(config_path)), safe_detail(reason), type(exc).__name__)
+        logger.warning("Could not back up config.yaml (%s)", type(exc).__name__)
         return None
 
 

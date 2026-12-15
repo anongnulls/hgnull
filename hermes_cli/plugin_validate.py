@@ -191,15 +191,31 @@ def _check_requires_env(report: ValidationReport, manifest: dict) -> None:
 def _check_oauth(report: ValidationReport, manifest: dict, plugin_dir: Path) -> None:
     """``oauth:`` clients (hermes_cli.plugin_oauth): shape, https and declared variables fail admission; a
     host outside the IdP's domains and plugin code that names a token URL are reviewer warnings."""
-    from hermes_cli.plugin_oauth import oauth_admission_problems, oauth_admission_warnings
+    from hermes_cli.plugin_oauth import (
+        OAUTH_CODE_WARNING, OAUTH_HOST_WARNING, OAuthClient, oauth_admission_problems, oauth_admission_warnings,
+    )
 
     if manifest.get("oauth") in (None, []):
         report.add("oauth", True, "not declared")
         return
     problems = oauth_admission_problems(manifest, plugin_dir)
-    report.add("oauth", not problems, "; ".join(problems) or "clients valid")
-    for warning in oauth_admission_warnings(manifest, plugin_dir):
-        report.warn(warning)
+    # CLI JSON and terminal reports may end up in CI logs. Include only known
+    # schema fields and instructions, never values or provider-supplied text.
+    if problems:
+        fields = [key for key in OAuthClient.__dataclass_fields__ if any(f".{key}:" in p for p in problems)]
+        detail = "Invalid OAuth configuration" + (" for " + ", ".join(fields) if fields else "")
+        for hint in ("must be a list", "must be a mapping", "must use https", "duplicate id",
+                     "reserved sign-in provider", "reserved variable", "must be declared under requires_env or optional_env",
+                     "must be an UPPER_SNAKE environment variable name", "a plugin named 'custom' cannot declare oauth"):
+            if any(hint in p for p in problems):
+                detail += ". " + hint
+        report.add("oauth", False, detail)
+    else:
+        report.add("oauth", True, "clients valid")
+    warnings = oauth_admission_warnings(manifest, plugin_dir)
+    for label in (OAUTH_HOST_WARNING, OAUTH_CODE_WARNING):
+        if label in warnings:
+            report.warn(label)
 
 
 # ─── Capability probe (subprocess-isolated) ──────────────────────────────────

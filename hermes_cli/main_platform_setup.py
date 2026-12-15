@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 
-from hermes_cli.output_privacy import display_text
 from hermes_cli.cli_output import line_input
 from hermes_cli.model_setup_flows_common import _say
 
@@ -67,11 +66,19 @@ def _whatsapp_choose_mode(get_env_value, save_env_value):
     return "self-chat"
 
 
+def _report_whatsapp_allowlist(users: str) -> None:
+    """Make unrestricted access visible without echoing personal phone numbers."""
+    if any(entry.strip() == "*" for entry in users.split(",")):
+        print("  ⚠ Allowed users: anyone")
+    else:
+        print("  ✓ Allowed users: configured")
+
+
 def _whatsapp_allowed_users(wa_mode: str, get_env_value, save_env_value) -> None:
     """Step 3 of ``hgnull whatsapp``: show / set WHATSAPP_ALLOWED_USERS."""
     current_users = get_env_value("WHATSAPP_ALLOWED_USERS") or ""
     if current_users:
-        print(display_text(f"✓ Allowed users: {current_users}"))
+        _report_whatsapp_allowlist(current_users)
         if not _yes_no("\n  Update allowed users? [y/N] "):
             return
         if wa_mode == "bot":
@@ -80,7 +87,7 @@ def _whatsapp_allowed_users(wa_mode: str, get_env_value, save_env_value) -> None
             phone = line_input("  Your phone number (e.g. 15551234567): ").strip()
         if phone:
             save_env_value("WHATSAPP_ALLOWED_USERS", phone.replace(" ", ""))
-            print(f"  ✓ Updated to: {phone}")
+            _report_whatsapp_allowlist(phone)
         return
     print()
     if wa_mode == "bot":
@@ -90,7 +97,7 @@ def _whatsapp_allowed_users(wa_mode: str, get_env_value, save_env_value) -> None
         phone = line_input("  Your phone number (e.g. 15551234567): ").strip()
     if phone:
         save_env_value("WHATSAPP_ALLOWED_USERS", phone.replace(" ", ""))
-        print(f"  ✓ Allowed users set: {phone}")
+        _report_whatsapp_allowlist(phone)
     else:
         print("  ⚠ No allowlist — the agent will respond to ALL incoming messages")
 

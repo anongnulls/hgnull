@@ -1809,8 +1809,8 @@ def run_kanban_goal_loop(
     def _block(message: str) -> None:
         try:
             block_fn(message)
-        except Exception as exc:
-            _log(f"kanban goal loop: block_fn failed ({exc})")
+        except Exception:
+            _log("kanban goal loop: block_fn failed")
 
     def _result(outcome: str, reason: str) -> dict[str, Any]:
         return {"outcome": outcome, "turns_used": turns_used, "reason": reason}
@@ -1826,8 +1826,8 @@ def run_kanban_goal_loop(
     while True:
         try:
             status = task_status_fn()
-        except Exception as exc:
-            _log(f"kanban goal loop: status check failed ({exc}); stopping")
+        except Exception:
+            _log("kanban goal loop: status check failed; stopping")
             return _result("stopped", "status check failed")
 
         terminal = _KANBAN_TERMINAL_STATUSES.get(status)
@@ -1837,7 +1837,7 @@ def run_kanban_goal_loop(
             return _result(outcome, reason)
         if status not in ("running", "ready"):
             # Reclaimed / archived / unexpected — let the dispatcher own it.
-            _log(f"kanban goal loop: task {task_id} status={status!r}; stopping")
+            _log("kanban goal loop: unexpected task state; stopping")
             return _result("stopped", f"status={status}")
 
         from agent.portal_tags import get_affinity_scope, reset_affinity_scope, set_affinity_scope
@@ -1852,7 +1852,9 @@ def run_kanban_goal_loop(
             return _result("stopped", "judge transport failure")
         if verdict == "wait":
             verdict = "continue"
-        _log(f"kanban goal loop: turn {turns_used}/{max_turns} verdict={verdict} reason={_truncate(reason, 120)}")
+        # Worker logs are persisted. Judge explanations and failure details may include credentials.
+        decision = "done" if verdict == "done" else "blocked" if verdict == "blocked" else "continue"
+        _log(f"kanban goal loop: turn {turns_used}/{max_turns} verdict={decision}")
 
         if verdict == "blocked":
             # Unachievable is NOT done: block the card with the judge's reason now instead of
@@ -1898,10 +1900,10 @@ def run_kanban_goal_loop(
                 failed = False
                 failure_reason = None
         except Exception as exc:
-            _log(f"kanban goal loop: run_turn failed ({exc}); stopping")
+            _log("kanban goal loop: run_turn failed; stopping")
             return _result("stopped", f"run_turn error: {type(exc).__name__}")
         if failed:
-            _log(f"kanban goal loop: worker failed on turn {turns_used} (reason={failure_reason}); stopping")
+            _log(f"kanban goal loop: worker failed on turn {turns_used}; stopping")
             return _result("stopped", f"worker failed: {failure_reason}")
         turns_used += 1
 

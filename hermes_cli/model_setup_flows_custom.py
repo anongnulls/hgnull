@@ -11,7 +11,7 @@ import contextlib
 import os
 import urllib.parse
 
-from hermes_cli.output_privacy import display_endpoint, display_text
+from hermes_cli.output_privacy import display_endpoint
 from utils.safe_diagnostics import safe_detail
 from hermes_cli.cli_output import line_input
 from hermes_cli.providers import custom_provider_slug
@@ -47,8 +47,8 @@ def _report_context_length_detection(model_name: str, base_url: str, api_key: st
         detected = get_model_context_length(model_name, base_url=base_url, api_key=api_key or "")
     except Exception:  # a failing probe must never block the save
         return
-    if detected and detected != DEFAULT_FALLBACK_CONTEXT:
-        print(display_text(f"  Context length auto-detected: {_format_context_length(detected)} tokens"))
+    if type(detected) is int and detected > 0 and detected != DEFAULT_FALLBACK_CONTEXT:
+        print("  Context length auto-detected.")
     else:
         print(f"  Context length: not detected — using the default {_format_context_length(DEFAULT_FALLBACK_CONTEXT)} tokens "
               f"(set model.context_length in config.yaml to override)")
@@ -206,7 +206,7 @@ def _model_flow_custom(config):
         except ValueError as exc:
             print(f"  ✗ {exc}")
             return
-        print(display_text(f"  API key saved to .env as {custom_key_env}"))
+        print("  API key saved to .env for this endpoint.")
 
     def _apply_endpoint(model: dict) -> None:
         from utils import same_base_url_origin
@@ -401,7 +401,7 @@ def _model_flow_named_custom(config, provider_info):
     explicit_catalog = _models_config_is_allowlist(cfg_models, _entry_models_discovered(provider_info))
     configured_models = _configured_model_ids(cfg_models)
 
-    _say(f"  Provider: {name}", f"  URL:      {base_url}")
+    _say(f"  Provider: {name}", "  Custom endpoint configured.")
     if saved_model:
         print(f"  Current:  {saved_model}")
     print()
@@ -483,4 +483,4 @@ def _model_flow_named_custom(config, provider_info):
         # Save model name to the custom_providers entry for next time
         _save_custom_provider(base_url, config_api_key, model_name, api_mode=api_mode)
 
-    _say(f"\n✅ Model set to: {model_name}", f"   Provider: {name} ({base_url})")
+    _say("", "  ✓ Model saved for this custom provider.")

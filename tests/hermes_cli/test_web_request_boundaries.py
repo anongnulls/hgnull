@@ -11,13 +11,17 @@ from utils.url_safety import SSRFConnectionBlocked
 
 
 @pytest.mark.asyncio
-async def test_profile_terminal_starts_fixed_program(monkeypatch):
-    monkeypatch.setattr(profiles, "_resolve_profile_dir", lambda name: None)
+async def test_profile_terminal_starts_fixed_program(monkeypatch, tmp_path):
+    monkeypatch.setattr("hermes_cli.profiles._get_profiles_root", lambda: tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "config.yaml").write_text("{}")
+    (tmp_path / "empty").mkdir()
     monkeypatch.setattr(profiles.sys, "platform", "linux")
     monkeypatch.setattr(profiles.subprocess, "call", lambda *a, **k: 0)
     launch = Mock()
     monkeypatch.setattr(profiles.subprocess, "Popen", launch)
-    for name in ("bad\n", "a b", "../dir", "-flag"):
+    for name in ("bad\n", "a b", "../dir", "-flag", "empty", "unknown"):
         with pytest.raises(HTTPException):
             await profiles.open_profile_terminal_endpoint(name)
     launch.assert_not_called()
@@ -164,3 +168,26 @@ def test_oauth_poller_keeps_session_and_exception_details_out_of_logs(monkeypatc
     assert "poll failed" in caplog.text
     assert "provider response" not in caplog.text
     assert sid not in caplog.text
+
+
+def test_web_profile_scope_uses_only_registered_live_homes(monkeypatch, tmp_path):
+    from hermes_cli.web_server_profiles import _profile_cli_args, _resolve_profile_dir, checked_profile_id
+
+    root = tmp_path / "profiles"
+    monkeypatch.setattr("hermes_cli.profiles._get_profiles_root", lambda: root)
+    for home in (root / "work", tmp_path / "outside", root / "work" / "nested"):
+        home.mkdir(parents=True)
+        (home / "config.yaml").write_text("{}")
+    (root / "shortcut").symlink_to(root / "work", target_is_directory=True)
+    (root / "escaped").symlink_to(tmp_path / "outside", target_is_directory=True)
+    (root / "nested").symlink_to(root / "work" / "nested", target_is_directory=True)
+    assert _profile_cli_args("current") == []
+    assert _profile_cli_args("default") == ["-p", "default"]
+    assert _profile_cli_args("work") == ["-p", "work"]
+    assert checked_profile_id("shortcut") == "shortcut"
+    assert _resolve_profile_dir("shortcut").resolve() == root / "work"
+    for name in ("escaped", "nested", "missing", "../outside", "bad\n", "--help"):
+        with pytest.raises(HTTPException):
+            _profile_cli_args(name)
+        with pytest.raises(HTTPException):
+            _resolve_profile_dir(name)

@@ -12,7 +12,6 @@ import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from utils.safe_diagnostics import safe_detail
 from hermes_cli.auth_constants import _decode_jwt_claims
 from utils import file_signature
 
@@ -37,7 +36,7 @@ def uses_single_use_refresh_grants(provider: str) -> bool:
 
         return bool(getattr(get_provider_profile(provider), "single_use_refresh_token", False))
     except Exception:
-        logger.debug("Could not read provider profile for %s", safe_detail(provider))
+        logger.debug("Could not read provider profile for OAuth grant handling")
         return False
 
 # Singleton credential files holding the same single-use grants outside ``auth.json``. Copying one
@@ -431,8 +430,7 @@ def _persist_oauth_heal_clean_mark(provider_id: str, fingerprint: tuple) -> None
         # 0o600 like the MCP schema cache: this names credential-store paths.
         atomic_json_write(path, marks, mode=0o600)
     except Exception:
-        logger.debug(
-            "%s: could not persist the forked-OAuth clean mark", safe_detail(provider_id))
+        logger.debug("Could not persist the forked-OAuth clean mark")
 
 
 def _mark_oauth_heal_clean(provider_id: str, fingerprint: tuple) -> None:
@@ -567,7 +565,7 @@ def heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str, 
     try:
         return _heal_forked_single_use_oauth_grants(provider_id)
     except Exception:
-        logger.debug("%s: forked-OAuth heal skipped", safe_detail(provider_id))
+        logger.debug("Forked-OAuth heal skipped")
         return None
 
 
@@ -773,19 +771,12 @@ class _HealPass:
     def dirty(self) -> bool:
         return bool(self.profile_changed or self.root_changed or self.summary["adopted"])
 
-    def notice(self, profile_name: str) -> str:
-        summary = self.summary
-        log_bits = [bit for bit, present in (
-            (f"pool rows {summary['stripped_ids']}", summary["stripped_ids"]),
-            (f"providers.{self.provider_id} block", summary["providers_block"]),
-            (", ".join(summary["files"]), summary["files"])) if present]
-        verdict = (
-            "profile copy was the live pair; root updated"
-            if summary["adopted"] else "root copy already newest; profile copy dropped")
-        return (
-            f"profile {profile_name}: consolidated forked {self.provider_id} OAuth grant "
-            f"({'; '.join(log_bits) or 'no-op'}) into the root grant — {verdict}; "
-            f"this profile now borrows the root grant (#100339)")
+    def notice(self) -> str:
+        # The same notice goes to both the terminal and the log. Omit profile
+        # names, paths, provider settings and credential identifiers.
+        if self.summary["adopted"]:
+            return "Consolidated forked OAuth grant: root updated from this profile."
+        return "Consolidated forked OAuth grant: this profile now uses the newer root copy."
 
 
 def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str, Any]]:
@@ -841,7 +832,7 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
         # Nothing to consolidate; the mtime mark keeps this off the per-call hot path.
         _mark_oauth_heal_clean(provider_id, fingerprint)
         # See #101356.
-        logger.debug("%s: forked-OAuth heal skipped, %s is the root store", safe_detail(provider_id), safe_detail(str(profile_path)))
+        logger.debug("Forked-OAuth heal skipped: the profile shares the root store")
         return None
 
     # Lock order: active (profile) store first, then the root source store — the same order
@@ -874,7 +865,7 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
                     singleton_row.get("expires_at_ms"), target=root_singleton)
             if run.profile_changed and profile_path.exists():
                 _save_auth_store(profile_store, target_path=profile_path)
-    message = run.notice(profile_home.name)
-    logger.info(safe_detail(message))
+    message = run.notice()
+    logger.info(message)
     _oauth_heal_notices.append(message)
     return summary

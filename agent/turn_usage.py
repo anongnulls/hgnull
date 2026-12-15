@@ -15,7 +15,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from utils.safe_diagnostics import safe_detail
 
 from agent.image_token_cost import calibrate_from_usage
 from agent.usage_anchor import capture_usage_anchor, set_usage_anchor
@@ -165,8 +164,8 @@ def record_response_usage(
         if callable(_note_usage_less):
             _note_usage_less()
         logger.info(
-            "API call #%d: model=%s provider=%s in=? out=? total=? latency=%.1fs usage=unavailable",
-            agent.session_api_calls, safe_detail(agent.model), safe_detail(agent.provider or "unknown"), api_duration,
+            "API call #%d: in=? out=? total=? latency=%.1fs usage=unavailable",
+            agent.session_api_calls, api_duration,
         )
         return ResponseUsageOutcome(compression_attempts=compression_attempts, rearmed=rearmed)
 
@@ -267,22 +266,12 @@ def record_response_usage(
     _cache_pct = ""
     if canonical_usage.cache_read_tokens and prompt_tokens:
         _cache_pct = f" cache={canonical_usage.cache_read_tokens}/{prompt_tokens} ({100*canonical_usage.cache_read_tokens/prompt_tokens:.0f}%)"
-    # write= is the money (cache writes cost 50x a read); id= is what a provider needs to look the
-    # request up; upstream= is who actually served it when the route reports that (OpenRouter's
-    # `provider`). Diagnosing the 1,393-agent run's cache misses took a DB join and a live probe
-    # because none of the three were on this line.
+    # Retain cache usage without logging provider-supplied request identifiers.
     if canonical_usage.cache_write_tokens:
         _cache_pct += f" write={canonical_usage.cache_write_tokens}"
-    _rid = getattr(response, "id", None)
-    _ident = f" id={_rid}" if isinstance(_rid, str) and _rid else ""
-    _upstream = getattr(response, "provider", None)
-    if isinstance(_upstream, str) and _upstream:
-        _ident += f" upstream={_upstream}"
     logger.info(
-        "API call #%d: model=%s provider=%s in=%d out=%d total=%d latency=%.1fs%s%s",
-        agent.session_api_calls, safe_detail(agent.model), safe_detail(agent.provider or "unknown"),
-        prompt_tokens, completion_tokens, total_tokens,
-        api_duration, _cache_pct, safe_detail(_ident),
+        "API call #%d: in=%d out=%d total=%d latency=%.1fs%s",
+        agent.session_api_calls, prompt_tokens, completion_tokens, total_tokens, api_duration, _cache_pct,
     )
     # nous.anthropic_wire=auto: the session's wire is decided once, from this first response.
     if agent.session_api_calls == 1 and (agent.provider or "") == "nous":

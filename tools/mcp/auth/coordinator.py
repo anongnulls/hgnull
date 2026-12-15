@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import hmac
 import json
 import logging
 import re
-import secrets
 import threading
 import time
 from collections.abc import Generator
@@ -450,19 +448,15 @@ else:
         _SDK_AVAILABLE = False
 
 
-# Only compare configurations within this coordinator process. A raw digest
-# of a client secret would permit offline guesses if a cache entry escaped.
-_CONFIG_KEY = secrets.token_bytes(32)
-
-
 def _config_fingerprint(oauth_config: Optional[dict]) -> str:
     if not oauth_config:
         return ""
     try:
-        raw = json.dumps(oauth_config, sort_keys=True, default=str).encode("utf-8")
+        raw = json.dumps(oauth_config, sort_keys=True, default=str)
     except TypeError:
-        raw = repr(oauth_config).encode("utf-8")
-    return hmac.digest(_CONFIG_KEY, raw, "sha256").hex()
+        raw = repr(oauth_config)
+    from agent.fingerprints import cache_digest
+    return cache_digest("mcp-oauth", raw).hex()
 
 
 @dataclass

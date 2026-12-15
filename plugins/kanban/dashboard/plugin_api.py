@@ -13,6 +13,7 @@ import asyncio
 import importlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -1433,18 +1434,31 @@ def list_boards(include_archived: bool = Query(False)):
 def _validate_workdir(raw: str, request: Request) -> str:
     """Board default_workdir must be an absolute, existing directory (400 otherwise)."""
     from hermes_cli.web_routers.files import _refuse_sensitive_write
-    from hermes_cli.web_server_files import _resolve_managed_path
+    from hermes_cli.web_paths import local_path
+    from hermes_cli.web_server_files import _managed_files_policy, _resolve_managed_path
 
-    raw = raw.strip()
-    if not Path(raw).is_absolute() and raw != "~" and not raw.startswith("~/"):
+    supplied = local_path(raw.strip())
+    if not supplied.is_absolute():
         raise HTTPException(status_code=400, detail="Project directory must be an absolute path.")
+    # Check the selection before following the final link. The managed resolver
+    # then checks the target too. Preserve platform aliases of parent directories
+    # such as macOS temporary folders when comparing with the canonical root.
+    policy = _managed_files_policy(request, create_root=False)
+    root = str(policy.locked_root or supplied.anchor)
+    selected = os.path.abspath(os.path.join(os.path.realpath(supplied.parent), supplied.name))
+    if selected == root:
+        workdir = root
+    elif selected.startswith(os.path.join(root, "")):
+        workdir = selected
+    else:
+        raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
     try:
-        policy, directory, _ = _resolve_managed_path(raw, request, create_root=False)
+        policy, directory, _ = _resolve_managed_path(workdir, request, create_root=False)
     except HTTPException as exc:
         if exc.status_code != 404:
             raise
         raise HTTPException(status_code=400, detail="Project directory must be an existing directory.") from exc
-    _refuse_sensitive_write(directory, raw, policy.locked_root)
+    _refuse_sensitive_write(directory, workdir, policy.locked_root)
     if not directory.is_dir():
         raise HTTPException(status_code=400, detail="Project directory must be an existing directory.")
     return str(directory)
@@ -1577,23 +1591,38 @@ def list_profile_roster():
         for p in profiles]}
 
 
+def _installed_profile(name: str) -> Optional[tuple[str, Path]]:
+    """Select a live profile by directory entry, rejecting linked metadata."""
+    from hermes_cli import profiles as profiles_mod
+
+    with _value_error_400():
+        canon = profiles_mod.normalize_profile_name(name)
+    if canon == "default":
+        from hermes_constants import get_hermes_home
+        directory = get_hermes_home()
+        selected = "default"
+    else:
+        directory = next((p for p in profiles_mod._iter_named_profile_dirs() if p.name == canon), None)
+        if directory is None:
+            return None
+        selected = directory.name
+    if (not directory.is_dir()
+            or any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
+                   for p in (directory.parent, directory, directory / "profile.yaml"))):
+        return None
+    return selected, directory
+
+
 @router.patch("/profiles/{profile_name}")
 def update_profile_description(profile_name: str, payload: DescribeBody):
     """Set (``description_auto: false`` so the auto-describer won't overwrite it
     without ``--overwrite``) or clear (empty string) a profile's description."""
     with _errors_to_500("failed to update profile"):
         from hermes_cli import profiles as profiles_mod
-        with _value_error_400():
-            canon = profiles_mod.normalize_profile_name(profile_name)
-        if canon == "default":
-            from hermes_constants import get_hermes_home
-            profile_dir = get_hermes_home()
-        else:
-            profile_dir = next((p for p in profiles_mod._iter_named_profile_dirs() if p.name == canon), None)
-        if (profile_dir is None or not profile_dir.is_dir()
-                or any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
-                       for p in (profile_dir.parent, profile_dir, profile_dir / "profile.yaml"))):
+        installed = _installed_profile(profile_name)
+        if installed is None:
             raise HTTPException(status_code=404, detail="profile not found")
+        canon, profile_dir = installed
         text = (payload.description or "").strip()
         profiles_mod.write_profile_meta(profile_dir, description=text, description_auto=False)
     return {"ok": True, "profile": canon, "description": text}
@@ -1605,7 +1634,11 @@ def auto_describe_profile(profile_name: str, payload: DescribeAutoBody):
     Non-OK outcomes are NOT HTTP errors — the UI renders the reason inline."""
     with _errors_to_500("describer crashed"):
         from hermes_cli import profile_describer
-        outcome = profile_describer.describe_profile(profile_name, overwrite=bool(payload.overwrite))
+        installed = _installed_profile(profile_name)
+        if installed is None:
+            return {"ok": False, "profile": profile_name, "reason": "profile not found", "description": None}
+        selected, _ = installed
+        outcome = profile_describer.describe_profile(selected, overwrite=bool(payload.overwrite))
     return {"ok": bool(outcome.ok), "profile": outcome.profile_name, "reason": outcome.reason, "description": outcome.description}
 
 

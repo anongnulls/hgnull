@@ -11,16 +11,15 @@ Request building, thought signature replay, stream translation, and error policy
 
 from __future__ import annotations
 
-import hmac
 import random
 import re
-import secrets
 import time
 from typing import Any, Callable, Iterator, Optional
 
 import httpx
 
 from agent.bounded_response import read_streaming_error_body
+from agent.fingerprints import cache_digest
 from agent.reasoning_effort import bare_gemini_model_id
 
 from . import interactions as wire
@@ -34,10 +33,6 @@ from .error_policy import (
     error_from_decision,
 )
 from .native_adapter import GeminiAPIError, GeminiNativeClient, _iter_sse_events
-
-# The cooldown tracker lives in memory. Match clients within this process without
-# exposing a stable fingerprint of a bearer token across runs.
-_SCOPE_KEY = secrets.token_bytes(32)
 
 INTERACTIONS_METHOD = "interactions:createPerUserQuota"
 # The method exists only on v1beta. Credential rows minted before the move store the old
@@ -101,7 +96,7 @@ class GoogleAccountClient(GeminiNativeClient):
         token = str(getattr(self, "api_key", "") or "").strip()
         if not token:
             return ""
-        return hmac.digest(_SCOPE_KEY, token.encode("utf-8"), "sha256").hex()
+        return cache_digest("google-cooldown", token).hex()
 
     def _check_pool_cooldown(self, model: str) -> None:
         active = self._cooldowns.active_decision(model, account_scope=self._account_scope())

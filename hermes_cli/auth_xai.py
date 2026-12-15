@@ -14,8 +14,6 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, TYPE_CHECKING
 from urllib.parse import urlparse
-from hermes_cli.output_privacy import display_endpoint
-from utils.safe_diagnostics import safe_detail
 from hermes_cli.auth_codex import _load_auth_store_maybe_locked, _refresh_payload_access_token
 from hermes_cli.auth_constants import (
     AUTH_LOCK_TIMEOUT_SECONDS, AuthError, DEFAULT_XAI_API_BASE_URL, DEFAULT_XAI_GROK_CLIENT_VERSION,
@@ -264,20 +262,19 @@ def _xai_validate_oauth_endpoint(url: str, *, field: str) -> str:
     raise _xai_err(message, "xai_discovery_invalid")
 
 
-# Only the origin warning names the target, as scheme + host: its authority parsed cleanly with no
-# userinfo, and the path or query can still carry a secret (``?api_key=``).
+# Never echo the rejected override or the configured fallback, even their hostnames.
 _XAI_BASE_URL_REJECTIONS = {
-    "malformed": "Ignoring malformed xAI base_url override; using %(fallback)s instead.",
+    "malformed": "Ignoring malformed xAI base_url override; using the default endpoint instead.",
     "authority": ("Refusing xAI base_url override with userinfo or a backslash in its authority "
-                  "(the xai-oauth bearer could reach another host); falling back to %(fallback)s."),
+                  "(the xai-oauth bearer could reach another host); falling back to the default endpoint."),
     "scheme": ("Refusing non-HTTPS xAI base_url override (xai-oauth bearer would "
-               "be sent in cleartext); falling back to %(fallback)s."),
-    "host": "Ignoring xAI base_url override with no hostname; using %(fallback)s instead.",
-    "port": ("Refusing xAI base_url override https://%(host)s with non-443 port; "
-             "falling back to %(fallback)s."),
-    "origin": ("Refusing xAI base_url override https://%(host)s — not on the xAI origin "
+               "be sent in cleartext); falling back to the default endpoint."),
+    "host": "Ignoring xAI base_url override with no hostname; using the default endpoint instead.",
+    "port": ("Refusing xAI base_url override with non-443 port; "
+             "falling back to the default endpoint."),
+    "origin": ("Refusing xAI base_url override — not on the xAI origin "
                "(expected %(expected)s). The xai-oauth bearer is only valid against xAI's "
-               "API; sending it elsewhere would leak the credential. Falling back to %(fallback)s."),
+               "API; sending it elsewhere would leak the credential. Falling back to the default endpoint."),
 }
 
 
@@ -292,11 +289,11 @@ def _xai_validate_inference_base_url(
     candidate = (value or "").strip().rstrip("/")
     if not candidate:
         return fallback
-    problem, host = _xai_url_problem(candidate, allow_grok_proxy=allow_grok_proxy)
+    problem, _ = _xai_url_problem(candidate, allow_grok_proxy=allow_grok_proxy)
     if problem is None:
         return candidate
     expected = "x.ai, a *.x.ai subdomain, or cli-chat-proxy.grok.com" if allow_grok_proxy else "x.ai or a *.x.ai subdomain"
-    logger.warning(_XAI_BASE_URL_REJECTIONS[problem], {"host": safe_detail(host), "fallback": display_endpoint(fallback), "expected": safe_detail(expected)})
+    logger.warning(_XAI_BASE_URL_REJECTIONS[problem], {"expected": expected})
     return fallback
 
 

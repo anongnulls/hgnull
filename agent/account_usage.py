@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from utils.safe_diagnostics import safe_detail
 
 import httpx
 
@@ -718,9 +717,11 @@ def fetch_account_usage(
         # A pool in cooldown is an expected state, not a failure: every background refresh would
         # otherwise write a WARNING to agent.log/errors.log for the whole cooldown.
         if logger.hasHandlers():
-            logger.log(logging.DEBUG if isinstance(exc, UsageCredentialUnavailable) else logging.WARNING,
-                       "Account usage fetch failed for provider %r: %s",
-                       safe_detail(slug or "<configured>"), safe_detail(describe_fetch_error(exc)))
+            logger.log(
+                logging.DEBUG if isinstance(exc, UsageCredentialUnavailable) else logging.WARNING,
+                "Account usage fetch failed (%s)",
+                type(exc).__name__,
+            )
         if on_error is not None:
             on_error(exc)
         return None

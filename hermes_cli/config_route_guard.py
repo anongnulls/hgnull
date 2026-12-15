@@ -80,12 +80,6 @@ def drop_carried_route_state(old: Any, new: Any, config: dict) -> None:
             new.pop(key)
 
 
-def _safe(value: Any) -> str:
-    """A route value fit for the terminal: userinfo and credential query params masked."""
-    from agent.redact import redact_sensitive_text
-    return redact_sensitive_text(str(value), force=True, redact_url_credentials=True)
-
-
 def stale_route_notice(user_config: dict, dotted_key: str, value: Any) -> str:
     """Drop the route keys a previous provider left in the block *dotted_key* re-points, and
     return the notice line describing what happened ('' when there is nothing to say).
@@ -110,7 +104,6 @@ def stale_route_notice(user_config: dict, dotted_key: str, value: Any) -> str:
     if not isinstance(block, dict):
         return ""
     raw_old = str(block.get("provider") or "").strip()
-    old_provider = raw_old or "the previous provider"
     if raw_old.lower() == str(value).strip().lower():
         return ""
     from hermes_cli.route_identity import drop_stale_model_route
@@ -130,13 +123,13 @@ def stale_route_notice(user_config: dict, dotted_key: str, value: Any) -> str:
         for k in dropped_keys:
             block.pop(k)
     if popped or dropped_keys:
-        cleared = [f"{prefix}.{k} ({_safe(v)})" for k, v in popped.items()] + [f"{prefix}.{k}" for k in dropped_keys]
+        cleared = [f"{prefix}.{k}" for k in (*popped, *dropped_keys)]
         return ("  Cleared " + ", ".join(cleared)
-                + f" — that route belonged to {old_provider}, not {value}. {value}'s endpoint resolves "
-                f"automatically; set {prefix}.base_url again if you meant a custom endpoint.")
+                + " from the previous provider. The new endpoint resolves "
+                f"automatically. Set {prefix}.base_url again if you meant a custom endpoint.")
     if unverified:
         return color(
-            f"⚠ {prefix}.base_url ({_safe(block.get('base_url'))}) was set under {old_provider} and "
-            f"still applies to {value} — requests go there. If it is not {value}'s endpoint: "
-            f"`hgnull config unset {prefix}.base_url` (and {prefix}.api_mode).", Colors.YELLOW)
+            f"⚠ {prefix}.base_url still applies to the new provider. Requests go there. "
+            f"To remove the previous endpoint, run `hgnull config unset {prefix}.base_url` "
+            f"(and {prefix}.api_mode).", Colors.YELLOW)
     return ""

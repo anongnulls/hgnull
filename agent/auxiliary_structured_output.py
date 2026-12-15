@@ -26,7 +26,6 @@ import logging
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from utils.safe_diagnostics import safe_detail
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +105,8 @@ def without_unsupported_response_format(
     if not known_unsupported:
         return extra_body
     logger.info(
-        "Auxiliary %s: %s (%s) does not accept response_format %s; sending without it "
-        "(schema enforcement degrades to prompt compliance)",
-        safe_detail(task or "call"), safe_detail(_route_key(provider, base_url) or "provider"), safe_detail(model or "model"), format_type,
+        "This auxiliary route does not accept response_format. Sending without it leaves schema "
+        "enforcement to the prompt.",
     )
     return {k: v for k, v in extra_body.items() if k != "response_format"}
 

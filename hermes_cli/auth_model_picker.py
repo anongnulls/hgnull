@@ -9,8 +9,6 @@ from __future__ import annotations
 import logging
 import subprocess
 from typing import Dict, List, Optional
-from hermes_cli.output_privacy import display_text
-from hermes_cli.auth_constants import DEFAULT_NOUS_PORTAL_URL
 
 logger = logging.getLogger("hermes_cli.auth")
 
@@ -260,7 +258,9 @@ def _prompt_model_selection(
     the menu (a plugin picking a model for something other than the default says so).
 
     With *pricing* (``{model_id: {prompt, completion}}``) a compact price column is shown; models in
-    *unavailable_models* render grayed out and unselectable with an upgrade link to *portal_url*.
+    *unavailable_models* render grayed out and unselectable. The legacy *portal_url* and
+    *unavailable_message* arguments are accepted for callers but can contain account data,
+    so the picker only displays general billing guidance.
     *usage* (``model_picker_usage.PickerUsage``, Nous only) swaps ``$/Mtok`` for plan gauges and the
     gateway's per-model usage word on a usage-window plan.
     """
@@ -297,17 +297,13 @@ def _prompt_model_selection(
     _RESET = "\033[0m"
 
     menu_title = rows.menu_title(title)
-    _upgrade_url = (portal_url or DEFAULT_NOUS_PORTAL_URL).rstrip("/")
+    unavailable_footer = "Unavailable models — check your subscription in the portal"
     n = len(ordered)
 
     # Try arrow-key menu first, fall back to number input.
     try:
         from hermes_cli.curses_ui import curses_radiolist
         choices = [rows.segments(mid) for mid in ordered] + [_CUSTOM_LABEL, _SKIP_LABEL]
-
-        unavailable_footer = unavailable_message.strip()
-        if not unavailable_footer and _unavailable:
-            unavailable_footer = f"Upgrade at {_upgrade_url} for paid models"
 
         # Header/legend/gauges + unavailable block go in the description so they survive the curses clear.
         desc_lines: list[str] = rows.description_lines()
@@ -349,11 +345,8 @@ def _prompt_model_selection(
     num_width = _print_numbered_rows(rows, menu_title, ordered, sections)
 
     if _unavailable:
-        unavailable_footer = unavailable_message.strip() or (
-            f"Unavailable models (requires paid tier — upgrade at {_upgrade_url})"
-        )
         print()
-        print(display_text(f"  {_DIM}── {unavailable_footer} ──{_RESET}"))
+        print(f"  {_DIM}── {unavailable_footer} ──{_RESET}")
         for mid in _unavailable:
             print(f"  {'':>{num_width}}  {_DIM}{rows.label(mid)}{_RESET}")
     print()

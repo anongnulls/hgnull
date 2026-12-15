@@ -417,7 +417,8 @@ def _claimed_ports(home: Path) -> set[int]:
 def _port_free(host: str, port: int) -> bool:
     """Whether a listener could bind *host*:*port* now, as the gateway's does."""
     from hermes_cli.web_server_port_holder import probe_addresses
-    return all(_address_free(address, port) for address in probe_addresses(host))
+    addresses = probe_addresses(host)
+    return bool(addresses) and all(_address_free(address, port) for address in addresses)
 
 
 def _address_free(host: str, port: int) -> bool:

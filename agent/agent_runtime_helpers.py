@@ -13,7 +13,6 @@ import re
 import threading
 import time
 
-from utils.safe_diagnostics import safe_detail
 import hermes_time
 from datetime import datetime
 from pathlib import Path
@@ -850,10 +849,8 @@ def _primary_reset_gate_blocks(agent, rt, primary_provider, primary_runtime_base
             if not getattr(agent, "_restore_wait_logged", False):
                 agent._restore_wait_logged = True
                 logger.info(
-                    "Primary %s rate-limited until %s; staying on fallback "
-                    "%s/%s until the reset elapses", safe_detail(primary_provider or "?"),
-                    datetime.fromtimestamp(next_at).isoformat(timespec="seconds"), safe_detail(agent.provider),
-                    safe_detail(agent.model),
+                    "Primary route rate limited. Staying on the fallback until %s.",
+                    datetime.fromtimestamp(next_at).isoformat(timespec="seconds"),
                 )
             return True, prefetched_pool, prefetched
     except Exception:
@@ -998,7 +995,7 @@ def restore_primary_runtime(agent) -> bool:
         reinstall_primary_runtime(
             agent, rt, primary_provider, primary_model, _matches_primary, _load_primary_pool, prefetched_pool, prefetched,
         )
-        logger.info("Primary runtime restored for new turn: %s (%s)", safe_detail(agent.model), safe_detail(agent.provider))
+        logger.info("Primary runtime restored for new turn")
         agent._provider_fallback_active = False
         agent._provider_fallback_route = None
         if provider_fallback_active:
@@ -1900,7 +1897,6 @@ def switch_model(
     compressor). Mirrors ``_try_activate_fallback()`` but also updates ``_primary_runtime`` so
     the change persists across turns. A failed swap/rebuild rolls back to the pre-switch
     snapshot and re-raises (callers catch)."""
-    old_model = agent.model
     old_provider = agent.provider
     # ── Reload credential pool for the new provider (issue #52727) ── Without this,
     # ``recover_with_credential_pool`` sees a ``pool.provider != agent.provider`` mismatch and
@@ -1937,9 +1933,7 @@ def switch_model(
         from hermes_constants import resolve_reasoning_config
         from hermes_cli.config import load_config as _sm_load_config
         agent.reasoning_config = resolve_reasoning_config(_sm_load_config() or {}, agent.model)
-        logger.info(
-            "switch_model: reasoning_config resolved for %s: %s", safe_detail(agent.model), bool(agent.reasoning_config)
-        )
+        logger.info("Model switch resolved reasoning settings (enabled=%s)", bool(agent.reasoning_config))
     except Exception as _reasoning_err:
         logger.debug("switch_model: could not re-resolve reasoning_config: %s", _reasoning_err)
     # Invalidate the cached system prompt so it rebuilds next turn.
@@ -1954,7 +1948,7 @@ def switch_model(
     agent._primary_runtime = _build_primary_runtime_snapshot(agent, api_mode)
     _finish_switch(agent, new_provider, old_norm, new_norm)
     agent._reconcile_credits_after_switch()  # Nous credits lines leave with the Nous route
-    logger.info("Model switched in-place: %s (%s) -> %s (%s)", safe_detail(old_model), safe_detail(old_provider), safe_detail(new_model), safe_detail(new_provider))
+    logger.info("Model switched in place")
     _persist_switch_billing_route(agent)
 
 

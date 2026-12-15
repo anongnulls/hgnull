@@ -11,11 +11,23 @@ import stat
 from fastapi import HTTPException
 
 
-def local_path(text: str, *, session_base: str | None = None) -> Path:
-    """Parse a local file selection before resolving or accessing it.
+def _under_root(base: Path, relative: Path) -> Path:
+    """Resolve links before parent references, then require a complete directory prefix."""
+    allow_missing = getattr(os.path, "ALLOW_MISSING", False)
+    root = os.path.realpath(base, strict=allow_missing)
+    resolved = os.path.realpath(os.path.join(root, relative), strict=allow_missing)
+    if resolved == root:
+        return Path(root)
+    if not resolved.startswith(os.path.join(root, "")):
+        raise HTTPException(403, "Path outside selected directory")
+    return Path(resolved)
 
-    Only the current user's home may be abbreviated. In particular, expanding
-    ~other could otherwise consult a directory service before authorization.
+
+def local_path(text: str, *, session_base: str | None = None) -> Path:
+    """Rebuild a local selection from ordinary filesystem components.
+
+    Keep relative paths relative: different routes use different workspace
+    roots. Only the current user's home may be abbreviated.
     """
     from agent.file_safety import get_nt_namespace_error
 
@@ -23,19 +35,35 @@ def local_path(text: str, *, session_base: str | None = None) -> Path:
             or any(ord(char) < 32 for char in text)):
         raise HTTPException(400, "Invalid local path")
     path = Path(text)
-    if (".." in path.parts and session_base and not path.is_absolute()
-            and not text.startswith("~") and Path(session_base).is_absolute()):
-        # Session exports may use ../project/file for project/file. Authorize the
-        # actual target, resolving symlinks before the parent components.
-        base = Path(session_base).resolve()
-        target = (base / path).resolve()
-        if target.is_relative_to(base):
-            return target
-    if ".." in path.parts or (text.startswith("~") and path.parts[0] != "~"):
-        raise HTTPException(400, "Invalid local path component")
-    if os.name == "nt" and any(":" in part for part in path.parts if part != path.anchor):
-        raise HTTPException(400, "Invalid local path component")
-    return Path.home().joinpath(*path.parts[1:]) if text.startswith("~") else path
+    parts = path.parts
+    if text.startswith("~"):
+        if parts[0] != "~":
+            raise HTTPException(400, "Invalid local path component")
+        result = Path.home()
+        parts = parts[1:]
+    elif path.anchor:
+        if path.drive:
+            if not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isalpha():
+                raise HTTPException(400, "Invalid drive")
+            result = Path(path.drive + os.sep)
+        else:
+            result = Path(os.sep)
+        parts = parts[1:]
+    else:
+        result = Path()
+
+    for part in parts:
+        if part == "..":
+            if not session_base or path.anchor or text.startswith("~") or not Path(session_base).is_absolute():
+                raise HTTPException(400, "Invalid local path component")
+        elif (os.path.basename(part) != part
+              or (os.name == "nt" and (":" in part or getattr(os.path, "isreserved", lambda _: False)(part)))):
+            raise HTTPException(400, "Invalid local path component")
+        result /= part
+    if ".." in parts:
+        # A session export may refer to ../project/file from project itself.
+        return _under_root(Path(session_base), result)
+    return result
 
 
 def asset_path(base: Path, relative: str) -> Path:
@@ -43,12 +71,9 @@ def asset_path(base: Path, relative: str) -> Path:
     if "\\" in relative or ":" in relative or relative.startswith(("/", "~")):
         raise HTTPException(403, "Invalid asset path")
     try:
-        root = base.resolve()
-        path = (root / local_path(relative)).resolve()
-        path.relative_to(root)
+        return _under_root(base, local_path(relative))
     except (ValueError, RuntimeError, OSError, HTTPException):
         raise HTTPException(403, "Path traversal blocked") from None
-    return path
 
 
 @contextlib.contextmanager

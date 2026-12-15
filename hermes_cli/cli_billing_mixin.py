@@ -8,7 +8,6 @@ English identifiers; only labels/descriptions are translated."""
 
 from __future__ import annotations
 
-from hermes_cli.output_privacy import display_text
 from agent.i18n import t
 
 _RULE = "─" * 41
@@ -20,12 +19,16 @@ _CHARGE_FAILED_KEYS = {
     "card_declined": "cli.billing.charge_failed_card_declined"}
 
 # Submit-time BillingError codes with a fixed copy key (no payload/type inspection).
-_CHARGE_ERROR_KEYS = {
-    "no_payment_method": "cli.billing.charge_error_no_payment_method",
-    "cli_billing_disabled": "cli.billing.charge_error_remote_spending_disabled",
-    "remote_spending_disabled": "cli.billing.charge_error_remote_spending_disabled",
-    "role_required": "cli.billing.charge_error_role_required",
-    "idempotency_conflict": "cli.billing.charge_error_idempotency_conflict"}
+def _charge_error_message(code, detail):
+    if code == "no_payment_method":
+        return t("cli.billing.charge_error_no_payment_method")
+    if code == "role_required":
+        return t("cli.billing.charge_error_role_required")
+    if code == "idempotency_conflict":
+        return t("cli.billing.charge_error_idempotency_conflict")
+    if code in ("cli_billing_disabled", "remote_spending_disabled") or detail == "remote_spending_disabled":
+        return t("cli.billing.charge_error_remote_spending_disabled")
+    return None
 
 # Upgrade 2xx `status` → (copy key, echo recoveryUrl as "Portal:"). Missing status → ambiguous.
 _UPGRADE_STATUS_KEYS = {
@@ -955,9 +958,9 @@ class CLIBillingMixin:
             print(f"  {t('cli.billing.revoked_reconnect', who=who)}")
         elif isinstance(exc, BillingSessionRevoked) or code == "session_revoked":
             print(f"  {t('cli.billing.session_logged_out')}")
-        elif code in _CHARGE_ERROR_KEYS or exc.code == "remote_spending_disabled":
+        elif message := _charge_error_message(code, exc.code):
             # Fixed copy by `error`; the gate's dual error/code payload may carry it in `.code` only.
-            print(display_text(f"  {t(_CHARGE_ERROR_KEYS.get(code) or _CHARGE_ERROR_KEYS['cli_billing_disabled'])}"))
+            print(f"  {message}")
         elif code == "monthly_cap_exceeded":
             remaining = (exc.payload or {}).get("remainingUsd")
             if remaining is not None:

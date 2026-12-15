@@ -4,29 +4,20 @@ Create, search, triage, and manage GitHub issues. Each section shows `gh` first,
 
 ## Prerequisites
 
-- Authenticated with GitHub (see `github-auth` skill)
+- Authenticated with GitHub (see `auth.md`)
 - Inside a git repo with a GitHub remote, or specify the repo explicitly
 
 ### Setup
 
-```bash
-if command -v gh &>/dev/null && gh auth status &>/dev/null; then
-  AUTH="gh"
-else
-  AUTH="git"
-  if [ -z "$GITHUB_TOKEN" ]; then
-    if _hermes_env="${HGNULL_HOME:-$HOME/.hgnull}/.env"; [ -f "$_hermes_env" ] && grep -q "^GITHUB_TOKEN=" "$_hermes_env"; then
-      GITHUB_TOKEN=$(grep "^GITHUB_TOKEN=" "$_hermes_env" | head -1 | cut -d= -f2 | tr -d '\n\r')
-    elif grep -q "github.com" ~/.git-credentials 2>/dev/null; then
-      GITHUB_TOKEN=$(uv run python "${HGNULL_HOME:-$HOME/.hgnull}/skills/github/github-auth/scripts/git-credential-token.py")
-    fi
-  fi
-fi
+Set `GITHUB_SKILL_DIR` to the trusted skill directory. Stop if setup fails. Use the
+examples for the detected method. When working outside a repository, supply
+the intended owner and repository explicitly.
 
-REMOTE_URL=$(git remote get-url origin)
-OWNER_REPO=$(echo "$REMOTE_URL" | sed -E 's|.*github\.com[:/]||; s|\.git$||')
-OWNER=$(echo "$OWNER_REPO" | cut -d/ -f1)
-REPO=$(echo "$OWNER_REPO" | cut -d/ -f2)
+```bash
+source "${GITHUB_SKILL_DIR:?Set the trusted GitHub skill directory}/scripts/gh-env.sh" || exit 1
+OWNER=$GH_OWNER
+REPO=$GH_REPO
+OWNER_REPO=$GH_OWNER_REPO
 ```
 
 ---
@@ -48,7 +39,7 @@ gh issue view 42
 ```bash
 # List open issues
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   "https://api.github.com/repos/$OWNER/$REPO/issues?state=open&per_page=20" \
   | python -c "
 import sys, json
@@ -59,7 +50,7 @@ for i in json.load(sys.stdin):
 
 # Filter by label
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   "https://api.github.com/repos/$OWNER/$REPO/issues?state=open&labels=bug&per_page=20" \
   | python -c "
 import sys, json
@@ -69,7 +60,7 @@ for i in json.load(sys.stdin):
 
 # View a specific issue
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42 \
   | python -c "
 import sys, json
@@ -83,7 +74,7 @@ print(f\"\n{i['body']}\")"
 
 # Search issues
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   "https://api.github.com/search/issues?q=authentication+error+repo:$OWNER/$REPO" \
   | python -c "
 import sys, json
@@ -117,7 +108,7 @@ Respect the ?next= query parameter." \
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues \
   -d '{
     "title": "Login redirect ignores ?next= parameter",
@@ -180,18 +171,18 @@ gh issue edit 42 --remove-label "needs-triage"
 ```bash
 # Add labels
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42/labels \
   -d '{"labels": ["priority:high", "bug"]}'
 
 # Remove a label
 curl -s -X DELETE \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42/labels/needs-triage
 
 # List available labels in the repo
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/labels \
   | python -c "
 import sys, json
@@ -212,7 +203,7 @@ gh issue edit 42 --add-assignee @me
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42/assignees \
   -d '{"assignees": ["username"]}'
 ```
@@ -229,7 +220,7 @@ gh issue comment 42 --body "Investigated — root cause is in auth middleware. W
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42/comments \
   -d '{"body": "Investigated — root cause is in auth middleware. Working on a fix."}'
 ```
@@ -249,13 +240,13 @@ gh issue reopen 42
 ```bash
 # Close
 curl -s -X PATCH \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42 \
   -d '{"state": "closed", "state_reason": "completed"}'
 
 # Reopen
 curl -s -X PATCH \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/42 \
   -d '{"state": "open"}'
 ```
@@ -297,7 +288,7 @@ gh issue list --label "needs-triage" --state open
 
 # With curl
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   "https://api.github.com/repos/$OWNER/$REPO/issues?labels=needs-triage&state=open" \
   | python -c "
 import sys, json
@@ -331,12 +322,12 @@ gh issue list --label "wontfix" --json number --jq '.[].number' | \
 ```bash
 # List issue numbers with a label, then close each
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   "https://api.github.com/repos/$OWNER/$REPO/issues?labels=wontfix&state=open" \
   | python -c "import sys,json; [print(i['number']) for i in json.load(sys.stdin)]" \
   | while read num; do
     curl -s -X PATCH \
-      -H "Authorization: token $GITHUB_TOKEN" \
+      --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
       https://api.github.com/repos/$OWNER/$REPO/issues/$num \
       -d '{"state": "closed", "state_reason": "not_planned"}'
     echo "Closed #$num"

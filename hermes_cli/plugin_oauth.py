@@ -103,7 +103,7 @@ def _hermes_owned_env(name: str) -> bool:
 def _entry_problems(entry: dict, where: str) -> list[str]:
     oauth_id = entry.get("id")
     problems = [] if isinstance(oauth_id, str) and _ID_RE.match(oauth_id) else [
-        f"{where}.id: {entry.get('id')!r} must be lowercase letters, digits and dashes"]
+        f"{where}.id: must be lowercase letters, digits and dashes"]
     for field in ("authorize_url", "token_url"):
         problems += _url_problems(f"{where}.{field}", entry.get(field))
     scopes = entry.get("scopes")
@@ -112,9 +112,9 @@ def _entry_problems(entry: dict, where: str) -> list[str]:
     for field, required in (("client_id_env", True), ("client_secret_env", False)):
         name = entry.get(field)
         if (required or name) and not (isinstance(name, str) and _ENV_RE.match(name)):
-            problems.append(f"{where}.{field}: {name!r} must be an UPPER_SNAKE environment variable name")
+            problems.append(f"{where}.{field}: must be an UPPER_SNAKE environment variable name")
         elif name and _hermes_owned_env(name):
-            problems.append(f"{where}.{field}: {name} is a variable hgnull uses itself; declare the plugin's own")
+            problems.append(f"{where}.{field}: reserved variable; declare the plugin's own")
     hosts = entry.get("hosts")
     if not (isinstance(hosts, list) and hosts and all(isinstance(h, str) and _HOST_RE.match(h) for h in hosts)):
         problems.append(f"{where}.hosts: must list lowercase DNS host names (no scheme, port, path or IP address)")
@@ -157,7 +157,7 @@ def parse_oauth_clients(manifest: Mapping[str, Any]) -> tuple[list[OAuthClient],
         where = f"oauth[{index}]"
         entry_problems = _entry_problems(entry, where) if isinstance(entry, dict) else [f"{where}: must be a mapping"]
         if not entry_problems and any(c.id == entry["id"] for c in clients):
-            entry_problems = [f"{where}.id: {entry['id']!r} is declared twice"]
+            entry_problems = [f"{where}.id: duplicate id"]
         problems += entry_problems
         if not entry_problems:
             clients.append(_client(entry))
@@ -224,10 +224,11 @@ def oauth_admission_problems(manifest: Mapping[str, Any], plugin_dir: Path) -> l
     declared = _declared_env_names(manifest)
     for client in clients:
         if client.id in _PROVIDERS:
-            problems.append(f"oauth id {client.id!r} is a hgnull sign-in provider; pick another id")
-        for name in filter(None, (client.client_id_env, client.client_secret_env)):
-            if name not in declared:
-                problems.append(f"oauth {client.id!r}: {name} must be declared under requires_env or optional_env")
+            problems.append("oauth.id: reserved sign-in provider")
+        for field in ("client_id_env", "client_secret_env"):
+            name = getattr(client, field)
+            if name and name not in declared:
+                problems.append(f"oauth.{field}: must be declared under requires_env or optional_env")
     if clients and plugin_dir.name == "custom":
         problems.append("a plugin named 'custom' cannot declare oauth: `hgnull auth add custom:<name>` is a custom provider")
     return problems
@@ -240,21 +241,27 @@ def _parent(host: str) -> str:
     return ".".join(labels[-keep:])
 
 
+OAUTH_HOST_WARNING = "oauth: a host shares no domain with the sign-in provider. Check the provider owns it."
+OAUTH_CODE_WARNING = "oauth: plugin code names a token URL. Let hgnull refresh the grant."
+
+
 def oauth_admission_warnings(manifest: Mapping[str, Any], plugin_dir: Path) -> list[str]:
     """Reviewer warnings: a host outside the sign-in provider's domains (does the IdP own it?), and plugin
     code that names a declared token URL (hgnull refreshes the grant)."""
     clients = parse_oauth_clients(manifest)[0]
-    warnings = [f"oauth {c.id!r}: host {host} shares no domain with {_idp_hosts(c)}; check the provider owns it"
-                for c in clients for host in c.hosts
-                if _parent(host) not in {_parent(urlparse(u).hostname or "") for u in (c.authorize_url, c.token_url)}]
+    warnings = []
+    if any(_parent(host) not in {_parent(urlparse(u).hostname or "") for u in (c.authorize_url, c.token_url)}
+           for c in clients for host in c.hosts):
+        warnings.append(OAUTH_HOST_WARNING)
     urls = sorted({c.token_url for c in clients})
     for path in sorted(plugin_dir.rglob("*.py")):
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
-        warnings += [f"oauth: {path.relative_to(plugin_dir).as_posix()} names the token URL {url}; hgnull "
-                     "refreshes the grant, so the plugin should not call it" for url in urls if url in text]
+        if any(url in text for url in urls):
+            warnings.append(OAUTH_CODE_WARNING)
+            break
     return warnings
 
 
@@ -503,9 +510,9 @@ def _cli_add(args: Any, client: OAuthClient, key: str) -> bool:
     if _unattended():
         raise SystemExit(f"`hgnull auth add {key}` signs you in through a browser; run it in your own terminal, "
                          "not from a gateway, cron job or agent session.")
-    secret = " and the client secret" if client.client_secret_env else ""
+    exchange = "The sign-in code and client secret go" if client.client_secret_env else "The sign-in code goes"
     print(display_text(f"Plugin '{key.rsplit(':', 1)[0]}' signs in to {client.id} at {urlparse(client.authorize_url).hostname}. "
-          f"The sign-in code{secret} go to {urlparse(client.token_url).hostname}; the token is sent only to "
+          f"{exchange} to {urlparse(client.token_url).hostname}. The token is sent only to "
           f"{', '.join(client.hosts)}."))
     try:
         fields = login(key, _pkce_config(client, key, timeout=getattr(args, "timeout", None)),
@@ -550,7 +557,7 @@ def _cli_refresh(args: Any, client: OAuthClient, key: str) -> bool:
 
 def _cli_logout(args: Any, client: OAuthClient, key: str) -> bool:
     _write_grant(key, None)
-    print(f"Signed out of {client.id} for plugin '{key.rsplit(':', 1)[0]}'; the grant was removed from this profile.")
+    print("Signed out. The plugin grant was removed from this profile.")
     return True
 
 
@@ -575,7 +582,7 @@ def handle_auth_action(action: str, args: Any, provider: str) -> Optional[bool]:
         return None
     if action == "logout" and (key := _logout_key(plugin, oauth_id)) is not None:
         _write_grant(key, None)  # needs no valid oauth: entry: the plugin may be gone or its manifest broken
-        print(display_text(f"Signed out of {key}; the grant was removed from this profile."))
+        print("Signed out. The plugin grant was removed from this profile.")
         return True
     try:
         found = _installed_client(plugin, oauth_id)

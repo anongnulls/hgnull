@@ -7,8 +7,6 @@ import os
 import sys
 from collections.abc import Callable
 
-from hermes_cli.output_privacy import display_text
-
 
 _BACKSPACE_CHARS = {"\b", "\x7f"}
 _ENTER_CHARS = {"\r", "\n"}
@@ -46,13 +44,36 @@ def _collect_masked_input(
             write(mask)
 
 
+def _secret_label(prompt: str) -> str:
+    """Prompt descriptions can include current values, account names and endpoint URLs."""
+    lowered = prompt.lower()
+    if "authorization code" in lowered:
+        return "Authorization code: "
+    if "password" in lowered:
+        return "Password: "
+    if "token" in lowered:
+        return "Access token: "
+    if "key" in lowered:
+        if "blank = no key" in lowered:
+            return "API key [blank = no key]: "
+        if "optional" in lowered:
+            return "API key [optional]: "
+        return "API key: "
+    if "enter keeps" in lowered:
+        return "New value (Enter keeps the current one): "
+    if "skip" in lowered:
+        return "Secret (empty Enter to skip): "
+    return "Secret: "
+
+
 def masked_secret_prompt(prompt: str, *, mask: str = "*") -> str:
     """Prompt for a secret while showing masked typing feedback.
 
     Falls back to ``getpass.getpass`` when stdin/stdout are not interactive or when raw terminal
     handling is unavailable.
     """
-    prompt = display_text(prompt)
+    prompt = _secret_label(prompt)
+    mask = "•" if mask == "•" else ("*" if mask else "")
     if not _stream_is_tty(sys.stdin) or not _stream_is_tty(sys.stdout):
         return getpass.getpass(prompt)
     masked = _masked_secret_prompt_windows if os.name == "nt" else _masked_secret_prompt_posix

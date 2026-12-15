@@ -471,6 +471,29 @@ def profile_exists(name: str) -> bool:
     return named_profile_is_live(profile_dir)
 
 
+def registered_profile_id(name: str) -> str:
+    """Select a directory name from the host registry, never build a path from remote text.
+
+    The default profile lives at the root. This checks registration only. The caller
+    must authorize the selected home, including owner-created aliases, for its use.
+    """
+    if name == "default":
+        return "default"
+    if not _PROFILE_ID_RE.fullmatch(name):
+        raise _invalid_profile_name_error(name)
+    root = _get_profiles_root()
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.name == name and entry.is_dir():
+                    return entry.name
+    except PermissionError as denied:
+        for own in own_profile_dir_when_unlistable(root, denied, live_only=True):
+            if own.name == name:
+                return own.name
+    raise _unknown_profile_error(name)
+
+
 def profile_matches_home(name: str, home: Path | None = None) -> bool:
     """True when *name* refers to the profile served from *home* (default: current home).
 
@@ -478,7 +501,8 @@ def profile_matches_home(name: str, home: Path | None = None) -> bool:
     self-referential (safe on the bare route) or names a different profile, which must fail
     closed rather than silently resolve the owner's config. Invalid names return False."""
     try:
-        target = get_profile_dir(name)
+        registered = registered_profile_id(normalize_profile_name(name))
+        target = get_profile_dir(registered)
         if home is None:
             from hermes_constants import get_hermes_home
             home = get_hermes_home()

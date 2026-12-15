@@ -9,7 +9,7 @@ Common CI failure patterns and how to diagnose them from the logs.
 gh run view <RUN_ID> --log-failed
 
 # With curl — download and extract
-curl -sL -H "Authorization: token $GITHUB_TOKEN" \
+curl -sL --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/actions/runs/<RUN_ID>/logs \
   -o ~/.hgnull/cache/scratch/ci-logs.zip && unzip -o ~/.hgnull/cache/scratch/ci-logs.zip -d ~/.hgnull/cache/scratch/ci-logs
 ```
@@ -179,5 +179,5 @@ git add <fixed_files> && git commit -m "fix: resolve CI failure" && git push
 
 # Then monitor
 gh pr checks --watch 2>/dev/null || \
-  echo "Poll with: curl -s -H 'Authorization: token ...' https://api.github.com/repos/.../commits/$(git rev-parse HEAD)/status"
+  echo "Check the commit status using the authenticated API examples."
 ```

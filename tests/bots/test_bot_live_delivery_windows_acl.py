@@ -157,7 +157,7 @@ def test_startup_skips_bot_recovery_on_the_reporters_mailbox_acl(tmp_path):
         warnings = [message for level, message in result["logs"]
                     if level == "WARNING" and "not usable by this process" in message]
         assert len(warnings) == 1, result["logs"]
-        assert str(root.resolve()) in warnings[0] and "(owner " in warnings[0]
+        assert str(root.resolve()) not in warnings[0] and "<profile>/runtime/bot_live_delivery" in warnings[0]
         assert "icacls" in warnings[0] and "/reset" in warnings[0]
     finally:
         subprocess.run(["icacls", str(root), "/remove:d", "*S-1-1-0"], check=False, capture_output=True)

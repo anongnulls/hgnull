@@ -4,9 +4,7 @@ for GatewayRunner (MRO mixin). ``gateway.run`` internals are imported lazily ins
 
 from __future__ import annotations
 
-import hmac
 import importlib
-import secrets
 import logging
 import threading
 import time
@@ -14,6 +12,7 @@ from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from agent.fingerprints import cache_digest
 from agent.interrupt_compat import _accepts_keyword
 from gateway.config import Platform
 from gateway.session import SessionSource, build_session_context_prompt
@@ -29,9 +28,6 @@ if TYPE_CHECKING:  # string annotations only; never imported at runtime (cycle)
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
-
-# Cache signatures never leave this process. Do not expose a reusable credential fingerprint.
-_SIGNATURE_KEY = secrets.token_bytes(32)
 
 # Override fields layered onto runtime kwargs when non-None (partial overrides don't clobber defaults).
 _OVERRIDE_APPLY_KEYS = (
@@ -129,7 +125,7 @@ class GatewayAgentCacheMixin:
         blob = _j.dumps(
             [
                 model,
-                hmac.digest(_SIGNATURE_KEY, _api_key.encode(), "sha256").hex() if _api_key else "",
+                cache_digest("gateway-token", _api_key).hex() if _api_key else "",
                 runtime.get("base_url", ""), runtime.get("provider", ""),
                 runtime.get("requested_provider", ""), runtime.get("api_mode", ""),
                 sorted((runtime.get("capabilities") or {}).items()),
@@ -144,7 +140,7 @@ class GatewayAgentCacheMixin:
             ],
             sort_keys=True, default=str,
         )
-        return hmac.digest(_SIGNATURE_KEY, blob.encode(), "sha256").hex()[:32]
+        return cache_digest("gateway-agent", blob).hex()[:32]
 
     def _session_model_override(self, session_key: str) -> Optional[dict]:
         """Current in-memory /model override for ``session_key`` (None when absent)."""

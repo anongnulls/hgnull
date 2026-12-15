@@ -369,9 +369,11 @@ def _fs_read_bytes(target: Path, limit: Optional[int] = None) -> bytes:
         raise HTTPException(status_code=400, detail=str(exc) or "File read failed")
 
 
-def _fs_find_git_root(start: Path) -> str | None:
+def _fs_find_git_root(start: Path, locked_root: Path | None = None) -> str | None:
     directory = start
     for _ in range(50):
+        if locked_root is not None and not directory.is_relative_to(locked_root):
+            return None
         try:
             if (directory / ".git").exists():
                 return str(directory)
@@ -1850,12 +1852,13 @@ async def fs_git_root(path: str, profile: Optional[str] = None):
         except Exception as exc:
             _raise_fs_backend_error(exc)
     target = _fs_path(path)
+    locked_root = _hosted_fs_read_guard(target)
     try:
         st = target.stat()
         start = target if stat.S_ISDIR(st.st_mode) else target.parent
     except OSError:
         start = target
-    return {"root": _fs_find_git_root(start)}
+    return {"root": _fs_find_git_root(start, locked_root)}
 
 
 @router.get("/api/fs/default-cwd")

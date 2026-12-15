@@ -632,7 +632,9 @@ def test_run_review_synchronous_invokes_llm_stub(curator_env, monkeypatch):
 
     assert len(calls) == 1
     assert captured  # on_summary was called
-    assert any("stubbed-summary" in s for s in captured)
+    assert any("consolidation finished" in s for s in captured)
+    assert all("stubbed-summary" not in s for s in captured)
+    assert "stubbed-summary" in c.load_state()["last_run_summary"]
 
 
 

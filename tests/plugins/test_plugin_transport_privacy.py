@@ -103,7 +103,7 @@ def test_google_account_scope_is_process_keyed(monkeypatch):
     scope = account_client.GoogleAccountClient._account_scope
     first = scope(subject)
     assert first and first == scope(subject)
-    monkeypatch.setattr(account_client, "_SCOPE_KEY", bytes(32))
+    monkeypatch.setattr("agent.fingerprints._PROCESS_KEY", bytes(32))
     assert first != scope(subject)
     subject.api_key = ""
     assert scope(subject) == ""

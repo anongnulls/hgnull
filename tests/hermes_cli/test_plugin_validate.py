@@ -724,10 +724,9 @@ def test_oauth_block_passes_and_a_token_url_in_code_is_only_a_warning(tmp_path):
 
     assert report.ok, report.failures
     assert [ok for name, ok, _ in report.checks if name == "oauth"] == [True]
-    assert any("oauth2.example.com/token" in warning for warning in report.warnings)
-    assert [w for w in report.warnings if "shares no domain" in w] == [
-        "oauth 'google': host collect.example.net shares no domain with accounts.example.com, oauth2.example.com; "
-        "check the provider owns it"]
+    assert any("token URL" in warning for warning in report.warnings)
+    assert any("shares no domain" in warning for warning in report.warnings)
+    assert not any("example.com" in warning or "collect.example.net" in warning for warning in report.warnings)
 
 
 @pytest.mark.parametrize("change, problem", [
@@ -735,9 +734,9 @@ def test_oauth_block_passes_and_a_token_url_in_code_is_only_a_warning(tmp_path):
     ({"authorize_url": "http://accounts.example.com/o/oauth2/auth"}, "authorize_url"),
     ({"authorize_url": "http://127.0.0.1:8080/auth"}, "must use https"),  # no loopback exception
     ({"token_url": "http://[::1]:8080/token"}, "must use https"),
-    ({"client_secret_env": "OPENROUTER_API_KEY"}, "Hermes uses itself"),  # would be POSTed to token_url
-    ({"client_id_env": "TELEGRAM_BOT_TOKEN"}, "Hermes uses itself"),
-    ({"client_secret_env": "MATRIX_PASSWORD"}, "Hermes uses itself"),  # platform secrets too
+    ({"client_secret_env": "OPENROUTER_API_KEY"}, "reserved variable"),  # would be POSTed to token_url
+    ({"client_id_env": "TELEGRAM_BOT_TOKEN"}, "reserved variable"),
+    ({"client_secret_env": "MATRIX_PASSWORD"}, "reserved variable"),  # platform secrets too
     ({"id": 123}, "id"),
     ({"authorize_url": "https://accounts.example.com/o/oauth2/auth#consent"}, "authorize_url"),
     ({"token_url": "https://[oauth2.example.com/token"}, "token_url"),
@@ -747,8 +746,8 @@ def test_oauth_block_passes_and_a_token_url_in_code_is_only_a_warning(tmp_path):
     ({"hosts": ["docs.example.com:8443"]}, "hosts"),
     ({"hosts": ["10.0.0.1"]}, "hosts"),
     ({"client_id_env": "fixture_client_id"}, "client_id_env"),
-    ({"client_secret_env": "UNDECLARED_SECRET"}, "UNDECLARED_SECRET"),
-    ({"id": "openai-codex"}, "openai-codex"),
+    ({"client_secret_env": "UNDECLARED_SECRET"}, "must be declared"),
+    ({"id": "openai-codex"}, "reserved sign-in provider"),
 ])
 def test_oauth_form_errors_fail_admission(tmp_path, change, problem):
     plugin = _make_plugin(tmp_path, manifest=dict(OAUTH_MANIFEST, oauth=[_oauth_entry(**change)]))

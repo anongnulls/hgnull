@@ -20,7 +20,6 @@ import logging
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from utils.safe_diagnostics import safe_detail
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +120,5 @@ def known_reasoning_floor(
         provider, base_url, model,
     ):
         return reasoning_config
-    logger.info(
-        "Auxiliary %s: %s (%s) cannot disable reasoning; sending effort=%s up front",
-        safe_detail(task or "call"), safe_detail(_route_key(provider, base_url) or "provider"), safe_detail(model or "model"), REASONING_FLOOR_EFFORT,
-    )
+    logger.info("The auxiliary route requires reasoning. Setting effort to %s.", REASONING_FLOOR_EFFORT)
     return floor_reasoning_config(reasoning_config)

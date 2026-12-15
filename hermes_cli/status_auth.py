@@ -9,7 +9,6 @@ from hermes_cli.nous_account import (
     format_nous_portal_entitlement_message, get_nous_portal_account_info)
 from hermes_cli.nous_subscription import get_nous_subscription_features
 from tools.tool_backend_helpers import managed_nous_tools_enabled
-from hermes_cli import config
 from hermes_cli.credential_presence import pool_holds_credential_for
 from hermes_time import safe_strftime
 
@@ -22,14 +21,17 @@ def _format_iso_timestamp(value) -> str:
     try:
         parsed = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
     except Exception:
-        return value
+        return "(unknown)"
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return safe_strftime(parsed.astimezone(), "%Y-%m-%d %H:%M:%S %Z")
 
 
 def _qwen_expiry(expires_at_ms) -> str:
-    return datetime.fromtimestamp(int(expires_at_ms) / 1000, tz=UTC).isoformat()
+    try:
+        return datetime.fromtimestamp(int(expires_at_ms) / 1000, tz=UTC).isoformat()
+    except (OSError, OverflowError, TypeError, ValueError):
+        return "(unknown)"
 
 
 def _oauth_block(name: str, status: dict, hint: str, rows) -> None:
@@ -43,7 +45,7 @@ def _oauth_block(name: str, status: dict, hint: str, rows) -> None:
     for label, key, fmt, gate in rows:
         raw = status.get(key)
         if raw and (gate is None or gate == logged_in):
-            _status._detail(label, fmt(raw) if fmt else raw)
+            _status._detail(label, fmt(raw))
 
 
 # Values may be a single env var name (str) or a tuple of alternates (first found wins).
@@ -58,23 +60,20 @@ _API_KEYS: dict[str, str | tuple[str, ...]] = {
     "Browserbase": "BROWSERBASE_API_KEY",  # Optional — direct credentials only
     "FAL": "FAL_KEY", "ElevenLabs": "ELEVENLABS_API_KEY", "GitHub": "GITHUB_TOKEN"}
 
-# OAuth detail rows: (label, status key, formatter, gate) — see _oauth_block.
-_FILE_REFRESH_ROWS = (
-    ("Auth file:", "auth_store", None, None),
-    ("Refreshed:", "last_refresh", _format_iso_timestamp, None), ("Error:", "error", None, False))
+def _render_oauth_blocks(statuses):
+    # Only output UI labels, login state and validated metadata. Provider errors can contain tokens.
+    file_row = ("Auth file:", "auth_store", lambda _: "configured", None)
+    refresh_row = ("Refreshed:", "last_refresh", _format_iso_timestamp, None)
+    error_row = ("Error:", "error", lambda _: "Authentication failed. Sign in again.", False)
+    _oauth_block("OpenAI Codex", statuses.get("codex", {}), "hgnull model", (file_row, refresh_row, error_row))
+    _oauth_block("Qwen OAuth", statuses.get("qwen", {}), "hgnull model", (
+        ("Auth file:", "auth_file", lambda _: "configured", None),
+        ("Access exp:", "expires_at_ms", _qwen_expiry, None), error_row))
+    _oauth_block("MiniMax OAuth", statuses.get("minimax", {}), "hgnull auth add minimax-oauth", (
+        ("Region:", "region", lambda r: "cn" if r == "cn" else "global", True),
+        ("Access exp:", "expires_at", _format_iso_timestamp, None), error_row))
+    _oauth_block("xAI OAuth", statuses.get("xai", {}), "hgnull auth add xai-oauth", (file_row, refresh_row, error_row))
 
-_OAUTH_BLOCKS = (
-    # (row name, auth getter, login hint, detail rows)
-    ("OpenAI Codex", "get_codex_auth_status", "hgnull model", _FILE_REFRESH_ROWS),
-    ("Qwen OAuth", "get_qwen_auth_status", "hgnull model", (
-        ("Auth file:", "auth_file", None, None),
-        ("Access exp:", "expires_at_ms", _qwen_expiry, None),
-        ("Error:", "error", None, False))),
-    ("MiniMax OAuth", "get_minimax_oauth_auth_status", "hgnull auth add minimax-oauth", (
-        ("Region:", "region", None, True),
-        ("Access exp:", "expires_at", None, None),
-        ("Error:", "error", None, False))),
-    ("xAI OAuth", "get_xai_oauth_auth_status", "hgnull auth add xai-oauth", _FILE_REFRESH_ROWS))
 
 _APIKEY_PROVIDERS = {
     "Z.AI / GLM": ("GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY"), "Kimi / Moonshot": ("KIMI_API_KEY",),
@@ -99,7 +98,7 @@ def _render_api_keys(ctx):
         if not value and pool_holds_credential_for(pool_env):
             _status._row(name, True, "(auth pool)")
             continue
-        _status._row(name, bool(value), config.redact_key(value))
+        _status._row(name, bool(value), "configured" if value else "not configured")
 
 
 def _render_auth_providers(ctx):
@@ -109,14 +108,15 @@ def _render_auth_providers(ctx):
         # Read-only display: the refresh-free snapshot, so `hermes status` never performs an OAuth
         # refresh or burns a single-use refresh token.
         nous_status = auth.get_nous_auth_status_local()
-        statuses = {getter: getattr(auth, getter)() for _, getter, _, _ in _OAUTH_BLOCKS[:3]}
+        statuses = {"codex": auth.get_codex_auth_status() or {}, "qwen": auth.get_qwen_auth_status() or {},
+                    "minimax": auth.get_minimax_oauth_auth_status() or {}}
     except Exception:
         nous_status, statuses = {}, {}
     # xAI OAuth is guarded separately so an import failure there cannot disrupt the other rows.
     try:
-        statuses["get_xai_oauth_auth_status"] = auth.get_xai_oauth_auth_status() or {}
+        statuses["xai"] = auth.get_xai_oauth_auth_status() or {}
     except Exception:
-        statuses["get_xai_oauth_auth_status"] = {}
+        statuses["xai"] = {}
 
     info = None
     if any(nous_status.get(k) for k in ("logged_in", "access_token", "portal_base_url",
@@ -137,9 +137,8 @@ def _render_auth_providers(ctx):
         _status._detail("", UPGRADE_HINT)
         inference_url = nous_status.get("inference_base_url")
         if inference_url:
-            _status._detail("Inference:", inference_url)
-        for name, getter, hint, rows in _OAUTH_BLOCKS:
-            _oauth_block(name, statuses.get(getter, {}), hint, rows)
+            _status._detail("Inference:", "configured")
+        _render_oauth_blocks(statuses)
         return
     nous_error = nous_status.get("error")
     _status._row("Custom Portal", logged_in,
@@ -148,19 +147,18 @@ def _render_auth_providers(ctx):
     portal_url = nous_status.get("portal_base_url") or "(unknown)"
     inference_url = nous_status.get("inference_base_url") or (info.inference_base_url if info else None)
     for label, value, show in (
-        ("Portal URL:", portal_url, logged_in or portal_url != "(unknown)" or nous_error),
-        ("Inference:", inference_url, inference and inference_url),
+        ("Portal URL:", "configured" if portal_url != "(unknown)" else "(unknown)", logged_in or portal_url != "(unknown)" or nous_error),
+        ("Inference:", "configured", inference and inference_url),
         ("Access exp:", _format_iso_timestamp(nous_status.get("access_expires_at")),
          logged_in or nous_status.get("access_expires_at")),
         ("Key exp:", _format_iso_timestamp(nous_status.get("agent_key_expires_at")),
          logged_in or inference or nous_status.get("agent_key_expires_at")),
         ("Refresh:", "yes" if nous_status.get("has_refresh_token") else "no",
          logged_in or nous_status.get("has_refresh_token")),
-        ("Error:", nous_error, nous_error)):
+        ("Error:", "Authentication failed. Sign in again.", nous_error)):
         if show:
             _status._detail(label, value)
-    for name, getter, hint, rows in _OAUTH_BLOCKS:
-        _oauth_block(name, statuses.get(getter, {}), hint, rows)
+    _render_oauth_blocks(statuses)
 
 
 def _render_nous_gateway(ctx):
@@ -186,7 +184,8 @@ def _render_nous_gateway(ctx):
 
 def _render_apikey_providers(ctx):
     _status._section("API-Key Providers")
-    for pname, env_vars in _APIKEY_PROVIDERS.items():
+    for pname in _APIKEY_PROVIDERS:
+        env_vars = _APIKEY_PROVIDERS[pname]
         configured = bool(_status._first_env_value(env_vars)) or pool_holds_credential_for(env_vars)
         _status._row(pname, configured, "configured" if configured else "not configured (run: hgnull model)", 16, " ")
 
@@ -204,7 +203,7 @@ def _render_apikey_providers(ctx):
             models = probe_lmstudio_models(api_key=_status.get_env_value("LM_API_KEY") or "",
                                            base_url=base, timeout=1.5)
             ok = models is not None
-            msg = f"reachable ({len(models)} model(s)) at {base}" if ok else f"unreachable at {base}"
+            msg = f"reachable ({len(models)} model(s))" if ok else "unreachable"
         except AuthError:
             ok, msg = False, "auth rejected — set LM_API_KEY"
         _status._row("LM Studio", ok, msg, 16, " ")

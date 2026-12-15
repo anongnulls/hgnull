@@ -22,7 +22,6 @@ import logging
 import re
 from typing import Any, Optional
 
-from utils.safe_diagnostics import safe_detail
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +106,7 @@ def apply_pending_wire_switch(agent: Any) -> bool:
         switch_model(agent, agent.model, "nous", api_key=getattr(agent, "api_key", "") or "",
                      base_url=getattr(agent, "base_url", "") or "", api_mode=want)
     except Exception as exc:  # never let wire selection break a turn
-        logger.warning("nous wire auto: switch to %s failed (%s); staying on %s", safe_detail(want), type(exc).__name__, safe_detail(agent.api_mode))
+        logger.warning("Automatic protocol switch failed (%s). Keeping the current protocol.", type(exc).__name__)
         return False
     logger.info("nous wire auto: upstream=%s -> %s for the rest of session %s", upstream, want,
                 getattr(agent, "session_id", "?"))

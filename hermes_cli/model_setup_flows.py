@@ -12,7 +12,6 @@ import contextlib
 import argparse
 import os
 
-from hermes_cli.output_privacy import display_text
 from hermes_cli.config import clear_model_endpoint_credentials
 from hermes_cli.model_setup_flows_common import (
     _HTTP, _activate_provider_model, _ask, _commit_model_config, _curses_choice,
@@ -585,7 +584,7 @@ def _model_flow_vertex(config, current_model=""):
     # 1. Credential source detection (fast, no network / no google-auth import).
     sa_path = (get_env_value("VERTEX_CREDENTIALS_PATH") or get_env_value("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
     if sa_path:
-        print(display_text(f"  Vertex credentials: service account JSON ({sa_path}) ✓"))
+        print("  Vertex credentials: service account JSON configured ✓")
     else:
         _say("  Vertex credentials: Application Default Credentials (ADC)",
              "    Vertex uses OAuth2, not a static API key. Either:",
@@ -624,7 +623,7 @@ def _model_flow_vertex(config, current_model=""):
 
     # base_url is computed at runtime from project+region; do not pin it.
     # api_mode is dropped: chat_completions is the profile default.
-    _finish_model(selected, "vertex", f"  Default model set to: {selected} (via Google Vertex AI, {region})", no_change="  No change.",
+    _finish_model(selected, "vertex", "  Default model saved for Google Vertex AI.", no_change="  No change.",
                   drop_base_url=True, drop_api_mode=True, finish=_finish)
 
 
@@ -897,13 +896,15 @@ def _external_process_login_gate(profile, status) -> bool:
 def _plugin_flow_external_process(provider_id: str, profile) -> tuple[str, str] | None:
     from hermes_cli.auth import get_external_process_provider_status, resolve_external_process_provider_credentials
     status = get_external_process_provider_status(provider_id)
-    _say(f"  {profile.display_name or provider_id} delegates hgnull turns to a local `{status.get('command') or profile.process_command}` process.",
-         f"  Command: {status.get('resolved_command') or status.get('command') or '(not found)'}",
-         f"  Backend marker: {status.get('base_url') or profile.base_url}", "")
+    _say("  This provider delegates turns to an external process.",
+         "  Backend configured." if status.get("configured") else "  Backend unavailable.", "")
     try:
         creds = resolve_external_process_provider_credentials(provider_id)
     except Exception as exc:
-        _say(f"  ⚠ {exc}")
+        if getattr(exc, "code", None) == "missing_external_process_cli":
+            _say("  Could not find the provider CLI. Check the installation and command path.")
+        else:
+            _say("  Could not resolve external provider credentials. Check the provider login.")
         return None
     # A profile that can ask its CLI (``setup_status``) gates on login before anything is saved.
     probe = profile.setup_status()

@@ -16,6 +16,7 @@ import contextlib
 import json
 import os
 import secrets
+import stat
 import threading
 import time
 import zipfile
@@ -68,12 +69,17 @@ async def _bounded_json(request: Request) -> dict[str, Any]:
 def _upload_path(profile: Optional[str], upload_id: str) -> Path:
     if len(upload_id) != _UPLOAD_ID_LEN or not all(c in "0123456789abcdef" for c in upload_id):
         raise HTTPException(status_code=404, detail="Unknown upload")
-    return _backups(profile) / f"{_UPLOAD_PREFIX}{upload_id}.zip"
+    path = _backups(profile) / f"{_UPLOAD_PREFIX}{upload_id}.zip"
+    if path.is_symlink():
+        raise HTTPException(status_code=404, detail="Unknown upload")
+    return path
 
 
 def _read_chunk(target: Path, offset: int, length: int) -> dict[str, Any]:
-    size = target.stat().st_size
-    with target.open("rb") as handle:
+    from hermes_cli.web_routers.ops import _open_dashboard_backup
+
+    with _open_dashboard_backup(target) as handle:
+        size = os.fstat(handle.fileno()).st_size
         handle.seek(offset)
         data = handle.read(length)
     return {"data": base64.b64encode(data).decode("ascii"), "offset": offset, "size": size,
@@ -87,7 +93,7 @@ async def read_dashboard_backup_chunk(archive: str, offset: int = 0, length: int
     from hermes_cli.web_routers.ops import _dashboard_backup_path
     if offset < 0 or not 0 < length <= CHUNK_MAX:
         raise HTTPException(status_code=400, detail="offset/length out of range")
-    target = _dashboard_backup_path(archive, profile)
+    target = await asyncio.to_thread(_dashboard_backup_path, archive, profile)
     return await asyncio.to_thread(_read_chunk, target, offset, length)
 
 
@@ -107,8 +113,27 @@ def _append(path: Path, offset: int, data: bytes, create: bool) -> int:
     off the chunks written after it."""
     if create:
         path.parent.mkdir(parents=True, exist_ok=True)
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    with _upload_lock(path), path.open("r+b") as handle:
+
+    def open_upload():
+        from hermes_cli.web_paths import _parent_fd
+
+        flags = os.O_RDWR | (os.O_CREAT | os.O_EXCL if create else 0)
+        try:
+            if os.name == "nt":
+                if path.resolve() != path:
+                    raise HTTPException(409, "Transfer upload changed")
+                fd = os.open(path, flags | os.O_BINARY, 0o600)
+            else:
+                with _parent_fd(path) as parent:
+                    fd = os.open(path.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent)
+            return os.fdopen(fd, "r+b")
+        except OSError:
+            raise HTTPException(status_code=409, detail="Cannot open transfer upload") from None
+
+    with _upload_lock(path), open_upload() as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise HTTPException(409, "Invalid transfer upload")
         received = handle.seek(0, os.SEEK_END)
         if offset > received:
             raise HTTPException(status_code=409, detail={"code": "offset_gap", "received": received,
@@ -165,10 +190,17 @@ async def restore_transfer(request: Request, profile: Optional[str] = None):
     path, size = _upload_path(profile, str(body.get("upload_id") or "")), body.get("size")
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Unknown upload")
-    received = path.stat().st_size
-    if not isinstance(size, int) or received != size:
-        raise HTTPException(status_code=409, detail=f"The upload holds {received} bytes, not {size}")
-    if not await asyncio.to_thread(zipfile.is_zipfile, path):
+
+    def valid_upload():
+        from hermes_cli.web_routers.ops import _open_dashboard_backup
+
+        with _upload_lock(path), _open_dashboard_backup(path) as handle:
+            received = os.fstat(handle.fileno()).st_size
+            if type(size) is not int or received != size:
+                raise HTTPException(status_code=409, detail=f"The upload holds {received} bytes, not {size}")
+            return zipfile.is_zipfile(handle)
+
+    if not await asyncio.to_thread(valid_upload):
         path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="The upload is not a valid zip file")
     started = _spawn_import(str(path), True, profile, keep_host=True, messaging_off=True, routines_paused=True)

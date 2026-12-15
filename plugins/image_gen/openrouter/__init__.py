@@ -465,11 +465,28 @@ def _model_slug(model_id: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in model_id)
 
 
-def _save_image_api_entry(entry: dict[str, Any], prefix: str) -> Optional[str]:
+def _checked_image_data(encoded: str, headers: dict[str, str]) -> str:
+    """Reject accidental authorization echoes before saving an inline payload."""
+    compact = "".join(encoded.split())
+    decoded = base64.b64decode(compact, validate=True)
+    token = headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    raw_token = token.encode("utf-8")
+    # Local servers sometimes accept a single dummy character, which can
+    # occur in ordinary binary data. Reject exact echoes at every length.
+    if not decoded or compact == token or decoded == raw_token or (
+        len(raw_token) >= 8 and (token in compact or raw_token in decoded)
+    ):
+        raise ValueError("Invalid inline image response")
+    return compact
+
+
+def _save_image_api_entry(entry: dict[str, Any], prefix: str, headers: dict[str, str]) -> Optional[str]:
     """Cache one ``data[]`` entry; ``None`` without b64/URL. Raises on write failure."""
     b64 = entry.get("b64_json")
     if isinstance(b64, str) and b64.strip():
-        return str(save_b64_image(b64, prefix=prefix, extension=_extension_for(entry.get("media_type"))))
+        return str(save_b64_image(
+            _checked_image_data(b64, headers), prefix=prefix, extension=_extension_for(entry.get("media_type")),
+        ))
     url = entry.get("url")
     if isinstance(url, str) and url.strip():
         return str(save_url_image(url.strip(), prefix=prefix))
@@ -686,7 +703,7 @@ class OpenRouterCompatImageProvider(ImageGenProvider):
             )
         prefix = f"{self._name}_{_model_slug(model_id)}"
         try:
-            saved = [p for p in (_save_image_api_entry(e, prefix) for e in entries) if p]
+            saved = [p for p in (_save_image_api_entry(e, prefix, headers) for e in entries) if p]
         except Exception as exc:
             return _fail(f"Could not save generated image: {exc}", "io_error")
         if not saved:
@@ -736,7 +753,7 @@ class OpenRouterCompatImageProvider(ImageGenProvider):
         try:
             if first.startswith("data:"):
                 b64 = first.split(",", 1)[1] if "," in first else ""
-                saved_path = save_b64_image(b64, prefix=f"{self._name}_gen")
+                saved_path = save_b64_image(_checked_image_data(b64, headers), prefix=f"{self._name}_gen")
             else:
                 saved_path = save_url_image(first, prefix=f"{self._name}_gen")
         except Exception as exc:

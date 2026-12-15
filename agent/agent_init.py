@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse, urlunparse
 
-from agent.diagnostics import endpoint_label
 from utils.safe_diagnostics import safe_detail
 
 from agent.context_compressor import ContextCompressor
@@ -646,7 +645,7 @@ def _init_anthropic_client(agent, api_key, base_url, _provider_timeout):
         from agent.bedrock_adapter import bind_bedrock_runtime
         bind_bedrock_runtime(agent, base_url, "anthropic_messages")
         if not agent.quiet_mode:
-            print(f"🤖 AI Agent initialized with model: {safe_detail(agent.model)} (AWS Bedrock + AnthropicBedrock SDK, {safe_detail(agent._bedrock_region)})")
+            print("AI agent initialized with the native Bedrock client")
         return
     # ANTHROPIC_TOKEN fallback only for native Anthropic — other anthropic_messages providers
     # must use their own key or Anthropic credentials leak to third-party endpoints.
@@ -680,7 +679,7 @@ def _init_anthropic_client(agent, api_key, base_url, _provider_timeout):
     agent._anthropic_client = build_anthropic_client(effective_key, base_url, timeout=_provider_timeout, provider=agent.provider,
                                                      requested_provider=getattr(agent, "requested_provider", None))
     if not agent.quiet_mode:
-        print(f"🤖 AI Agent initialized with model: {safe_detail(agent.model)} (Anthropic native)")
+        print("AI agent initialized with the native Anthropic client")
         _print_key_banner(effective_key, "token")
 
 
@@ -865,7 +864,7 @@ def _init_openai_client(agent, api_key, base_url, fallback_model, _provider_time
         client_kwargs = _routed_client_kwargs(agent, fallback_model, _provider_timeout)
         if client_kwargs is None:  # init-time fallback bound the MoA facade or the Anthropic client
             if not agent.quiet_mode and agent._anthropic_client is None:
-                print(f"🤖 AI Agent initialized with MoA preset: {safe_detail(agent.model)}")
+                print("AI agent initialized with the configured MoA preset")
             return
     from hermes_cli.providers import is_actual_route
     if is_actual_route(agent.provider, client_kwargs.get("base_url", "")):
@@ -886,9 +885,9 @@ def _init_openai_client(agent, api_key, base_url, fallback_model, _provider_time
     try:
         agent.client = agent._create_openai_client(client_kwargs, reason="agent_init", shared=True)
         if not agent.quiet_mode:
-            print(f"🤖 AI Agent initialized with model: {safe_detail(agent.model)}")
+            print("AI agent initialized with the configured model")
             if base_url:
-                print(f"🔗 Using custom endpoint: {endpoint_label(base_url)}")
+                print("Using a custom endpoint")
             from gateway.warning_notifications import warning_notifications_enabled
             _print_key_banner(client_kwargs.get("api_key", "none"), "API key",
                               warn_missing=warning_notifications_enabled(agent.platform))
@@ -1621,7 +1620,7 @@ def _warn_invalid_custom_provider_context_length(agent, _custom_providers) -> No
         _cp_ctx = _cp_model_cfg.get("context_length") if isinstance(_cp_model_cfg, dict) else None
         if _cp_ctx is not None and _positive_int(_cp_ctx) is None:
             _warn_invalid_config_int(
-                f"context_length for model {agent.model!r} in custom_providers",
+                "context_length for the configured model in custom_providers",
                 _cp_ctx, _CTX_LEN_REQUIREMENT, "auto-detection", "auto-detected context window",
                 agent=agent,
             )

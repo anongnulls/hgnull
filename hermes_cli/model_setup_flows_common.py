@@ -48,6 +48,22 @@ def _ask(prompt: str, *, secret: bool = False, raw: bool = False, cancel_msg: st
         return on_cancel
 
 
+def _credential_source_label(env_var: str, source: str) -> str:
+    """Describe the credential location without reflecting plugin labels or key names."""
+    if source.startswith("credential_pool:"):
+        return " (credential pool)"
+    if not (source or env_var):
+        return ""
+    from hermes_cli.env_loader import get_secret_source
+
+    external = get_secret_source(source or env_var)
+    if external == "bitwarden":
+        return " (from Bitwarden)"
+    if external == "1password":
+        return " (from 1Password)"
+    return " (external secret source)" if external else ""
+
+
 def _existing_api_key_for_model_flow(provider_id: str, pconfig) -> tuple[str, str]:
     """Resolve an existing wizard credential without changing its storage."""
     from hermes_cli.auth import _resolve_api_key_provider_secret

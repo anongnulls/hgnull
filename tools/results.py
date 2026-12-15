@@ -414,6 +414,12 @@ def _is_host_side_env(env) -> bool:
     return env_uses_host_filesystem(env)
 
 
+def _archive_text(content: str) -> str:
+    """Apply profile and format-aware redaction before any preview or publication."""
+    from agent.redact import redact_for_egress
+    return redact_for_egress(redact_exact_values(content), urls=True)
+
+
 def _write_to_spillover(content: str, filename: str, subdir: str = SPILLOVER_SUBDIR, exclusive: bool = False):
     """Write host-side to $HGNULL_HOME/<subdir> (default cache/spillover); returns path str or None.
 
@@ -421,28 +427,20 @@ def _write_to_spillover(content: str, filename: str, subdir: str = SPILLOVER_SUB
     output saved": a partially-flushed or corrupted file (quota, ENOSPC race) fails closed to the
     bounded inline truncation instead of referencing an archive that silently lost bytes.
     """
-    data = redact_exact_values(content).encode("utf-8", errors="replace")
-    created = False
+    from utils.spill_safety import ensure_spill_dir
+
+    # This archive survives the conversation and can be reopened by a tool.
+    # Scrub complete values before encoding; verify the exact sanitized bytes.
+    data = _archive_text(content).encode("utf-8", errors="replace")
     try:
         from hermes_constants import get_hermes_home
-        spill_dir = get_hermes_home() / subdir
-        spill_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        spill_dir = ensure_spill_dir(get_hermes_home() / subdir)
         path = spill_dir / filename
-        if exclusive:  # Never overwrite another original.
-            with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as fh:
-                created = True
-                fh.write(data)
-        else:
-            write_private_bytes(path, data)
+        write_private_bytes(path, data, exclusive=exclusive)
         persisted_size = os.stat(path).st_size
         # Size first (cheap), then the bytes: the content is already in memory.
         exact = persisted_size == len(data) and path.read_bytes() == data
     except OSError as exc:
-        if exclusive and created:
-            try:
-                path.unlink()
-            except OSError as cleanup_error:
-                logger.warning("Partial archive cleanup failed: %s", type(cleanup_error).__name__)
         logger.warning("Archive write failed: %s", type(exc).__name__)
         return None
     if not exact:
@@ -996,8 +994,8 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
     # The size decision above stays on the raw inline result (that is what cost context); the file
     # and the preview carry the pageable text inside an MCP envelope (#90426).
     page = _pageable_text(redact_exact_values(content))
-    page = _Pageable(redact_exact_values(page.text), redact_exact_values(page.lead),
-                     redact_exact_values(page.trail), page.command_output)
+    page = _Pageable(_archive_text(page.text), _archive_text(page.lead),
+                     _archive_text(page.trail), page.command_output)
     persisted_content = page.content
     filename = _safe_result_filename(tool_use_id)
     preview, has_more = _head_tail_preview(page, config.preview_size) or generate_preview(

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from http.client import HTTPConnection
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import pytest
@@ -28,6 +30,25 @@ def idp(monkeypatch, tmp_path):
     server = FakeIdP().start()
     yield server
     server.stop()
+
+
+@pytest.mark.parametrize("redirects", [
+    [], ["https://example.invalid:8000/callback"], ["http://127.0.0.1:8000/unregistered"],
+    ["http://127.0.0.1:8000/callback\r\n"], ["http://localhost:0/callback"],
+    ["http://localhost:8000/callback"] * 2,
+])
+def test_idp_rejects_unregistered_redirect_before_issuing_code(idp, redirects):
+    query = urlencode({"code_challenge_method": "S256", "code_challenge": "fixture",
+                       "state": "test", "redirect_uri": redirects}, doseq=True)
+    conn = HTTPConnection("127.0.0.1", idp.server.server_port, timeout=5)
+    try:
+        conn.request("GET", f"/authorize?{query}")
+        with conn.getresponse() as response:
+            assert response.status == 400
+            assert response.getheader("Location") is None
+        assert not idp.codes
+    finally:
+        conn.close()
 
 
 def _config(idp: FakeIdP, **overrides) -> pkce.OAuthPKCEConfig:

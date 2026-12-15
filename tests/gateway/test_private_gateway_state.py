@@ -43,7 +43,7 @@ def test_metadata_reads_refuse_symlink(tmp_path):
     assert status._read_json_file(link) is None
     assert pairing._load_json_file(link) == {}
     data.write_text('"456"')
-    assert whatsapp_identity._read_mapping(link) == ""
+    assert whatsapp_identity._read_mapping(tmp_path, "123") == ""
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
@@ -122,3 +122,46 @@ def test_no_lock_created_by_probe(tmp_path):
     path = tmp_path / "gateway.lock"
     assert not is_gateway_runtime_lock_active(path)
     assert not path.exists()
+
+
+def test_mapping_paths_are_single_bounded_identifiers(tmp_path, monkeypatch):
+    from gateway import whatsapp_identity
+
+    def unexpected_read(path):
+        pytest.fail("invalid identifier reached the filesystem")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(whatsapp_identity, "read_metadata", unexpected_read)
+        for invalid in ("", "../outside", "a/b", "a\\b", "123_reverse", "１２３", "lid-mapping-" * 5000):
+            assert whatsapp_identity._read_mapping(tmp_path, invalid) == ""
+
+    (tmp_path / "lid-mapping-123_reverse.json").write_text('"456"', encoding="utf-8-sig")
+    assert whatsapp_identity._read_mapping(tmp_path, "123", reverse=True) == "456"
+    assert whatsapp_identity._read_mapping(tmp_path, "123") == ""
+
+
+def test_single_profile_routes_require_registered_home(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import hermes_constants
+    from hermes_cli import profiles
+    from gateway.platforms import api_server, webhook
+
+    home = tmp_path / "worker"
+    home.mkdir()
+    (tmp_path / "other").mkdir()
+    monkeypatch.setattr(hermes_constants, "get_hermes_home", lambda: home)
+    monkeypatch.setattr(profiles, "_get_profiles_root", lambda: tmp_path)
+    adapter = SimpleNamespace(gateway_runner=None)
+
+    for module, cls in ((api_server, api_server.APIServerAdapter), (webhook, webhook.WebhookAdapter)):
+        def resolve(name):
+            request = SimpleNamespace(match_info={"profile": name})
+            return cls._resolve_request_profile(adapter, request)
+
+        assert resolve("worker") is None
+        for rejected in ("other", "../worker", "other/../worker", "absent"):
+            assert resolve(rejected) is module._PROFILE_REJECTED
+        # A missing entry cannot be selected just by spelling the current home.
+        home.rmdir()
+        assert resolve("worker") is module._PROFILE_REJECTED
+        home.mkdir()

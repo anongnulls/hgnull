@@ -240,8 +240,11 @@ def _skip(seen: set, excluded: set, *keys: str) -> bool:
     return any(k in seen for k in lowered) or any(k in excluded for k in lowered)
 
 
-def _iter_builtin_candidates(models_dev_data: dict, excluded: set, seen: set):
-    """Yield ``(hermes_id, mdev_id, pconfig, env_vars)`` for section-1 rows.
+def _iter_builtin_candidates(models_dev_data: dict, excluded: set, seen: set, *, for_picker: bool = False):
+    """Yield only the two public catalog IDs for authenticated section-1 rows.
+
+    Keep the auth registry and credential descriptors inside this check. Neither
+    belongs in the picker payload or in the labels consumed by CLI menus.
 
     Skips vendor names that alias through an aggregator (bare "openai" -> "openrouter" would
     silently switch a user onto an endpoint they may have no key for), aliases of another canonical
@@ -249,6 +252,7 @@ def _iter_builtin_candidates(models_dev_data: dict, excluded: set, seen: set):
     unroutable providers. PROVIDER_REGISTRY env var names win over local-catalog's."""
     from agent.models_dev import models_dev_provider_map
     from hermes_cli.auth import PROVIDER_REGISTRY, is_runtime_provider_routable
+    from hermes_cli.model_switch import _scoped_key_env
     from hermes_cli.models import _AGGREGATOR_PROVIDERS
     from hermes_cli.providers import ALIASES
     for hermes_id, mdev_id in models_dev_provider_map().items():
@@ -273,8 +277,10 @@ def _iter_builtin_candidates(models_dev_data: dict, excluded: set, seen: set):
         if (pconfig and pconfig.auth_type != "api_key") or not is_runtime_provider_routable(hermes_id):
             continue
         env_vars = list(pconfig.api_key_env_vars) if pconfig and pconfig.api_key_env_vars else pdata.get("env", [])
-        if isinstance(env_vars, list):
-            yield hermes_id, mdev_id, pconfig, env_vars
+        if not isinstance(env_vars, list):
+            continue
+        if _any_env(env_vars, _scoped_key_env) or _raw_pool_usable(hermes_id, for_picker=for_picker):
+            yield hermes_id, mdev_id
 
 
 def _auth_store_has_provider(*keys: str) -> bool:
@@ -646,9 +652,8 @@ def _collect_authed_provider_slugs(
         slugs.append(slug)
         seen.update(k.lower() for k in keys)
 
-    for hermes_id, _mdev_id, _pconfig, env_vars in _iter_builtin_candidates(models_dev_data, excluded_set, seen):
-        if _any_env(env_vars, _scoped_key_env) or _raw_pool_usable(hermes_id):
-            _emit(hermes_id, hermes_id)
+    for hermes_id, _mdev_id in _iter_builtin_candidates(models_dev_data, excluded_set, seen):
+        _emit(hermes_id, hermes_id)
 
     mdev_to_hermes = {v: k for k, v in models_dev_provider_map().items()}
     for pid, overlay in hermes_overlays().items():
@@ -820,13 +825,10 @@ def _lap_lmstudio_row(b: _PickerBuild, user_providers: dict) -> None:
 
 def _lap_builtin_rows(b: _PickerBuild, data: dict, user_providers: dict) -> None:
     """Section 1: models.dev-mapped providers with api_key auth."""
-    from hermes_cli.model_switch import _declared_model_ids, _scoped_key_env
+    from hermes_cli.model_switch import _declared_model_ids
+    from hermes_cli.models import _PROVIDER_LABELS
     from agent.models_dev import get_provider_info
-    for hermes_id, mdev_id, pconfig, env_vars in _iter_builtin_candidates(data, b.excluded, b.seen_slugs):
-        # Per-profile scope, never raw os.environ: a secondary profile's picker otherwise listed the
-        # LAUNCH profile's env-keyed providers and hid its own .env-keyed ones.
-        if not (_any_env(env_vars, _scoped_key_env) or _raw_pool_usable(hermes_id, for_picker=b.for_picker)):
-            continue
+    for hermes_id, mdev_id in _iter_builtin_candidates(data, b.excluded, b.seen_slugs, for_picker=b.for_picker):
         model_ids = _live_or_curated_ids(hermes_id, b.curated, non_blocking=b.non_blocking_catalogs)
         # A providers.<built-in>.models block extends the discovered catalog; section 3 cannot
         # emit it later because this row owns the slug.
@@ -834,7 +836,7 @@ def _lap_builtin_rows(b: _PickerBuild, data: dict, user_providers: dict) -> None
         configured_models = _declared_model_ids(configured.get("models")) if isinstance(configured, dict) else []
         model_ids = list(dict.fromkeys([*configured_models, *model_ids]))
         pinfo = get_provider_info(mdev_id)
-        display_name = pconfig.name if pconfig and pconfig.name else (pinfo.name if pinfo else mdev_id)
+        display_name = _PROVIDER_LABELS.get(hermes_id) or (pinfo.name if pinfo else mdev_id)
         b.add_builtin_row(
             hermes_id, display_name, b.current_provider in (hermes_id, mdev_id), model_ids, "built-in")
 

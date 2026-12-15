@@ -1,4 +1,4 @@
-"""Slack slash-command payload decoding: the gateway text and the thread anchor of a slash."""
+"""Slack slash-command payload parsing for the gateway text and the thread anchor of a slash."""
 
 from __future__ import annotations
 

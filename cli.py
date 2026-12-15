@@ -1084,11 +1084,11 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
         agent_key = getattr(self.agent, "api_key", None)
         display_key = agent_key or self.api_key
         if label := credential_label(display_key):
-            api_key_display = label
-        elif isinstance(display_key, str) and len(display_key) > 12:
-            api_key_display = "configured (agent)" if agent_key else "configured (CLI)"
+            credential_status = label
+        elif isinstance(display_key, str) and display_key.strip():
+            credential_status = "configured (agent)" if agent_key else "configured (CLI)"
         else:
-            api_key_display = _t("cli.config.api_key_not_set")
+            credential_status = _t("cli.config.api_key_not_set")
 
         title = _t("cli.config.title")
         width = 50
@@ -1104,7 +1104,7 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
             ("cli.config.section_model", (
                 ("cli.config.label_model", self.model),
                 ("cli.config.label_base_url", safe_detail(self.base_url)),
-                ("cli.config.label_api_key", api_key_display))),
+                ("cli.config.label_api_key", credential_status))),
             ("cli.config.section_terminal", (
                 ("cli.config.label_environment", terminal_env),
                 *((("cli.config.label_ssh_target", ssh_target),) if ssh_target else ()),

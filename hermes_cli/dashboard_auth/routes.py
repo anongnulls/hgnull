@@ -25,12 +25,13 @@ import threading
 import time
 from collections import OrderedDict, deque
 from typing import Any, Deque, Dict
-from urllib.parse import quote, unquote, urlencode, urlparse, urlsplit, urlunparse
+from urllib.parse import unquote, urlencode, urlparse, urlsplit, urlunparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import URL
 
 from hermes_cli import webapp_sign_in
 from hermes_cli.dashboard_auth import (
@@ -320,11 +321,13 @@ async def auth_login(request: Request, provider: str, next: str = ""):
         prefix = _prefix(request)
         if prefix and not re.fullmatch(r"(?:/[a-zA-Z0-9._~-]+)+", prefix):
             raise _http(400, "Invalid dashboard prefix")
-        login_url = f"{prefix}/login"
-        if safe_next:
-            login_url = f"{login_url}?next={quote(safe_next, safe='')}"
-        if not is_same_origin_path(login_url):
+        login_path = f"{prefix}/login"
+        if not is_same_origin_path(login_path):
             raise _http(400, "Invalid login path")
+        # Set the destination before attaching the optional, encoded query value.
+        login_url = URL(path=login_path)
+        if safe_next:
+            login_url = login_url.include_query_params(next=safe_next)
         return RedirectResponse(url=login_url, status_code=302)
     resp = _start_upstream_login(
         request, p, audit_failure=True, extra_pkce={"next": safe_next} if safe_next else {})

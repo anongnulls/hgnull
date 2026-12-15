@@ -11,8 +11,6 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from agent.diagnostics import endpoint_label
-from utils.safe_diagnostics import safe_detail
 
 from agent.image_eviction_policy import images_all_within_many_image_limit, latched_retire_count, outbound_image_retire_count, outbound_retired_image_ids
 from agent.compression_marker import (
@@ -2085,12 +2083,10 @@ class ContextCompressor(
             return
         self._log_init_summary = False
         logger.info(
-            "Context compressor initialized: model=%s context_length=%d threshold=%d (%.0f%%) "
-            "target_ratio=%.0f%% tail_budget=%d provider=%s base_url=%s",
-            safe_detail(self.model), self._resolved_context_length, self.threshold_tokens,
-            self.threshold_percent * 100, self.summary_target_ratio * 100,
-            self.tail_token_budget,
-            safe_detail(self.provider or "none"), endpoint_label(self.base_url),
+            "Context compressor initialized: context_length=%d threshold=%d (%.0f%%) target_ratio=%.0f%% "
+            "tail_budget=%d",
+            self._resolved_context_length, self.threshold_tokens, self.threshold_percent * 100,
+            self.summary_target_ratio * 100, self.tail_token_budget,
         )
 
     def _resolve_context_length(self) -> int:
@@ -3478,9 +3474,8 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
         # Per-attempt observable (#114594): with this line a stalled attempt is distinguishable from a slow
         # one — silence before it is prompt build, silence after it is the summary provider.
         logger.info(
-            "Compression summary call dispatched: model=%s prompt_chars=%s prompt_build_ms=%s",
-            safe_detail(self.summary_model or self.model), f"{sum(len(m.get('content') or '') for m in messages):,}",
-            _latency_info["prompt_build_ms"],
+            "Compression summary call dispatched: prompt_chars=%d prompt_build_ms=%s",
+            sum(len(m.get("content") or "") for m in messages), _latency_info["prompt_build_ms"],
         )
         try:
             with aux_interrupt_protection():

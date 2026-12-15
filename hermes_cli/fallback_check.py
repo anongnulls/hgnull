@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 from typing import Any, Optional
 
 from hermes_cli.output_privacy import display_text
-from utils.safe_diagnostics import safe_detail
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +143,23 @@ def _without_sdk_retries(client: Any) -> Any:
     return client
 
 
+def _diagnostic_endpoint(value: Any) -> str:
+    """Keep local port diagnostics. Never expose endpoint credentials, path segments or queries."""
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(str(value or ""))
+        scheme = "https" if parts.scheme == "https" else "http" if parts.scheme == "http" else None
+        local = next((name for name in ("localhost", "127.0.0.1", "::1") if name == parts.hostname), None)
+        if scheme and local:
+            host = "[::1]" if local == "::1" else local
+            port = f":{parts.port}" if parts.port is not None else ""
+            version = "/v1" if parts.path.rstrip("/") == "/v1" else ""
+            return f"{scheme}://{host}{port}{version}"
+    except ValueError:
+        pass
+    return ""
+
+
 def check_entry_static(entry: dict[str, Any]) -> EntryCheck:
     """Resolve ``entry`` the way the fallback switch does; never sends an inference request."""
     from hermes_cli.auth import AuthError
@@ -159,19 +175,22 @@ def check_entry_static(entry: dict[str, Any]) -> EntryCheck:
         # An unknown provider is a config error; every other AuthError is a credential problem,
         # which is also what makes the real resolution-time walker skip the entry.
         result.configured = exc.code != "invalid_provider"
-        result.error_class, result.error = ("auth" if result.configured else "config"), _redacted(exc)
+        result.error_class, result.error = ("auth" if result.configured else "config"), "Check provider configuration and credentials."
         return result
-    except Exception as exc:  # health: allow BLE001 -- per-entry diagnostic boundary; logged with traceback
-        logger.debug("fallback check: %s/%s did not resolve", result.provider, result.model, exc_info=True)
-        result.error_class, result.error = "config", _redacted(exc) or type(exc).__name__
+    except Exception:
+        logger.debug("Fallback check: could not resolve the configured provider")
+        result.error_class, result.error = "config", "Could not resolve the configured provider."
         return result
     result.configured = True
     from agent.chat_completion_helpers import _fallback_api_mode_hint
-    result.base_url = _redacted(runtime.get("base_url"))
+    result.base_url = _diagnostic_endpoint(runtime.get("base_url"))
     explicit, hinted = _fallback_api_mode_hint(entry, result.provider, str(entry.get("base_url") or "").strip())
     # bind_route_entry keeps an explicit or non-chat hint and re-detects only a default chat one.
-    result.api_mode = hinted if explicit or hinted != "chat_completions" else str(runtime.get("api_mode") or hinted)
-    result.auth_source = str(runtime.get("source") or "")
+    mode = hinted if explicit or hinted != "chat_completions" else runtime.get("api_mode") or hinted
+    modes = ("chat_completions", "anthropic_messages", "codex_responses", "codex_app_server", "responses")
+    result.api_mode = next((name for name in modes if name == mode), "other")
+    sources = ("config:providers", "pool", "explicit", "env", "oauth", "device_code", "vertex-oauth", "azure-explicit")
+    result.auth_source = next((name for name in sources if name == runtime.get("source")), "other")
     result.auth_ready = runtime_has_credentials(runtime)
     if not result.auth_ready:
         result.error_class = "auth"
@@ -214,9 +233,8 @@ def check_entry_live(entry: dict[str, Any], result: EntryCheck) -> EntryCheck:
             result.latency_ms = _elapsed_ms(started)
         verdict = classify_api_error(exc, provider=provider, model=result.model)
         result.inference_ready, result.error_class = False, f"live_{verdict.reason.value}"
-        result.error = _redacted(exc, secrets, max_chars=300) or type(exc).__name__
-        # No traceback: exception text can carry the key, and log redaction is pattern-based too.
-        logger.debug("fallback check: live probe of %s/%s failed: %s", safe_detail(result.provider), safe_detail(result.model), safe_detail(result.error))
+        result.error = "Live fallback probe failed. Check the endpoint and provider credentials."
+        logger.debug("Fallback check: live probe failed")
     return result
 
 
@@ -262,7 +280,7 @@ def _judge_answer(result: EntryCheck, raw: Any, model: str, client: Any, secrets
         setattr(error, outcome.PROVIDER_ERROR_ATTR, embedded)
         result.inference_ready = False
         result.error_class = f"live_{outcome.error_class(error, provider=provider, model=result.model)}"
-        result.error = _redacted(error, secrets, max_chars=300)
+        result.error = "The provider returned an error instead of a completion."
     # Partial text under a failed status, or beside a choice-level error (OpenRouter's
     # ``finish_reason: "error"``), is not an answer. An empty stream is re-aggregated into a choice
     # with an empty message: content (or reasoning) is the evidence a model ran, not the shape.
@@ -273,7 +291,7 @@ def _judge_answer(result: EntryCheck, raw: Any, model: str, client: Any, secrets
         result.error = "the provider answered without a usable completion"
     elif not answered_by_requested_model(model, returned):
         result.inference_ready, result.error_class = False, "model_mismatch"
-        result.error = _redacted(f"requested {model!r} but {returned!r} answered", secrets)
+        result.error = "A different model answered the request."
     else:
         result.inference_ready = True
 

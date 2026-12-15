@@ -21,7 +21,6 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any, Callable, Dict, FrozenSet, Optional
 from urllib.parse import parse_qs, urlparse
-from utils.safe_diagnostics import safe_detail
 from agent.deadline import poll_until
 from hermes_cli.auth_constants import (
     AuthError, DEFAULT_NOUS_PORTAL_URL, DEVICE_AUTH_POLL_INTERVAL_CAP_SECONDS,
@@ -305,8 +304,7 @@ def _resolve_verify(
         ca_path = str(effective_ca)
         if not os.path.isfile(ca_path):
             logger.warning(
-                "CA bundle path does not exist: %s — falling back to default certificates",
-                safe_detail(ca_path))
+                "CA bundle path does not exist — falling back to default certificates")
             return _default_verify()
         return ssl.create_default_context(cafile=ca_path)
     return _default_verify()
@@ -373,10 +371,18 @@ def _print_device_code_instructions(
     if not (1 <= len(user_code) <= 64 and user_code.isascii()
             and all(c.isalnum() or c in "-_ " for c in user_code)):
         raise ValueError("Invalid pairing code")
-    print()
-    print("To continue:")
-    print(f"  1. Open: {verification_url}")
-    print(f"  2. If prompted, enter code: {user_code}")
+    # Pairing information is for the person at the terminal. Keep it out
+    # of redirected output (including JSON-RPC pipes and CI logs). Prefer
+    # stderr so piping stdout still leaves an interactive sign-in path.
+    terminal = next((stream for stream in (sys.stderr, sys.stdout)
+                     if stream is not None and stream.isatty()), None)
+    if terminal:
+        terminal.write(
+            f"\nTo continue:\n  1. Open: {verification_url}\n"
+            f"  2. If prompted, enter code: {user_code}\n")
+        terminal.flush()
+    elif not open_browser:
+        print("Pairing details hidden. Follow the sign-in prompt in your client or retry in a terminal.")
     if not open_browser:
         return
     try:
@@ -388,7 +394,8 @@ def _print_device_code_instructions(
     if opened:
         print("  (Opened browser for verification)")
     else:
-        print(f"  Could not open browser automatically {failure_dash} use the URL above.")
+        hint = "use the URL above" if terminal else "retry in an interactive terminal"
+        print(f"  Could not open browser automatically {failure_dash} {hint}.")
 
 
 class DeviceFlowCancelled(Exception):

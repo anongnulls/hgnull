@@ -186,7 +186,7 @@ def compute_prompt_breakdown(platform: str = "cli") -> dict[str, Any]:
     ]
     return {
         "platform": platform,
-        "model": getattr(agent, "model", "") or "",
+        "model": "configured" if getattr(agent, "model", "") else "",
         "system_prompt": _size(full),
         "skills_index": _size(skills_index),
         "memory": _size(memory_block),
@@ -236,8 +236,8 @@ def cmd_prompt_size(args: Any) -> None:
     """Entry point for ``hermes prompt-size``."""
     try:
         data = compute_prompt_breakdown(getattr(args, "platform", "cli") or "cli")
-    except Exception as e:
-        print(f"Could not compute prompt-size breakdown: {e}")
+    except Exception:
+        print("Could not compute prompt-size breakdown. Check the model and toolset configuration.")
         return
     data = display_payload(data)
     print(json.dumps(data, ensure_ascii=False, indent=2) if getattr(args, "json", False) else render_breakdown(data))

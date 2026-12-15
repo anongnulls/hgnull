@@ -62,3 +62,12 @@ def test_attachment_name_resolution(home):
     assert not (home / "missing").exists()
     with pytest.raises(ValueError):
         kb._safe_attachment_name("C:file.txt")
+
+
+def test_board_slug_has_only_ascii_filesystem_spellings(home):
+    # Unicode lowercasing used to silently turn a Kelvin sign into ASCII k.
+    assert kb.board_dir("  K-42_a ") == kb.boards_root() / "k-42_a"
+    for alias in ("\N{KELVIN SIGN}-42_a", "k/42", "..", "_archived", "k" * 65):
+        with pytest.raises(ValueError):
+            kb.board_dir(alias)
+    assert not kb.boards_root().exists()

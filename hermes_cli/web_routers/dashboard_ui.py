@@ -317,12 +317,23 @@ async def post_agent_plugin_activate(request: Request):
     except Exception:
         body = {}
     name = _validate_plugin_name(str((body or {}).get("name") or ""))
-    from hermes_constants import get_hermes_home, hermes_home_key, profile_name_for_home
-    from hermes_cli.web_paths import local_path
-    home = local_path(str((body or {}).get("home") or ""))
-    profile = profile_name_for_home(home) if home.is_absolute() else None
-    if profile is None:
+    from hermes_constants import get_hermes_home, hermes_home_key
+    from hermes_cli.profiles import get_profile_dir
+    from hermes_cli.web_server_profiles import checked_profile_id
+
+    # Treat the submitted home only as a selector. Never inspect a client
+    # pathname or follow a client-supplied link to locate a profile.
+    selection = Path(str((body or {}).get("home") or ""))
+    default_home = get_profile_dir("default")
+    if selection == default_home:
+        profile, home = "default", default_home
+    elif selection.is_absolute() and selection.parent == default_home / "profiles":
+        profile = checked_profile_id(selection.name)
+        home = get_profile_dir(profile)
+    else:
         raise HTTPException(status_code=400, detail="Not a hgnull profile home.")
+    if selection != home:
+        raise HTTPException(status_code=400, detail="Home is not served by this backend.")
     from hermes_cli.plugins_activation import go_live_outcome
 
     def _run():

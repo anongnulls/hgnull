@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from agent.compaction_events import log_identifier
 from agent.conversation_compression import _emit_aborted_attempt_telemetry, compress_context
 from agent.context_compressor import ContextCompressor
 from tests.fakes.fake_llm_provider import Text
@@ -95,9 +96,9 @@ def test_compression_attempt_telemetry_is_metadata_only(caplog):
 
     assert payload["event"] == "compression_attempt"
     assert payload["attempt_id"]
-    assert payload["session_id"] == "session-telemetry-test"
+    assert payload["session_id"] == log_identifier("session_id", "session-telemetry-test")
     assert payload["trigger_source"] == "manual"
-    assert payload["main_model"] == "test/main-model"
+    assert payload["main_model"] == log_identifier("main_model", "test/main-model")
     assert payload["main_context_limit"] == 100_000
     assert payload["current_estimated_tokens"] == 75_000
     assert payload["effective_threshold"] == compressor.threshold_tokens
@@ -440,7 +441,7 @@ def test_pool_saturation_emit_does_not_inherit_previous_attempt_telemetry(caplog
 
     payload = _extract_telemetry(caplog)
     assert payload["failure_class"] == "pool_saturated"
-    assert payload["session_id"] == "session-telemetry-test"
+    assert payload["session_id"] == log_identifier("session_id", "session-telemetry-test")
     assert payload.get("commit_ms") is None
     assert payload.get("middle_window_tokens") is None
 
@@ -490,6 +491,6 @@ def test_late_unwinding_attempt_keeps_its_own_identity_after_a_newer_attempt_sta
     ]
     by_trigger = {payload["trigger_source"]: payload for payload in records}
     assert len(records) == 2 and set(by_trigger) == {"pre_api", "post_tool"}
-    assert by_trigger["pre_api"]["session_id"] == "session-A"
-    assert by_trigger["post_tool"]["session_id"] == "session-B"
+    assert by_trigger["pre_api"]["session_id"] == log_identifier("session_id", "session-A")
+    assert by_trigger["post_tool"]["session_id"] == log_identifier("session_id", "session-B")
     assert by_trigger["pre_api"]["attempt_id"] != by_trigger["post_tool"]["attempt_id"]

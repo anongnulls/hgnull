@@ -15,7 +15,6 @@ from contextlib import suppress
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List
 
-from utils.safe_diagnostics import safe_detail
 
 from agent.display import redact_tool_args_for_display
 from agent.reasoning_summaries import redact_reasoning_fields
@@ -1238,8 +1237,7 @@ def _sanitize_consumer_codex_request(agent: Any, request: dict[str, Any]) -> dic
             sanitized.pop("extra_body")
         dropped_from.append("extra_body")
     if dropped_from:
-        logger.warning("Dropped unsupported prompt_cache_retention at consumer Codex wire boundary (model=%s, via %s).",
-                       safe_detail(sanitized.get("model", getattr(agent, "model", "unknown"))), safe_detail(", ".join(dropped_from)))
+        logger.warning("Dropped unsupported prompt_cache_retention at consumer Codex wire boundary")
     return sanitized
 
 
@@ -1343,10 +1341,13 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
 
     def _log_failure(exc: BaseException) -> None:
         request_body_bytes, exception_chain = _codex_request_failure_details(exc)
-        logger.warning("Codex Responses request failed: serialized_request_body_bytes=%s stream_opened=%s "
-                       "exception_chain=%s model=%s attempt=%s", "unknown" if request_body_bytes is None else request_body_bytes,
-                       str(writer_token["value"] is not None).lower(), safe_detail(exception_chain), safe_detail(getattr(agent, "model", "unknown")),
-                       f"{attempt + 1}/{max_stream_retries + 1}")
+        logger.warning(
+            "Codex Responses request failed: serialized_request_body_bytes=%s stream_opened=%s "
+            "exception_chain=%s attempt=%s/%s",
+            "unknown" if request_body_bytes is None else request_body_bytes,
+            str(writer_token["value"] is not None).lower(), exception_chain, attempt + 1,
+            max_stream_retries + 1,
+        )
         if writer_token["value"] is None:
             # No stream ever opened: the user gets one line naming host/attempts/size (#97548).
             buffer_connect_exhausted_notice(
@@ -1484,9 +1485,9 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                     _log_failure(exc)
                     raise
                 logger.debug(
-                    "Codex Responses stream connect failed (attempt %s/%s); retrying. %s error=%s" if event_stream is None
-                    else "Codex Responses stream transport failed mid-iteration (attempt %s/%s); retrying. %s error=%s",
-                    attempt + 1, max_stream_retries + 1, safe_detail(agent._client_log_context()), type(exc).__name__,
+                    "Codex Responses stream %s failed (attempt %s/%s). Retrying after %s.",
+                    "connect" if event_stream is None else "transport",
+                    attempt + 1, max_stream_retries + 1, type(exc).__name__,
                 )
                 if not intercepted_events:  # zero-event attempt: never resend a pathological payload silently
                     api_kwargs = _prune_zero_event_retry_payload(api_kwargs, attempt + 1, max_stream_retries + 1)
@@ -1504,8 +1505,8 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                 if (attempt < max_stream_retries and writer_token["value"] is None
                         and isinstance(exc.__cause__, _httpx.TransportError)):
                     logger.debug(
-                        "Codex Responses pre-stream connect failed (attempt %s/%s); retrying. %s error=%s",
-                        attempt + 1, max_stream_retries + 1, safe_detail(agent._client_log_context()), type(exc).__name__,
+                        "Codex Responses pre-stream connect failed (attempt %s/%s). Retrying after %s.",
+                        attempt + 1, max_stream_retries + 1, type(exc).__name__,
                     )
                     continue
                 _log_failure(exc)
@@ -1513,10 +1514,11 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
             if not agent._interrupt_requested:
                 _drain_for_finalizer(event_stream)
             if final.status in {"incomplete", "failed"}:
-                logger.warning("Codex Responses stream terminal status=%s "
-                               "(incomplete_details=%s, error=%s, streamed_chars=%d). %s",
-                               safe_detail(final.status), bool(final.incomplete_details), bool(final.error),
-                               sum(len(p) for p in agent._codex_streamed_text_parts), safe_detail(agent._client_log_context()))
+                logger.warning(
+                    "Codex Responses stream terminated (incomplete_details=%s, error=%s, streamed_chars=%d)",
+                    bool(final.incomplete_details), bool(final.error),
+                    sum(len(p) for p in agent._codex_streamed_text_parts),
+                )
             return final
         finally:
             # relay_llm.stream is ManagedLlmStream, whose close() always owns the provider stream; only

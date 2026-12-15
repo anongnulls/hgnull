@@ -64,7 +64,9 @@ def cmd_usage(args: argparse.Namespace) -> int:
     snapshot = fetch_account_usage(provider, on_error=failures.append)
     if snapshot is None:
         # stdout stays empty on failure (documented); the one stderr line names the cause.
-        print(display_text(f"No account usage available for provider '{provider}': {_usage_failure(provider, failures)}."),
+        from agent.account_usage import _USAGE_FETCHERS
+        label = next((name for name in _USAGE_FETCHERS if name == provider), "selected")
+        print(display_text(f"No account usage available for provider '{label}': {_usage_failure(provider, failures)}."),
               file=sys.stderr)
         return 1
     if getattr(args, "json", False):

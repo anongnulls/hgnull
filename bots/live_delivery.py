@@ -16,7 +16,6 @@ from contextlib import ExitStack, contextmanager
 from hermes_dir_acl import make_user_dir, unusable_dir_remedy
 
 from utils import atomic_json_write, fsync_directory
-from utils.safe_diagnostics import safe_detail
 from pathlib import Path
 from typing import Any, Callable
 
@@ -156,13 +155,13 @@ class MailboxUnusable(PermissionError):
 
 
 def _unusable(root: Path, exc: PermissionError) -> MailboxUnusable:
-    remedy = unusable_dir_remedy(root)
+    remedy = unusable_dir_remedy("<profile>/runtime/bot_live_delivery")
     level = logging.DEBUG if root in _warned_unusable else logging.WARNING
     _warned_unusable.add(root)
     log.log(
         level, "bot_live_delivery: mailbox directory is not usable by this process; "
         "Bot Chat deliveries are paused until it is repaired. To repair, %s",
-        safe_detail(remedy))
+        remedy)
     return MailboxUnusable(exc.errno, f"bot mailbox directory is not usable: {exc}", str(root))
 
 

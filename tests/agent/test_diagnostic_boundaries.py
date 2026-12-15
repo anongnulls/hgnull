@@ -155,19 +155,21 @@ def test_existing_isolated_homes_stay_accessible(tmp_path):
 def test_exclusive_reports_and_media_preserve_existing_files(tmp_path):
     import pytest
     from agent.curator import _write_file
-    from agent.provider_media import _new_output
+    from tools.private_output import open_private_binary
 
     path = tmp_path / "existing"
     path.write_text("original")
     assert not _write_file(path, "report", lambda: "replacement")
     with pytest.raises(FileExistsError):
-        with _new_output(path):
-            pytest.fail("overwrote a prior file")
+        with open_private_binary(path, exclusive=True) as staged:
+            staged.write(b"replacement")
+            assert path.read_text() == "original"
     assert path.read_text() == "original"
     partial = tmp_path / "partial"
     with pytest.raises(OSError):
-        with _new_output(partial) as output:
+        with open_private_binary(partial, exclusive=True) as output:
             output.write(b"incomplete")
+            assert not partial.exists()
             raise OSError("test stream failure")
     assert not partial.exists()
 
@@ -183,3 +185,15 @@ def test_delegation_console_and_spinner_redact_before_clipping(capsys):
     assert "private-head" not in spinner.print_above.call_args.args[0]
     assert "private-head" not in capsys.readouterr().out
     assert "private-head" not in _short(url, 50)
+
+
+def test_image_provider_rejects_encoded_authorization_echo():
+    import base64
+    import pytest
+    from plugins.image_gen.openrouter import _checked_image_data
+
+    headers = {"Authorization": "Bearer synthetic-private-value"}
+    for body in (b"synthetic-private-value", b"prefix synthetic-private-value suffix"):
+        with pytest.raises(ValueError, match="Invalid inline image"):
+            _checked_image_data(base64.b64encode(body).decode(), headers)
+    assert _checked_image_data("YWJj\nZA==", headers) == "YWJjZA=="

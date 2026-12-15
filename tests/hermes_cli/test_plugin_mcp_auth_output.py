@@ -1,0 +1,122 @@
+"""OAuth diagnostics must not echo the values supplied for authentication."""
+
+import json
+import logging
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from hermes_cli import mcp_config, plugin_oauth, plugins_cmd, plugins_cmd_catalog
+
+
+@pytest.mark.parametrize("exact", [False, True])
+def test_plugin_logout_omits_credential_shaped_provider(monkeypatch, capsys, caplog, tmp_path, exact):
+    marker = "opaque-example-value"
+    provider = f"{marker}:demo"
+    entries = [(marker, "1", "", "user", tmp_path / name, name)
+               for name in (marker if exact else "first", "second")]
+    monkeypatch.setattr(plugins_cmd, "_discover_all_plugins", lambda: entries)
+    monkeypatch.setattr(plugin_oauth, "plugin_key", lambda path: path.name)
+    monkeypatch.setattr(plugin_oauth, "_read_grant", lambda key: {} if key == provider else None)
+    write = Mock()
+    monkeypatch.setattr(plugin_oauth, "_write_grant", write)
+
+    with caplog.at_level(logging.WARNING):
+        assert plugin_oauth.handle_auth_action("logout", SimpleNamespace(), provider)
+    write.assert_called_once_with(provider, None)
+    output = capsys.readouterr()
+    assert "Signed out" in output.out
+    assert "multiple" in caplog.text.lower()
+    assert marker not in output.out + output.err + caplog.text
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_plugin_validation_omits_oauth_values(tmp_path, capsys, as_json):
+    marker = "opaque-example-value"
+    client = {"id": "test", "authorize_url": "https://id.example.org/auth",
+              "token_url": "https://id.example.org/token", "scopes": ["read"],
+              "hosts": ["api.example.org"], "client_id_env": "TEST_ID",
+              "client_secret_env": marker}
+    (tmp_path / "plugin.yaml").write_text(json.dumps({
+        "name": "sample", "version": "1", "description": "sample", "oauth": [client],
+    }))
+    with pytest.raises(SystemExit) as exc:
+        plugins_cmd_catalog.cmd_validate(str(tmp_path), as_json=as_json)
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert "client_secret_env" in output.out
+    assert marker not in output.out + output.err
+    if as_json:
+        check = next(c for c in json.loads(output.out)["checks"] if c["name"] == "oauth")
+        assert check["ok"] is False
+
+
+@pytest.mark.parametrize("failure", ["missing", "transport", "registration", "success"])
+def test_mcp_reauth_keeps_private_config_and_errors_off_console(monkeypatch, capsys, failure):
+    pytest.importorskip("mcp")
+    from tools.mcp import auth
+    from tools.mcp.auth import coordinator, flows
+
+    marker = "opaque-example-value"
+    url = f"https://service.example.org/path/{marker}"
+    config = {"auth": "oauth", "oauth": {"client_secret": marker}, "url": url}
+    monkeypatch.setattr(mcp_config, "_get_mcp_servers", lambda: {marker: config})
+    monkeypatch.setattr("hermes_cli.profiles_run_elsewhere.run_elsewhere_for_home", lambda _: None)
+    monkeypatch.setattr(coordinator, "get_manager", lambda: Mock())
+    monkeypatch.setattr(auth.HermesTokenStorage, "remove", Mock())
+    monkeypatch.setattr(mcp_config, "_oauth_tokens_present", lambda name: failure != "missing")
+    monkeypatch.setattr(flows, "login_device", Mock(side_effect=AssertionError))
+    probe = Mock(return_value=[("test", "description")])
+    if failure in ("transport", "registration"):
+        probe.side_effect = RuntimeError(f"{failure} 403 {marker}" if failure == "registration" else marker)
+    monkeypatch.setattr(mcp_config, "_probe_single_server", probe)
+
+    mcp_config.cmd_mcp_reauth(SimpleNamespace(all=True))
+    probe.assert_called_once()
+    assert probe.call_args.args[0] == marker
+    assert probe.call_args.args[1]["url"] == url
+    output = capsys.readouterr()
+    assert marker not in output.out + output.err
+    assert ("1/1" if failure == "success" else "0/1") in output.out
+    if failure == "missing":
+        assert "client_id" in output.out
+    elif failure == "registration":
+        assert "registration" in output.out
+    elif failure == "transport":
+        assert "Authentication failed" in output.out
+
+
+def test_plugin_consent_identifies_recipients_without_url_details(monkeypatch, capsys):
+    marker = "opaque-example-value"
+    client = plugin_oauth.OAuthClient(
+        id="demo", authorize_url=f"https://login.example.org/auth?info={marker}",
+        token_url=f"https://tokens.example.org/{marker}", scopes=("read",),
+        client_id_env="DEMO_ID", hosts=("api.example.org",), client_secret_env="DEMO_PRIVATE_ENV",
+    )
+    monkeypatch.setattr(plugin_oauth, "_unattended", lambda: False)
+    monkeypatch.setattr(plugin_oauth, "_pkce_config", Mock(return_value=object()))
+    monkeypatch.setattr("hermes_cli.auth_oauth_pkce_plugin.login", Mock(return_value={}))
+    save = Mock()
+    monkeypatch.setattr(plugin_oauth, "_write_grant", save)
+    assert plugin_oauth._cli_add(SimpleNamespace(no_browser=True), client, "sample:demo")
+    save.assert_called_once_with("sample:demo", {"fingerprint": client.fingerprint})
+    output = capsys.readouterr()
+    assert all(label in output.out for label in (
+        "login.example.org", "tokens.example.org", "api.example.org", "client secret",
+    ))
+    assert marker not in output.out + output.err
+    assert "DEMO_PRIVATE_ENV" not in output.out + output.err
+
+
+def test_token_cache_debug_omits_server_and_exception(monkeypatch, caplog):
+    pytest.importorskip("mcp")
+    from tools.mcp import auth
+
+    marker = "opaque-example-value"
+    monkeypatch.setattr(auth, "HermesTokenStorage", Mock(side_effect=OSError(marker)))
+    with caplog.at_level(logging.DEBUG):
+        assert mcp_config._oauth_tokens_present(marker)
+        assert not mcp_config._oauth_tokens_saved(marker)
+    assert "Could not check" in caplog.text
+    assert marker not in caplog.text

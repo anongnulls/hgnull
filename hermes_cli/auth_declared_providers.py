@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from utils.safe_diagnostics import safe_detail
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +73,7 @@ def resolve_declared_api_key_provider(provider_id: str) -> dict[str, Any]:
     try:
         config = load_config() or {}
     except (OSError, RuntimeError):
-        logger.debug("Declared provider %r: config load failed", safe_detail(provider_id))
+        logger.debug("Declared provider configuration could not be loaded")
         config = {}
     _stored_key, entry = find_provider_entry(config.get("providers"), provider_id)  # load_config() expanded ${VAR} refs
     if not isinstance(entry, dict) or not is_provider_enabled(entry):

@@ -8,13 +8,12 @@ consumers keep one source.
 from __future__ import annotations
 
 import copy
-import json
 import logging
 import time
 import uuid
 from typing import Any
 
-from agent.compaction_events import publish_attempt
+from agent.compaction_events import compaction_log_record, publish_attempt
 
 logger = logging.getLogger("agent.conversation_compression")
 
@@ -80,8 +79,7 @@ def _attempt_seed(
 
 def _log_attempt_record(payload: dict[str, Any]) -> None:
     """The one attempt log line; ``scripts/micro_compaction_report.py`` parses this prefix."""
-    from agent.redact_structured import redact_structured
-    logger.info("context compression attempt telemetry: %s", json.dumps(redact_structured(payload), sort_keys=True, separators=(",", ":")))
+    logger.info("context compression attempt telemetry: %s", compaction_log_record(payload))
 
 
 # Fields describing the rewritten transcript; the input-side counts (messages_before, tokens_before) stay.
@@ -155,7 +153,7 @@ def _emit_compression_attempt_telemetry(
 
             record_prepared_compaction("compaction_failed", failure_class=payload.get("failure_class") or "")
     except Exception as exc:
-        logger.debug("failed to emit compression attempt telemetry: %s", exc, exc_info=True)
+        logger.debug("failed to emit compression attempt telemetry: %s", type(exc).__name__)
 
 
 def _emit_aborted_attempt_telemetry(
@@ -191,7 +189,7 @@ def _emit_bypassed_attempt_telemetry(
         _log_attempt_record(payload)
         publish_attempt(agent, payload)
     except Exception as exc:
-        logger.debug("failed to emit compression attempt telemetry: %s", exc, exc_info=True)
+        logger.debug("failed to emit compression attempt telemetry: %s", type(exc).__name__)
     finally:
         # compress_context opened the thread-local shared-metric lifecycle before reaching this exit.
         # Bypassed attempts are log-only, so retire that lifecycle explicitly; otherwise an unrelated

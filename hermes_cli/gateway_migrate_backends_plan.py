@@ -13,7 +13,7 @@ import ipaddress
 import os
 import re
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from hermes_cli import gateway_migrate_backends_timeouts as _timeouts
@@ -670,7 +670,10 @@ def _manual_public_url(plan: BackendPlan, host) -> None:
 
 def _select(plan: BackendPlan, items: list[BackendItem], address, host) -> None:
     """Fill ``candidates`` / ``unsupported`` with this home's backends (Desktop-owned never)."""
-    mine = [i for i in items if i.supervisor not in _NEVER_TOUCHED and _for_this_home(i, host, plan)]
+    # Ownership is the only use of a discovered home. Do not retain paths from
+    # another process's environment in a plan that can be printed as JSON.
+    mine = [replace(i, hermes_home=None) for i in items
+            if i.supervisor not in _NEVER_TOUCHED and _for_this_home(i, host, plan)]
     for i in items:
         if i.running and i.this_home is None and i.supervisor not in _NEVER_TOUCHED:
             plan.notices.append(f"Skipped pid {i.pid}: its HGNULL_HOME could not be read.")
@@ -1154,7 +1157,7 @@ def _legacy_home_problem(unit: dict, host) -> Optional[str]:
     if problem:
         return f"which hgnull home it serves cannot be told ({problem})"
     if env.get("HGNULL_HOME"):
-        return None if host.same_home(env["HGNULL_HOME"]) else f"it serves another hgnull home ({env['HGNULL_HOME']})"
+        return None if host.same_home(env["HGNULL_HOME"]) else "it serves another hgnull home"
     mine = host.default_home(env)  # a unit that pins no HGNULL_HOME runs its own default home
     if mine is None:
         return "which hgnull home it serves cannot be told (its HOME is not a plain absolute path)"

@@ -13,14 +13,9 @@ from agent.redact import (
 from agent.redact_headers import SECRET_HEADER_NAME_LIST
 
 _REDACTED = "[REDACTED]"
-_EMAIL_ADDRESS_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+-])"
-    r"[A-Za-z0-9._%+-]+@"
-    # systemd template instances (user@1000.service) are not addresses; .target is a real TLD.
-    r"(?![A-Za-z0-9.-]+\.(?:service|slice|scope|socket|mount|timer)(?![A-Za-z0-9._%+-]))"
-    r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
-    r"(?![A-Za-z0-9._%+-])"
-)
+_EMAIL_WORD_RE = re.compile(r"[A-Za-z0-9._%+-]+")
+# Unit instances like user@1000.service are not addresses. .target is a real TLD.
+_SYSTEMD_UNIT_SUFFIXES = {"service", "slice", "scope", "socket", "mount", "timer"}
 
 # Support uploads are a strict opt-in surface: agent.redact's query-param names
 # plus a few support-only extras, compared by compact name so snake_case,
@@ -209,6 +204,30 @@ def _redact_headers_and_argv(text: str) -> str:
     )
 
 
+def _redact_email_addresses(text: str) -> str:
+    """Scan each word once, including long local parts and malformed domains."""
+    if "@" not in text:
+        return text
+    parts = []
+    offset = 0
+    previous = None
+    for word in _EMAIL_WORD_RE.finditer(text):
+        if previous and previous.end() + 1 == word.start() and text[previous.end()] == "@":
+            host, _, suffix = word.group().rpartition(".")
+            if (
+                host and not any(ch in host for ch in "_%+")
+                and len(suffix) >= 2 and suffix.isalpha()
+                and suffix not in _SYSTEMD_UNIT_SUFFIXES
+            ):
+                parts.extend((text[offset:previous.start()], "[REDACTED_EMAIL]"))
+                offset = word.end()
+                previous = None
+                continue
+        previous = word
+    parts.append(text[offset:])
+    return "".join(parts)
+
+
 def redact_debug_support_text(value: object, *, max_chars: int | None = None) -> str:
     """Strictly scrub one debug/support value, then apply an optional character cap.
 
@@ -223,7 +242,7 @@ def redact_debug_support_text(value: object, *, max_chars: int | None = None) ->
         text = redact_sensitive_text(text, force=True, redact_url_credentials=True)
         text = _redact_url_params(text)
         text = _redact_headers_and_argv(text)
-        text = _EMAIL_ADDRESS_RE.sub("[REDACTED_EMAIL]", text)
+        text = _redact_email_addresses(text)
     except Exception:
         return REDACTION_UNAVAILABLE
     return text[:max_chars] if max_chars is not None else text

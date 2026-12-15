@@ -8,7 +8,6 @@ import threading
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from utils.safe_diagnostics import safe_detail
 from agent.subagents import config as delegate_tool_config
 from agent.subagents.redaction import (
     parent_copy, redact_child_result, redact_child_text, redact_child_value, redact_summary,
@@ -306,8 +305,8 @@ def _apply_summary_budget(results: list[dict[str, Any]], parent_agent) -> None:
         if spill_path:
             entry["summary_full_path"] = spill_path
         logger.debug(
-            "[subagent-%s] summary trimmed %d → ~%d chars (spill=%s)", safe_detail(entry.get("task_index", "?")), len(summary), cap,
-            safe_detail(spill_path or "none"),
+            "Subagent summary trimmed from %d to about %d chars (spilled=%s)",
+            len(summary), cap, bool(spill_path),
         )
 
 _PARENT_FINALIZATION_LOCK_GUARD = threading.Lock()

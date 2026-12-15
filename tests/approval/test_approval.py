@@ -796,8 +796,8 @@ class TestSmartDeniedPrompt:
 
         assert result == "deny"
 
-    def test_smart_deny_offers_only_once_and_deny(self, capsys):
-        with mock_patch("builtins.input", return_value="deny"):
+    def test_smart_deny_offers_only_once_and_deny(self):
+        with mock_patch("builtins.input", return_value="deny") as reader:
             prompt_dangerous_approval(
                 "rm -rf /tmp/example",
                 "recursive delete",
@@ -805,7 +805,7 @@ class TestSmartDeniedPrompt:
                 smart_denied=True,
             )
 
-        rendered = capsys.readouterr().out
+        rendered = reader.call_args.args[0]
         assert "[o]nce" in rendered and "[d]eny" in rendered
         assert "[s]ession" not in rendered and "[a]lways" not in rendered
 

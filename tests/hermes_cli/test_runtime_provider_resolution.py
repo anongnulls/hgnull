@@ -2250,5 +2250,6 @@ def test_configured_key_env_resolving_empty_is_logged(monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="hermes_cli.runtime_provider"):
         assert rp.resolve_runtime_provider(requested="custom:scw")["api_key"] == "no-key-required"
         assert rp.resolve_runtime_provider(requested="custom:local")["api_key"] == "no-key-required"
-    hits = [r for r in caplog.records if "UNSET_LLM_KEY" in r.getMessage()]
-    assert len(hits) == 1 and "scw" in hits[0].getMessage()
+    hits = [r for r in caplog.records if "key_env is set but" in r.getMessage()]
+    assert len(hits) == 1 and "no-key-required" in hits[0].getMessage()
+    assert "UNSET_LLM_KEY" not in caplog.text and "scw" not in caplog.text

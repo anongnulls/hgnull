@@ -2,12 +2,9 @@
 
 Base URL: `https://api.github.com`
 
-All requests need: `-H "Authorization: token $GITHUB_TOKEN"`
-
-Use the `gh-env.sh` helper to set `$GITHUB_TOKEN`, `$GH_OWNER`, `$GH_REPO` automatically:
-```bash
-source "${HGNULL_HOME:-$HOME/.hgnull}/skills/github/github-auth/scripts/gh-env.sh"
-```
+Use `gh api` with an authenticated GitHub CLI. The curl examples require
+curl 8.3+ and an existing `GITHUB_TOKEN` environment variable. Run the
+check in `auth.md` before making requests.
 
 ## Repositories
 
@@ -130,30 +127,30 @@ Most list endpoints support:
 ## Rate Limits
 
 - Authenticated: 5,000 requests/hour
-- Check remaining: `curl -s -H "Authorization: token $GITHUB_TOKEN" https://api.github.com/rate_limit`
+- Check remaining: `curl -s --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' https://api.github.com/rate_limit`
 
 ## Common curl Patterns
 
 ```bash
 # GET
-curl -s -H "Authorization: token $GITHUB_TOKEN" \
+curl -s --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO
 
 # POST with JSON body
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/issues \
   -d '{"title": "...", "body": "..."}'
 
 # PATCH (update)
 curl -s -X PATCH \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/issues/42 \
   -d '{"state": "closed"}'
 
 # DELETE
 curl -s -X DELETE \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/issues/42/labels/bug
 
 # Parse JSON response with python3

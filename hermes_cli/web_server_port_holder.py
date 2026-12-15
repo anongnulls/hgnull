@@ -113,19 +113,32 @@ def probe_addresses(host: str) -> tuple[str, ...]:
     import ipaddress
     import socket
 
+    def is_wildcard(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return ip.is_unspecified or (
+            isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None
+            and ip.ipv4_mapped.is_unspecified
+        )
+
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
     if host not in ("", "*"):
         try:
-            if not ipaddress.ip_address(host).is_unspecified:
-                return (host,)
+            ip = ipaddress.ip_address(host)
         except ValueError:
-            return (host,)
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+            # Resolve once, as bind would. A name or alternate numeric spelling
+            # can resolve to a wildcard, and must never reach bind unchecked.
+            try:
+                sockaddr = socket.getaddrinfo(host, 0, family, socket.SOCK_STREAM)[0][4]
+                ip = ipaddress.ip_address(sockaddr[0])
+            except (OSError, ValueError, IndexError):
+                return ()
+        if not is_wildcard(ip):
+            return (ip.compressed,)
     addresses = {"::1" if family == socket.AF_INET6 else "127.0.0.1"}
     try:
         import psutil
         for group in psutil.net_if_addrs().values():
             for interface in group:
-                if interface.family == family and not ipaddress.ip_address(interface.address).is_unspecified:
+                if interface.family == family and not is_wildcard(ipaddress.ip_address(interface.address)):
                     addresses.add(interface.address)
     except (ImportError, OSError, ValueError):
         pass  # The eventual listener still handles any conflicts on unavailable interfaces.

@@ -56,7 +56,27 @@ def test_device_pairing_rejects_embedded_secrets_and_controls(capsys):
             _print_device_code_instructions(link, code, open_browser=False)
     assert not capsys.readouterr().out
     _print_device_code_instructions(url + "?user_code=PAIR", "PAIR", open_browser=False)
-    assert "enter code: PAIR" in capsys.readouterr().out
+    redirected = capsys.readouterr()
+    assert "PAIR" not in redirected.out + redirected.err
+    assert url not in redirected.out + redirected.err
+    assert "terminal" in redirected.out
+
+
+@pytest.mark.parametrize("interactive", ["stdout", "stderr"])
+def test_device_pairing_uses_only_the_interactive_stream(monkeypatch, interactive):
+    import io
+    import sys
+    from hermes_cli.auth_device_flow import _print_device_code_instructions
+
+    out, err = io.StringIO(), io.StringIO()
+    tty, pipe = (out, err) if interactive == "stdout" else (err, out)
+    monkeypatch.setattr(tty, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(sys, "stdout", out)
+    url = "https://example.test/connect?code=PAIR"
+    _print_device_code_instructions(url, "PAIR", open_browser=False)
+    assert url in tty.getvalue() and "enter code: PAIR" in tty.getvalue()
+    assert "PAIR" not in pipe.getvalue() and url not in pipe.getvalue()
 
 
 def test_region_requires_exact_origin():

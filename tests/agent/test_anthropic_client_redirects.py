@@ -50,8 +50,13 @@ class _Origin:
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 origin.seen.append(({k.lower(): v for k, v in self.headers.items()}, body))
                 if origin.redirects:
+                    paths = ("/v1/messages", "/v1/messages?beta=true", "/model/m/invoke")
+                    suffix = next((path for path in paths if self.path == path), None)
+                    if suffix is None:
+                        self.send_error(404)
+                        return
                     target = origin.redirects.pop(0)
-                    location = (target() if callable(target) else target) + self.path
+                    location = (target() if callable(target) else target) + suffix
                     if "\r" in location or "\n" in location:
                         self.send_error(400)
                         return
@@ -89,6 +94,15 @@ def origins(monkeypatch):
 def _ask(client):
     reply = client.messages.create(model="m", max_tokens=8, messages=[{"role": "user", "content": "sentinel-conversation"}])
     assert reply.content[0].text == "ok"
+
+
+def test_fixture_never_redirects_unrecognized_paths(origins):
+    first, second = origins
+    first.redirects = [second.url]
+    response = httpx.post(first.url + "/other", follow_redirects=False)
+    assert response.status_code == 404
+    assert "location" not in response.headers
+    assert first.redirects == [second.url]
 
 
 def test_cross_origin_redirect_is_refused_before_anything_reaches_the_new_origin(origins, monkeypatch):
@@ -145,16 +159,16 @@ def test_explicit_port_zero_is_not_the_default_port(origins, monkeypatch):
 
     def handler(request):
         sent.append(request.headers["host"])
-        return httpx.Response(307, headers={"location": "http://sentinel.invalid:0/next"})
+        return httpx.Response(307, headers={"location": "http://127.0.0.1:0/next"})
 
     wrapper = _base_client.SyncHttpxClientWrapper
     monkeypatch.setattr(_base_client, "SyncHttpxClientWrapper",
                         lambda **opts: wrapper(transport=httpx.MockTransport(handler), **opts))
-    with anthropic_adapter.build_anthropic_client("sentinel-api-key", "http://sentinel.invalid") as client:
+    with anthropic_adapter.build_anthropic_client("sentinel-api-key", "http://127.0.0.1") as client:
         with pytest.raises(RedirectRefusedError, match="different origin"):
             _ask(client)
 
-    assert sent == ["sentinel.invalid"]
+    assert sent == ["127.0.0.1"]
 
 
 def test_refused_redirect_fails_the_turn_without_retrying(origins, monkeypatch):
@@ -198,6 +212,7 @@ def test_abandoned_client_closes_its_connections(origins):
 def test_bedrock_client_and_its_cache_warming_clone_refuse_cross_origin_redirects(origins, monkeypatch):
     first, second = origins
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "sentinel-bedrock-bearer")
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("ANTHROPIC_BEDROCK_BASE_URL", first.url)
     client = anthropic_adapter.build_anthropic_bedrock_client("us-east-1")
     first.redirects = [lambda: second.url, lambda: second.url]
@@ -222,6 +237,7 @@ def test_bedrock_cross_origin_redirect_is_refused_with_aws_credentials(origins, 
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "sentinel-secret-key")
     monkeypatch.setenv("AWS_SESSION_TOKEN", "sentinel-session-token")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("ANTHROPIC_BEDROCK_BASE_URL", first.url)
     with anthropic_adapter.build_anthropic_bedrock_client("us-east-1") as client:
         with pytest.raises(RedirectRefusedError, match="different origin"):
