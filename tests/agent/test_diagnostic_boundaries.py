@@ -170,3 +170,16 @@ def test_exclusive_reports_and_media_preserve_existing_files(tmp_path):
             output.write(b"incomplete")
             raise OSError("test stream failure")
     assert not partial.exists()
+
+
+def test_delegation_console_and_spinner_redact_before_clipping(capsys):
+    from unittest.mock import Mock
+    from agent.subagents.progress import _print_completion_line, _short
+
+    url = "https://example.test/ok?access_token=private-head-private-tail"
+    spinner = Mock()
+    _print_completion_line(None, spinner, url)
+    _print_completion_line(None, None, url)
+    assert "private-head" not in spinner.print_above.call_args.args[0]
+    assert "private-head" not in capsys.readouterr().out
+    assert "private-head" not in _short(url, 50)
