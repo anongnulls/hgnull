@@ -1,4 +1,6 @@
 """Real registered worker with the production terminal tool enabled."""
+from tests.fixture_security import write_fixture
+
 import json
 import os
 from pathlib import Path
@@ -34,7 +36,7 @@ def main():
     try:
         result = agent.run_conversation('Run the inert terminal marker, then report it.')
         finished = store.finish()
-        Path(command['receipt']).write_text(json.dumps({'result': result['final_response'],
+        write_fixture(Path(command['receipt']), json.dumps({'result': result['final_response'],
             'failed': result.get('failed'), 'opens': opens, 'fds': writable_fds(), 'finished': finished}))
     finally:
         agent._end_session_on_close = False

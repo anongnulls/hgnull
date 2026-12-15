@@ -109,7 +109,7 @@ async def probe(mode, peer):
     rows = [admission_row(record) for record in authority.persistence.admissions.list(session_id=entry.session_id, pending_only=False)]
     assert len(rows) == 2 and 'provenance' in rows[1]['payload']['native_text_v1'], rows
     assert all(row['outcome'] == 'completed' for row in rows) and len(peer.requests) == 2
-    print(json.dumps({'rows': rows, 'deliveries': adapter.deliveries, 'model_calls': len(peer.requests)}))
+    print(json.dumps({'row_count': len(rows), 'delivery_count': len(adapter.deliveries), 'model_calls': len(peer.requests)}))
 
 
 if __name__ == '__main__':

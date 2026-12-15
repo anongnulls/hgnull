@@ -6,6 +6,8 @@ real second listener for redirects) proves nothing was sent.
 """
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -274,7 +276,7 @@ def test_refused_url_never_echoes_user_info(monkeypatch, tmp_path):
             out.append(str(derr.value))
     finally:
         remote_pkg._reset_for_tests()
-    assert "example.com" in out[0] and "example.com" in out[1]
+    assert mentions_host(out[0], "example.com") and mentions_host(out[1], "example.com")
     for text in out:
         assert "u:p" not in text and "u:p@" not in text, text
 

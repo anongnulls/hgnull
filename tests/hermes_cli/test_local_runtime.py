@@ -9,6 +9,8 @@ exercise detection fingerprinting and supervisor logic without a GPU.
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import json
 import logging
 import os
@@ -29,7 +31,7 @@ def _write_current_process_state(path: Path, *, base_url: str, api_key: str) -> 
     parent = proc.parent()
     assert parent is not None
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
+    write_fixture(path, json.dumps({
         "base_url": base_url,
         "api_key": api_key,
         "pid": proc.pid,
@@ -37,7 +39,7 @@ def _write_current_process_state(path: Path, *, base_url: str, api_key: str) -> 
         "executable": proc.exe(),
         "owner_pid": parent.pid,
         "owner_create_time": parent.create_time(),
-    }), encoding="utf-8")
+    }))
 
 
 # ── stub llama-server ────────────────────────────────────────

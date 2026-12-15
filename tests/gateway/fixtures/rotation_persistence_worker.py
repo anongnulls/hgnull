@@ -1,4 +1,6 @@
 """Registered worker invokes real AIAgent compression over an ordinary daemon."""
+from tests.fixture_security import write_fixture
+
 import json
 import os
 from pathlib import Path
@@ -13,9 +15,7 @@ from tests.gateway.fixtures.agent_persistence_worker import writable_fds
 
 def _publish(path, text):
     """Create the receipt by rename: the parent polls for EXISTENCE, then reads it at once."""
-    tmp = Path(str(path) + '.tmp')
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    write_fixture(path, text)
 
 
 def main():

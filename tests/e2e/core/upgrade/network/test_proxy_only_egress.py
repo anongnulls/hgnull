@@ -15,6 +15,8 @@ ignores the proxy), a proxy that requires auth, and a corporate root supplied vi
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import shutil
 
 import pytest
@@ -109,6 +111,6 @@ def test_tunnel_cut_to_the_git_host_fails_fast_and_changes_nothing(inst):
         edge.close()
     assert r.secs < 60, f"a cut tunnel took {r.secs:.0f}s to fail\n" + r.report(inst)
     S.assert_nothing_changed(inst, before, r, "tunnel cut to the git host")
-    assert "github.com" in edge.proxy.hosts("eof"), "the update failed before reaching the cut tunnel\n" + r.report(inst)
-    assert "fetch" in r.out.lower() or "github.com" in r.out, (
+    assert any(host == "github.com" for host in edge.proxy.hosts("eof")), "the update failed before reaching the cut tunnel\n" + r.report(inst)
+    assert "fetch" in r.out.lower() or mentions_host(r.out, "github.com"), (
         "the failure does not say the git fetch failed\n" + r.report(inst))

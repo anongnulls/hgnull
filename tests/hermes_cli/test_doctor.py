@@ -1,5 +1,7 @@
 """Tests for hermes_cli.doctor."""
 
+from tests.fixture_security import https_host
+
 import importlib.util
 import os
 import subprocess
@@ -1121,15 +1123,19 @@ def test_run_doctor_dashscope_retries_china_endpoint_after_intl_unauthorized(mon
 
     def fake_get(url, headers=None, timeout=None):
         calls.append((url, headers, timeout))
-        status = 200 if "dashscope.aliyuncs.com" in url else 401
+        status = 200 if https_host(url, "dashscope.aliyuncs.com") else 401
         return types.SimpleNamespace(status_code=status)
 
     import httpx
     monkeypatch.setattr(httpx, "get", fake_get)
 
+    # Exercise the mocked DashScope probe only. Ordinary doctor runs are offline.
+    probes = [p for p in doctor_mod.build_probes(live=True) if p[0] == "Alibaba/DashScope"]
+    monkeypatch.setattr(doctor_mod, "build_probes", lambda **kwargs: probes)
+    monkeypatch.setattr("hermes_cli.doctor_live.maybe_run_live_checks", lambda *args: None)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        doctor_mod.run_doctor(Namespace(fix=False))
+        doctor_mod.run_doctor(Namespace(fix=False, live=True))
     out = buf.getvalue()
 
     assert "Alibaba/DashScope" in out

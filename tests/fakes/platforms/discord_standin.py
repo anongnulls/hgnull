@@ -263,7 +263,7 @@ class DiscordStandin(StandinServer):
         try:
             status, result = getattr(self, f"_r_{name}")(params)
         except Exception as exc:  # a stand-in bug must be loud in describe(), not a silent 5xx retry loop
-            body = {"message": f"stand-in handler error: {exc!r}", "code": 0}
+            body = {"message": "stand-in handler error", "code": 0}
             self.record(name, {**params, "_error": repr(exc)}, body, faulted=True)
             return _json(body, status=500)
         self.record(name, params, result, faulted=status >= 400)

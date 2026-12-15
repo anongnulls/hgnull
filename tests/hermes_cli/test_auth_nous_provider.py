@@ -1,5 +1,7 @@
 """Regression tests for Nous OAuth refresh and inference JWT interactions."""
 
+from tests.fixture_security import https_host
+
 import base64
 import json
 import logging
@@ -425,7 +427,7 @@ def test_get_nous_auth_status_checks_credential_pool(tmp_path, monkeypatch):
 
     status = get_nous_auth_status()
     assert status["logged_in"] is True
-    assert "example.com" in str(status.get("portal_base_url", ""))
+    assert https_host(str(status.get("portal_base_url", "")), "portal.example.com")
 
 def test_get_nous_auth_status_empty_returns_not_logged_in(tmp_path, monkeypatch):
     """get_nous_auth_status() returns logged_in=False when both pool

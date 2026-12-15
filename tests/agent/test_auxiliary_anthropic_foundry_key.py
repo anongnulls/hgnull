@@ -8,6 +8,8 @@ constructor is replaced, to record the (token, base_url) pair a request would ca
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -23,11 +25,12 @@ OAUTH_TOKEN = "sk-ant-" + "oat01-" + "c" * 24  # concatenated: push protection r
 @pytest.fixture
 def built(tmp_path, monkeypatch):
     """Claude Code login present, no ambient keys; returns the last built client's (token, base_url)."""
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     for name in ("ANTHROPIC_API_KEY", "AZURE_ANTHROPIC_KEY", "ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     claude_dir = tmp_path / "claude"
     claude_dir.mkdir()
-    (claude_dir / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+    write_fixture(claude_dir / ".credentials.json", json.dumps({"claudeAiOauth": {
         "accessToken": OAUTH_TOKEN, "refreshToken": "r", "expiresAt": 4102444800000}}))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
     calls = {}
@@ -46,7 +49,7 @@ def _home(*, rows=(), **model):
     (home / "config.yaml").write_text(json.dumps({"model": model} if model else {}))
     pool_rows = [{"id": f"row{i}", "label": f"row{i}", "auth_type": "api_key", "priority": i, "source": "manual", **row}
                  for i, row in enumerate(rows)]
-    (home / "auth.json").write_text(json.dumps({"version": 1, "credential_pool": {"anthropic": pool_rows}}))
+    write_fixture(home / "auth.json", json.dumps({"version": 1, "credential_pool": {"anthropic": pool_rows}}))
 
 
 def test_foundry_model_api_key_wins_over_the_claude_code_login(built):

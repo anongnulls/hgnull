@@ -668,7 +668,9 @@ class _ImplicitTLSSMTP:
     sent: list = []
 
     def __init__(self, host, port, timeout=None):
-        self.sock = _ssl.create_default_context().wrap_socket(
+        context = _ssl.create_default_context()
+        context.minimum_version = _ssl.TLSVersion.TLSv1_2
+        self.sock = context.wrap_socket(
             _socket.socket(), do_handshake_on_connect=False,
             server_hostname="mail.example")
 
@@ -746,7 +748,9 @@ class _FakeSMTPSSL:
 
     def __init__(self, host, port, timeout=None, context=None):
         _FakeSMTPSSL.context = context
-        self.sock = _ssl.create_default_context().wrap_socket(
+        context = _ssl.create_default_context()
+        context.minimum_version = _ssl.TLSVersion.TLSv1_2
+        self.sock = context.wrap_socket(
             _socket.socket(), do_handshake_on_connect=False,
             server_hostname="mail.example")
 

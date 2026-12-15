@@ -7,6 +7,8 @@ classifier must call out rate limiting / outages explicitly, and the raw
 stderr line must always be printed alongside the diagnosis.
 """
 
+from tests.fixture_security import mentions_host
+
 import os
 import subprocess
 from pathlib import Path
@@ -46,7 +48,7 @@ class TestClassifyFetchFailure:
             " The requested URL returned error: 503"
         )
         assert "outage" in msg
-        assert "githubstatus.com" in msg
+        assert mentions_host(msg, "www.githubstatus.com")
 
     def test_dns_failure_reports_network_error(self):
         msg = update_cmd._classify_fetch_failure(

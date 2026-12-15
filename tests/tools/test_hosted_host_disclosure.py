@@ -5,6 +5,8 @@ counterparts assert behaviour there is unchanged."""
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import base64
 import contextlib
 import json
@@ -121,7 +123,7 @@ def test_a_local_config_yaml_under_the_hermes_home_is_still_recognized():
     from tools.file_tools import read_file_tool
     home = get_hermes_home()
     home.mkdir(parents=True, exist_ok=True)
-    (home / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    write_fixture(home / "config.yaml", CONFIG)
     assert _is_under_hermes_home(str(home / "config.yaml"))
     assert not _is_under_hermes_home(str(home.parent / "elsewhere" / "config.yaml"))
     result = json.loads(read_file_tool(str(home / "config.yaml"), task_id="t-local-config"))

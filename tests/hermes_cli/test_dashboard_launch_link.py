@@ -373,7 +373,7 @@ def test_local_dashboard_csp_allows_only_the_generated_bootstrap(dashboard, monk
     from hashlib import sha256
 
     page = _spa(False, monkeypatch).get("/")
-    script = re.search(r"<script>(.+?)</script>", page.text).group(1)
+    script = re.search(r"<script>(.+?)</script>", page.text, re.IGNORECASE | re.DOTALL).group(1)
     digest = b64encode(sha256(script.encode()).digest()).decode()
     script_policy = page.headers["content-security-policy"].split("script-src ")[1].split(";")[0]
     assert script_policy == f"'self' 'sha256-{digest}'"

@@ -1,4 +1,6 @@
 """Lifecycle extension of the existing separate-interpreter worker fixture."""
+from tests.fixture_security import write_fixture
+
 import json
 import os
 from pathlib import Path
@@ -53,7 +55,7 @@ def main():
                 foreign[operation] = str(exc)
         ready = dict(result=result['final_response'], context=context, finished=finished,
                      lifecycle=lifecycle, foreign=foreign, opens=opens, fds=writable_fds())
-        Path(command['ready']).write_text(json.dumps(ready, default=str))
+        write_fixture(Path(command['ready']), json.dumps(ready, default=str))
         # Parent starts a genuine later owner turn before releasing this callback.
         assert sys.stdin.readline().strip() == 'successor-settled'
         late = {}
@@ -67,7 +69,7 @@ def main():
             except Exception as exc:
                 late[operation] = str(exc)
         ready.update(late=late, opens=opens, fds=writable_fds())
-        Path(command['receipt']).write_text(json.dumps(ready, default=str))
+        write_fixture(Path(command['receipt']), json.dumps(ready, default=str))
     finally:
         agent._end_session_on_close = False
         agent.close()
