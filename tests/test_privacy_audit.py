@@ -350,5 +350,83 @@ class PrivacyAuditTests(unittest.TestCase):
             self.assertFalse((ROOT / required).exists(), f"Expected deleted path to be absent: {required}")
 
 
+class HardeningEnvSplitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import hgnull_hardening
+
+        cls.hardening = hgnull_hardening
+
+    def test_env_split_normalizes_bsd_word_separators_and_escapes(self):
+        cases = (
+            (r"sudo\_id", ["sudo", "id"]),
+            (r"FOO=1\_sudo\_\_-n\_id", ["sudo", "-n", "id"]),
+            (r'"sudo"\_id', ["sudo", "id"]),
+            (r"sudo\tid", ["sudo", "id"]),
+            (r"sudo\nid", ["sudo", "id"]),
+            (r"sudo\fid", ["sudo", "id"]),
+            (r"sudo\vid", ["sudo", "id"]),
+            (r"sudo\rid", ["sudo", "id"]),
+            (r"sudo\_id\c ignored", ["sudo", "id"]),
+        )
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(
+                    self.hardening._unwrap_command_tokens(["/usr/bin/env", "-S", payload]),
+                    expected,
+                )
+                with self.assertRaises(PermissionError):
+                    self.hardening._check_command_tokens(["/usr/bin/env", "-S", payload])
+
+        # Shell command string containing env -S 'sudo\_id' must also be blocked.
+        with self.assertRaises(PermissionError):
+            self.hardening._check_shell_command_string(r"env -S 'sudo\_id'")
+        with self.assertRaises(PermissionError):
+            self.hardening._check_command_tokens(["/usr/bin/env", "-S", r'sh\_-c\_"sudo\_id"'])
+
+        # Literal escaped backslash before underscore is not a separator, and benign commands pass.
+        self.assertEqual(
+            self.hardening._unwrap_command_tokens(["/usr/bin/env", "-S", r"echo\\_ok"]),
+            [r"echo\_ok"],
+        )
+        self.assertEqual(
+            self.hardening._unwrap_command_tokens(["/usr/bin/env", "-S", r"echo\_ok"]),
+            ["echo", "ok"],
+        )
+        self.hardening._check_command_tokens(["/usr/bin/env", "-S", r"echo\_ok"])
+
+    def test_env_split_depth_cap_fails_closed(self):
+        import shlex
+
+        # Exactly 8 total expansions unwrap normally.
+        nested_ok = "echo ok"
+        for _ in range(7):
+            nested_ok = f"-S {shlex.quote(nested_ok)}"
+        self.assertEqual(
+            self.hardening._unwrap_command_tokens(["/usr/bin/env", "-S", nested_ok]),
+            ["echo", "ok"],
+        )
+
+        # >8 nested -S flags inside a single env fail closed even for a benign inner command.
+        nested_too_deep = "echo ok"
+        for _ in range(8):
+            nested_too_deep = f"-S {shlex.quote(nested_too_deep)}"
+        with self.assertRaises(PermissionError):
+            self.hardening._unwrap_command_tokens(["/usr/bin/env", "-S", nested_too_deep])
+        with self.assertRaises(PermissionError):
+            self.hardening._check_command_tokens(["/usr/bin/env", "-S", nested_too_deep])
+
+        # >8 chained `env -S` invocations also fail closed.
+        chained_too_deep = "sudo id"
+        for _ in range(8):
+            chained_too_deep = f"env -S {shlex.quote(chained_too_deep)}"
+        with self.assertRaises(PermissionError):
+            self.hardening._unwrap_command_tokens(["/usr/bin/env", "-S", chained_too_deep])
+        with self.assertRaises(PermissionError):
+            self.hardening._check_command_tokens(["/usr/bin/env", "-S", chained_too_deep])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -376,7 +376,7 @@ def _restart_lines(*, command_name: str = "dashboard") -> list[str]:
             restart.append(f"  hgnull dashboard / hgnull serve is running (PID {pids}): restart it to use the new sign-in.")
     if not restart:
         if command_name == "webapp":
-            restart.append("  The gateway uses it on its next start (run hermes webapp --host 0.0.0.0 to expose "
+            restart.append("  The gateway uses it on its next start (run hgnull webapp --host 0.0.0.0 to expose "
                            "the Webapp on your network, or hgnull gateway restart).")
         else:
             restart.append("  A gateway or hgnull dashboard / hgnull serve started from now on uses it.")
@@ -433,7 +433,7 @@ def cmd_dashboard_password(args, *, command_name: str = "dashboard") -> int:
               "Environment=) still signs in with that value, not the new one. Unset it there.")
     if command_name == "webapp":
         print("  Sign-ins made with the old password end once the gateway restarts with the new one. Sign-in is "
-              "asked for on a non-loopback address (e.g. hermes webapp --host 0.0.0.0) or webapp.public_url, "
+              "asked for on a non-loopback address (e.g. hgnull webapp --host 0.0.0.0) or webapp.public_url, "
               "while a loopback-only Webapp opens without it.")
     else:
         print("  Sign-ins made with the old password end once a listener restarts with the new one. The same "

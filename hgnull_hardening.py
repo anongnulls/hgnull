@@ -423,10 +423,59 @@ def _extract_env_split_string(tokens: list[str], idx: int) -> tuple[str | None, 
     return None, 0
 
 
+_MAX_ENV_SPLIT_EXPANSIONS = 8
+_ENV_SPLIT_ESCAPES: dict[str, str] = {
+    "_": " ",
+    "t": "\t",
+    "n": "\n",
+    "f": "\f",
+    "v": "\v",
+    "r": "\r",
+}
+
+
+def _normalize_env_split_string(payload: str) -> str:
+    """Normalize BSD/GNU ``env -S`` escape sequences before ``shlex.split``.
+
+    BSD/GNU ``env -S`` treats ``\\_`` as a word separator outside quotes (and a
+    space inside double quotes), expands ``\\t``/``\\n``/``\\f``/``\\v``/``\\r``
+    to whitespace characters, and stops processing at ``\\c`` outside quotes.
+    """
+    out: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(payload)
+    while i < n:
+        ch = payload[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = payload[i + 1]
+            if quote == "'":
+                out.append(ch)
+                i += 1
+                continue
+            if nxt == "c" and quote is None:
+                break
+            replacement = _ENV_SPLIT_ESCAPES.get(nxt)
+            if replacement is not None:
+                out.append(" " if quote is None else replacement)
+                i += 2
+                continue
+            out.append(ch)
+            out.append(nxt)
+            i += 2
+            continue
+        if ch in ("'", '"') and (quote is None or quote == ch):
+            quote = ch if quote is None else None
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _unwrap_command_tokens(tokens: list[str]) -> list[str]:
     """Strip leading KEY=VALUE assignments and wrapper executables (env, command, exec, nohup, nice, timeout)."""
     tokens = list(tokens)
     idx = 0
+    split_expansions = 0
     while idx < len(tokens):
         while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
             idx += 1
@@ -435,19 +484,24 @@ def _unwrap_command_tokens(tokens: list[str]) -> list[str]:
         base = os.path.basename(tokens[idx]).lower()
         if base == "env":
             idx += 1
-            split_expansions = 0
             while idx < len(tokens):
                 tok = tokens[idx]
                 if tok == "--":
                     idx += 1
                     break
                 split_payload, advance = _extract_env_split_string(tokens, idx)
-                if split_payload is not None and split_expansions < 8:
+                if split_payload is not None:
                     split_expansions += 1
+                    if split_expansions > _MAX_ENV_SPLIT_EXPANSIONS:
+                        raise PermissionError(
+                            "hgnull host-tool guard blocked excessive 'env -S' expansion depth "
+                            "(set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
+                        )
+                    normalized = _normalize_env_split_string(split_payload)
                     try:
-                        expanded = shlex.split(split_payload)
+                        expanded = shlex.split(normalized)
                     except ValueError:
-                        expanded = split_payload.split()
+                        expanded = normalized.split()
                     tokens = tokens[:idx] + expanded + tokens[idx + advance :]
                     continue
                 if tok.lower() in _ENV_FLAGS_WITH_VALUE:

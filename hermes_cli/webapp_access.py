@@ -142,7 +142,7 @@ def sign_in_address(home: Path, bound_host: str, port: int, public_url: str) -> 
     record = _registration(home)
     saved = read_public_url(record.get("callback")) or ""
     if _registration_client(record) and saved.lower().startswith("https://") and saved.endswith("/auth/callback"):
-        return own, ("The saved Web Access registration for Nous sign-in names the previous HTTPS URL, not this IP. "
+        return own, ("The saved Web Access registration for portal sign-in names the previous HTTPS URL, not this IP. "
                      "Use a password provider, or restore webapp.public_url and its proxy and restart the gateway.")
     callback = _registered_callback(record)
     if callback is None:
@@ -155,8 +155,8 @@ def sign_in_address(home: Path, bound_host: str, port: int, public_url: str) -> 
                   or f"http://{registered_host}:{registered_port}")
     changed = " and ".join(key for key, same in (("webapp.host", registered_host == bound_host),
                                                   ("webapp.port", registered_port == port)) if not same)
-    return own, (f"Nous sign-in that Settings → Web Access registered returns to {registered}, but the Webapp "
-                 f"now listens on {own}, so Nous sign-in cannot finish there. Sign in with a password provider, "
+    return own, (f"Portal sign-in that Settings → Web Access registered returns to {registered}, but the Webapp "
+                 f"now listens on {own}, so portal sign-in cannot finish there. Sign in with a password provider, "
                  f"or set {changed} back to that address and restart the gateway.")
 
 
@@ -225,7 +225,7 @@ def _register_nous_sign_in(
             existing_client_id=existing,
         )
     except Exception as exc:
-        raise WebappAccessError(f"Couldn't register Nous sign-in: {exc}") from exc
+        raise WebappAccessError(f"Couldn't register portal sign-in: {exc}") from exc
     client_id = str(result["client_id"])
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     record = {"own_client": True, "portal": portal, "client_id": client_id, "callback": callback_url}
@@ -248,7 +248,7 @@ def plan(mode: str, public_url: Optional[str] = None) -> tuple[str, Optional[int
     claim of a standalone profile that has none (:func:`_port_to_serve`), so Start runs it, in the
     config write scope, before any slow or lasting step. A refusal before that claim writes nothing."""
     if not nous_signed_in():
-        raise WebappAccessError("Sign in to your Nous account under Providers first.")
+        raise WebappAccessError("Sign in to your custom portal account under Providers first.")
     if mode == "lan":
         host = _lan_host(gateway_home())
         address = _shown_address(host)
@@ -264,7 +264,7 @@ def plan(mode: str, public_url: Optional[str] = None) -> tuple[str, Optional[int
     else:
         raise WebappAccessError(f"Unknown access mode {mode!r}.")
     if not nous_signed_in():
-        raise WebappAccessError("Sign in to your Nous account under Providers first.")
+        raise WebappAccessError("Sign in to your custom portal account under Providers first.")
     return host, port, pinned, f"{url}/auth/callback"
 
 
@@ -437,7 +437,7 @@ def build_bundle() -> None:
         prepare_webapp_renderer(get_project_root())
     except WebappBuildError as exc:
         raise WebappAccessError(
-            f"{str(exc).rstrip('.')}. Run hermes webapp --build-only to see the full output, then start again.") from exc
+            f"{str(exc).rstrip('.')}. Run hgnull webapp --build-only to see the full output, then start again.") from exc
 
 
 def register(callback_url: str) -> None:
@@ -766,9 +766,9 @@ def _print_cli_register_summary(target: Path, registration: dict[str, Any], save
     print("\n  Next steps:")
     if settings.enabled and (settings.public_url or settings.host not in _LOOPBACK_HOSTS):
         print(f"    • If the gateway is already running, restart it to load the registration: {restart_cmd}")
-        print("    • Or start/open the Webapp with: hermes webapp")
+        print("    • Or start/open the Webapp with: hgnull webapp")
     else:
-        print("    • Expose the Webapp on your network with: hermes webapp --host 0.0.0.0")
+        print("    • Expose the Webapp on your network with: hgnull webapp --host 0.0.0.0")
         print(f"    • If the gateway is already running, restart it to load the registration: {restart_cmd}")
     print(f"\n  Manage or revoke this client at {registration['portal']}/local-dashboards")
 

@@ -47,8 +47,8 @@ _KNOWN_LOGGER_ROOTS = frozenset({
 
 PUBLIC_SUMMARY_BANNER = (
     "[hgnull debug share: PUBLIC SUMMARY. Allowlisted fields only (versions, config key "
-    "shape, error counts); no log lines or message text. Full redacted logs go only to "
-    "private storage: hgnull debug share --nous]\n")
+    "shape, error counts); no log lines or message text. Run `hgnull debug share --local` "
+    "to inspect redacted logs locally.]\n")
 
 
 def _guarded(fn, default: Any = "unknown") -> Any:

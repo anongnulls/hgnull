@@ -220,7 +220,7 @@ def describe_gateway_holder(holder: GatewayHolder, host: str, port: int, *,
                  "Dashboard's pages."]
         if holder.webapp_state != "serving":
             lines.append(f"  {holder.webapp_reason}")
-        lines.append(f"  Gateway listener: {holder.listener_address}. To open it, run hermes webapp "
+        lines.append(f"  Gateway listener: {holder.listener_address}. To open it, run hgnull webapp "
                      "with the same profile selection you used for the original command.")
         lines.append(f"  `{command}` cannot start on this port while the gateway holds it. Stop whatever starts "
                      f"it (for example its {launcher_examples(sys.platform)}), or pass --port <other> to run it "

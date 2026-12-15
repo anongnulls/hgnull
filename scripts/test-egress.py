@@ -902,6 +902,38 @@ assert_perm_error(
     require_code=False,
 )
 assert_perm_error(
+    r"subprocess env -S sudo\_id",
+    lambda: subprocess.run(["/usr/bin/env", "-S", r"sudo\_id"], capture_output=True),
+    require_code=False,
+)
+assert_perm_error(
+    r"subprocess sh -c env -S 'sudo\_id'",
+    lambda: subprocess.run(["sh", "-c", r"env -S 'sudo\_id'"], capture_output=True),
+    require_code=False,
+)
+assert_perm_error(
+    r"subprocess env -S sudo\tid",
+    lambda: subprocess.run(["/usr/bin/env", "-S", r"sudo\tid"], capture_output=True),
+    require_code=False,
+)
+import shlex as _shlex
+_deep_env_s = "echo ok"
+for _ in range(8):
+    _deep_env_s = f"-S {_shlex.quote(_deep_env_s)}"
+assert_perm_error(
+    "subprocess env -S >8 nested expansions fail-closed",
+    lambda p=_deep_env_s: subprocess.run(["/usr/bin/env", "-S", p], capture_output=True),
+    require_code=False,
+)
+_deep_env_chain = "sudo id"
+for _ in range(8):
+    _deep_env_chain = f"env -S {_shlex.quote(_deep_env_chain)}"
+assert_perm_error(
+    "subprocess chained env -S >8 nested expansions fail-closed",
+    lambda p=_deep_env_chain: subprocess.run(["/usr/bin/env", "-S", p], capture_output=True),
+    require_code=False,
+)
+assert_perm_error(
     "subprocess security find-generic-password (any keychain item)",
     lambda: subprocess.run(["security", "find-generic-password", "-s", "any-service"], capture_output=True),
     require_code=False,
