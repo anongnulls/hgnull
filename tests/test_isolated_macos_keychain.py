@@ -399,6 +399,37 @@ class IsolatedMacOsKeychainTests(unittest.TestCase):
             self.assertEqual(Path(paths.pass_file_path).read_text(encoding="utf-8"), orig_pass)
             self.assertEqual(os.stat(paths.keychain_path).st_ino, orig_kc_inode)
 
+            # 3. Non-auth exit 1 on unlock (e.g. sandbox Mach IPC denial) must NOT wipe the keychain.
+            transient_unlock_err = Path(tmp) / "transient-unlock-err"
+            transient_unlock_err.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                "sys.stderr.write('sandbox Mach IPC denied\\n')\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            transient_unlock_err.chmod(0o700)
+            invalidate_isolated_macos_keychain_cache(target_home)
+            self.assertFalse(
+                ensure_isolated_macos_keychain(
+                    target_home,
+                    platform="darwin",
+                    force_unlock=True,
+                    security_binary=str(transient_unlock_err),
+                )
+            )
+            self.assertEqual(Path(paths.pass_file_path).read_text(encoding="utf-8"), orig_pass)
+            self.assertEqual(os.stat(paths.keychain_path).st_ino, orig_kc_inode)
+
+            # 4. Trailing-whitespace home dir must provision inside the exact target path, never a sibling.
+            trail_home = os.path.join(tmp, "dir_trail ")
+            sibling_home = os.path.join(tmp, "dir_trail")
+            self.assertTrue(
+                ensure_isolated_macos_keychain(trail_home, platform="darwin", create_home_dir=True)
+            )
+            self.assertTrue(os.path.isdir(trail_home))
+            self.assertFalse(os.path.exists(sibling_home))
+
             # Real /usr/bin/security still unlocks the preserved keychain and reads the original secret.
             self.assertTrue(
                 ensure_isolated_macos_keychain(target_home, platform="darwin", force_unlock=True)

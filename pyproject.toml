@@ -15,7 +15,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.15"
 authors = [{ name = "hgnull contributors (fork of Nous Research hermes-agent)" }]
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"]
 dependencies = [
   # Core — every direct dep is exact-pinned to ==X.Y.Z (no ranges).
   # Rationale: ranges allow PyPI to ship a fresh version of a transitive
@@ -242,10 +242,6 @@ fal = ["fal-client==0.14.1"]
 # Edge TTS — default TTS provider but still optional (users can pick
 # ElevenLabs / OpenAI / MiniMax instead).
 edge-tts = ["edge-tts==7.3.1"]
-# NeuTTS's upstream Python ceiling excludes the managed interpreter.
-# Keep dependency markers and PM gates together: bundles omit them, explicit
-# setup requests report unavailable rather than succeeding with an empty set.
-neutts = ["neutts[all]==1.4.1; python_version < '3.14'"]
 kittentts = []  # hgnull: removed (pulls huggingface-hub + git-url fork)
 piper = []  # hgnull: removed (GPL-3.0-or-later piper-tts)
 modal = ["modal==1.6.2"]
@@ -317,7 +313,6 @@ wake = [
   # text2token imports both tokenizers even for English phrases.
   "sentencepiece==0.2.2",
   "pypinyin==0.55.0",
-  "pvporcupine==4.0.3",
   "sounddevice==0.5.6",
   "numpy==2.5.4",
 ]
@@ -345,7 +340,7 @@ wake-sherpa = [
   "sentencepiece==0.2.2",
   "pypinyin==0.55.0",
 ]
-wake-porcupine = ["pvporcupine==4.0.3"]
+wake-porcupine = []  # hgnull: removed (proprietary closed-source binary engine)
 # Google Chat service account push (gateway/platforms/google_chat) — pubsub
 # subscriber for the Chat API's Cloud Pub/Sub delivery.
 # grpcio (pubsub's native transitive) has no win_arm64 wheel, so win32-arm64
@@ -606,8 +601,6 @@ wake-openwakeword = "(platform_machine != 'ARM64' or sys_platform != 'win32') an
 # Gate the extra that carries only faster-whisper; [voice] also has ungated deps (sounddevice,
 # numpy) and stays installable, see test_declared_extra_gates_match_dependency_selection.
 stt-whisper = "(platform_machine != 'ARM64' or sys_platform != 'win32') and (platform_machine != 'x86_64' or platform_system != 'Darwin') and sys_platform != 'android'"
-# NeuTTS excludes Python 3.14.
-neutts = "python_version < '3.14'"
 # KittenTTS: onnxruntime has no Intel macOS or Android wheel; misaki[en]'s torch has no
 # Windows ARM64 wheel.
 kittentts = "(platform_machine != 'ARM64' or sys_platform != 'win32') and (platform_machine != 'x86_64' or sys_platform != 'darwin') and sys_platform != 'android'"

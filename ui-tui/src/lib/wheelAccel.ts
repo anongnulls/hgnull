@@ -1,91 +1,83 @@
-// Wheel-scroll acceleration state machine.
+// Clean-room velocity-based mouse-wheel and trackpad scroll step calculator.
 //
-// One event = 1 row feels sluggish on trackpads (200+ ev/s) and sustained
-// mouse-wheel; one event = 6 rows teleports and ruins precision.
-// Heuristic on inter-event gap + direction flips:
-//
-//   gap < 5ms                 → same-batch burst → 1 row/event
-//   gap < 40ms (native)       → ramp +0.3, cap 6
-//   gap 80-500ms (xterm.js)   → mult = 1 + (mult-1)·0.5^(gap/150) + 5·decay
-//                               cap 3 slow / 6 fast
-//   gap > 500ms               → reset (deliberate click stays responsive)
-//   flip + flip-back ≤200ms   → encoder bounce → engage wheel-mode (sticky cap)
-//   5 consecutive <5ms events → trackpad flick → disengage wheel-mode
-//
-// Native terminals (Ghostty, iTerm2) and xterm.js embedders (VS Code,
-// Cursor) emit wheel events with different cadences, hence two paths.
+// Translates raw terminal wheel ticks into smooth line counts based on
+// inter-tick interval, direction stability, and host terminal cadence
+// (native terminal emulators vs. xterm.js-backed terminals).
 
 import { isXtermJs } from '@hgnull/ink'
 
-// ── Native (ghostty, iTerm2, WezTerm, …) ───────────────────────────────
-const WHEEL_ACCEL_WINDOW_MS = 40
-const WHEEL_ACCEL_STEP = 0.3
-const WHEEL_ACCEL_MAX = 6
+// Native terminal velocity ramp parameters
+const NATIVE_FAST_INTERVAL_MS = 45
+const NATIVE_GAIN_PER_TICK = 0.35
+const NATIVE_MAX_STEP = 6
 
-// ── Encoder bounce / wheel-mode (mechanical wheels) ────────────────────
-const WHEEL_BOUNCE_GAP_MAX_MS = 200
-const WHEEL_MODE_STEP = 15
-const WHEEL_MODE_CAP = 15
-const WHEEL_MODE_RAMP = 3
-const WHEEL_MODE_IDLE_DISENGAGE_MS = 1500
+// Mechanical scroll-wheel detent-bounce handling
+const DETENT_BOUNCE_WINDOW_MS = 180
+const DETENT_IDLE_RESET_MS = 1400
+const DETENT_MAX_STEP = 14
+const DETENT_RAMP_LIMIT = 3
+const DETENT_TRACKPAD_BURST_THRESHOLD = 5
 
-// ── xterm.js (VS Code / Cursor / browser terminals) ────────────────────
-const WHEEL_DECAY_HALFLIFE_MS = 150
-const WHEEL_DECAY_STEP = 5
-const WHEEL_BURST_MS = 5
-const WHEEL_DECAY_GAP_MS = 80
-const WHEEL_DECAY_CAP_SLOW = 3
-const WHEEL_DECAY_CAP_FAST = 6
-const WHEEL_DECAY_IDLE_MS = 500
+// xterm.js cadence smoothing parameters
+const XTERM_BURST_MS = 5
+const XTERM_IDLE_RESET_MS = 480
+const XTERM_SLOW_INTERVAL_MS = 85
+const XTERM_SLOW_CAP = 3
+const XTERM_FAST_CAP = 6
+const XTERM_DECAY_TAU_MS = 160
+const XTERM_BOOST = 4.5
 
 export type WheelAccelState = {
   time: number
   mult: number
   dir: 0 | 1 | -1
   xtermJs: boolean
-  /** Carried fractional scroll (xterm.js). scrollBy floors, so without
-   *  this a mult of 1.5 always gives 1 row; carrying the remainder gives
-   *  1,2,1,2 — correct throughput over time. */
+  /** Carried fractional scroll remainder for sub-integer step accumulation. */
   frac: number
-  /** Native baseline rows/event. Reset on idle/reversal; ramp builds on
-   *  top. xterm.js path ignores. */
+  /** User-configured baseline rows per tick. */
   base: number
-  /** Deferred direction flip (native): bounce vs reversal — next event
-   *  decides. */
+  /** Pending opposite-direction tick awaiting confirmation vs. encoder bounce. */
   pendingFlip: boolean
-  /** Sticky once a flip-then-flip-back fires within the bounce window.
-   *  Cleared by idle disengage or trackpad burst. */
+  /** Mechanical detent wheel mode engaged after rapid flip-back bounce. */
   wheelMode: boolean
-  /** Consecutive <5ms events. ≥5 → trackpad flick → disengage. */
+  /** Count of consecutive sub-burst-threshold ticks (trackpad disengage). */
   burstCount: number
 }
 
 export function initWheelAccel(xtermJs = false, base = 1): WheelAccelState {
-  return { burstCount: 0, base, dir: 0, frac: 0, mult: base, pendingFlip: false, time: 0, wheelMode: false, xtermJs }
+  return {
+    base,
+    burstCount: 0,
+    dir: 0,
+    frac: 0,
+    mult: base,
+    pendingFlip: false,
+    time: 0,
+    wheelMode: false,
+    xtermJs,
+  }
 }
 
-/** HGNULL_TUI_SCROLL_SPEED multiplier. Default 1, clamped (0, 20]. */
+/** Read HGNULL_TUI_SCROLL_SPEED multiplier (default 1, clamped to (0, 20]). */
 export function readScrollSpeedBase(): number {
-  const n = parseFloat(process.env.HGNULL_TUI_SCROLL_SPEED ?? '')
-
-  return Number.isFinite(n) && n > 0 ? Math.min(n, 20) : 1
+  const parsed = Number.parseFloat(process.env.HGNULL_TUI_SCROLL_SPEED ?? '')
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 20) : 1
 }
 
 export function initWheelAccelForHost(): WheelAccelState {
   return initWheelAccel(isXtermJs(), readScrollSpeedBase())
 }
 
-/** Compute rows for one wheel event, mutating `state`. Returns 0 when a
- *  direction flip is deferred for bounce detection — call sites should
- *  no-op on 0. */
+/** Compute lines to scroll for one wheel tick, mutating `state`. Returns 0
+ *  when a single opposite-direction tick is held for encoder-bounce filtering. */
 export function computeWheelStep(state: WheelAccelState, dir: -1 | 1, now: number): number {
-  return state.xtermJs ? xtermJsStep(state, dir, now) : nativeStep(state, dir, now)
+  return state.xtermJs ? stepXterm(state, dir, now) : stepNative(state, dir, now)
 }
 
-function nativeStep(state: WheelAccelState, dir: -1 | 1, now: number): number {
-  // Idle disengage runs first so a pending bounce can't mask "user paused
-  // 1.5s then mouse-clicked" as a real reversal.
-  if (state.wheelMode && now - state.time > WHEEL_MODE_IDLE_DISENGAGE_MS) {
+function stepNative(state: WheelAccelState, dir: -1 | 1, now: number): number {
+  const elapsed = now - state.time
+
+  if (state.wheelMode && elapsed > DETENT_IDLE_RESET_MS) {
     state.wheelMode = false
     state.burstCount = 0
     state.mult = state.base
@@ -93,26 +85,19 @@ function nativeStep(state: WheelAccelState, dir: -1 | 1, now: number): number {
 
   if (state.pendingFlip) {
     state.pendingFlip = false
-
-    if (dir !== state.dir || now - state.time > WHEEL_BOUNCE_GAP_MAX_MS) {
-      // Real reversal (flip persisted OR flip-back too late). Commit.
-      // The deferred event's 1 row is lost — acceptable latency.
+    const confirmedReversal = dir !== state.dir || elapsed > DETENT_BOUNCE_WINDOW_MS
+    if (confirmedReversal) {
       state.dir = dir
       state.time = now
       state.mult = state.base
-
-      return Math.floor(state.mult)
+      return Math.max(1, Math.floor(state.mult))
     }
-
     state.wheelMode = true
   }
 
-  const gap = now - state.time
-
-  if (dir !== state.dir && state.dir !== 0) {
+  if (state.dir !== 0 && dir !== state.dir) {
     state.pendingFlip = true
     state.time = now
-
     return 0
   }
 
@@ -120,10 +105,9 @@ function nativeStep(state: WheelAccelState, dir: -1 | 1, now: number): number {
   state.time = now
 
   if (state.wheelMode) {
-    if (gap < WHEEL_BURST_MS) {
-      // Same-batch burst (SGR proportional) OR trackpad flick. 1 row/event;
-      // trackpad flick trips the burst-count disengage.
-      if (++state.burstCount >= 5) {
+    if (elapsed < XTERM_BURST_MS) {
+      state.burstCount += 1
+      if (state.burstCount >= DETENT_TRACKPAD_BURST_THRESHOLD) {
         state.wheelMode = false
         state.burstCount = 0
         state.mult = state.base
@@ -136,54 +120,45 @@ function nativeStep(state: WheelAccelState, dir: -1 | 1, now: number): number {
   }
 
   if (state.wheelMode) {
-    const m = Math.pow(0.5, gap / WHEEL_DECAY_HALFLIFE_MS)
-    const cap = Math.max(WHEEL_MODE_CAP, state.base * 2)
-    const next = 1 + (state.mult - 1) * m + WHEEL_MODE_STEP * m
-
-    state.mult = Math.min(cap, next, state.mult + WHEEL_MODE_RAMP)
-
-    return Math.floor(state.mult)
+    const decay = Math.exp(-Math.max(0, elapsed) / XTERM_DECAY_TAU_MS)
+    const ceiling = Math.max(DETENT_MAX_STEP, state.base * 2)
+    const target = 1 + (state.mult - 1) * decay + DETENT_MAX_STEP * decay
+    state.mult = Math.min(ceiling, target, state.mult + DETENT_RAMP_LIMIT)
+    return Math.max(1, Math.floor(state.mult))
   }
 
-  // Trackpad / hi-res native: tight 40ms window — sub-window ramps,
-  // anything slower resets to baseline.
-  if (gap > WHEEL_ACCEL_WINDOW_MS) {
+  if (elapsed > NATIVE_FAST_INTERVAL_MS) {
     state.mult = state.base
   } else {
-    const cap = Math.max(WHEEL_ACCEL_MAX, state.base * 2)
-
-    state.mult = Math.min(cap, state.mult + WHEEL_ACCEL_STEP)
+    const ceiling = Math.max(NATIVE_MAX_STEP, state.base * 2)
+    state.mult = Math.min(ceiling, state.mult + NATIVE_GAIN_PER_TICK)
   }
 
-  return Math.floor(state.mult)
+  return Math.max(1, Math.floor(state.mult))
 }
 
-function xtermJsStep(state: WheelAccelState, dir: -1 | 1, now: number): number {
-  const gap = now - state.time
-  const sameDir = dir === state.dir
+function stepXterm(state: WheelAccelState, dir: -1 | 1, now: number): number {
+  const elapsed = now - state.time
+  const continuing = dir === state.dir
 
-  state.time = now
   state.dir = dir
+  state.time = now
 
-  if (sameDir && gap < WHEEL_BURST_MS) {
+  if (continuing && elapsed < XTERM_BURST_MS) {
     return 1
   }
 
-  if (!sameDir || gap > WHEEL_DECAY_IDLE_MS) {
-    // Reversal or long idle — start at 2 so first click after a pause moves visibly.
+  if (!continuing || elapsed > XTERM_IDLE_RESET_MS) {
     state.mult = 2
     state.frac = 0
   } else {
-    const m = Math.pow(0.5, gap / WHEEL_DECAY_HALFLIFE_MS)
-    const cap = gap >= WHEEL_DECAY_GAP_MS ? WHEEL_DECAY_CAP_SLOW : WHEEL_DECAY_CAP_FAST
-
-    state.mult = Math.min(cap, 1 + (state.mult - 1) * m + WHEEL_DECAY_STEP * m)
+    const decay = Math.exp(-Math.max(0, elapsed) / XTERM_DECAY_TAU_MS)
+    const ceiling = elapsed >= XTERM_SLOW_INTERVAL_MS ? XTERM_SLOW_CAP : XTERM_FAST_CAP
+    state.mult = Math.min(ceiling, 1 + (state.mult - 1) * decay + XTERM_BOOST * decay)
   }
 
-  const total = state.mult + state.frac
-  const rows = Math.floor(total)
-
-  state.frac = total - rows
-
+  const combined = state.mult + state.frac
+  const rows = Math.floor(combined)
+  state.frac = combined - rows
   return rows
 }

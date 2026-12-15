@@ -259,71 +259,35 @@
           "sha256": "4f721762584e9b7d237e82dbec634aad57b80c05ac9723948316ad5f413c3185",
           "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-macos-x64.tar.gz"
         },
-        "linux-arm64": [
-          {
-            "sha256": "fb1c8c29ffc6c9caa23ada6b3c0263179e74f49a79f6332195ac2c9a6e159a0a",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-arm64.tar.gz"
-          },
-          {
-            "sha256": "c1719335234ccdef7558e97b37b1f6baf069911ce2f26d2789336051a7c929cd",
-            "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_arm64.deb"
-          }
-        ],
-        "linux-x64": [
-          {
-            "sha256": "12681bb29e1691d88f2687f7aaed3fae4a22195fa47c395335b12ec57c0dec86",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-x64.tar.gz"
-          },
-          {
-            "sha256": "8627999dd5f3d38473774ce7924a62af9a2840b2238bc52611e38257bc140b5d",
-            "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb"
-          }
-        ],
-        "win32-arm64": [
-          {
-            "sha256": "904ac36a348feb6d2be5f3c58b0251d37fd3245f6ef18e658499cf8841952df5",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-cpu-arm64.zip"
-          },
-          {
-            "sha256": "4090d939c83e50ba36a3023bd46c7ea622082fadd88a42bd0a9bba445ff710c8",
-            "url": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/4090d939c83e50ba36a3023bd46c7ea622082fadd88a42bd0a9bba445ff710c8/Microsoft.VC.14.51.CRT.Redist.ARM64.base.vsix"
-          }
-        ],
-        "win32-x64": [
-          {
-            "sha256": "c0a96cbe0db84bcaf9f7cd3d45b564320a33b5cfb44f3ddd258faa57fb0fe0e7",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-cpu-x64.zip"
-          },
-          {
-            "sha256": "24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af",
-            "url": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af/Microsoft.VC.14.51.CRT.Redist.X64.base.vsix"
-          }
-        ]
+        "linux-arm64": {
+          "sha256": "fb1c8c29ffc6c9caa23ada6b3c0263179e74f49a79f6332195ac2c9a6e159a0a",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-arm64.tar.gz"
+        },
+        "linux-x64": {
+          "sha256": "12681bb29e1691d88f2687f7aaed3fae4a22195fa47c395335b12ec57c0dec86",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-x64.tar.gz"
+        },
+        "win32-arm64": {
+          "sha256": "904ac36a348feb6d2be5f3c58b0251d37fd3245f6ef18e658499cf8841952df5",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-cpu-arm64.zip"
+        },
+        "win32-x64": {
+          "sha256": "c0a96cbe0db84bcaf9f7cd3d45b564320a33b5cfb44f3ddd258faa57fb0fe0e7",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-cpu-x64.zip"
+        }
       },
       "version": "12969"
     },
     "llamacpp-hip": {
       "artifacts": {
-        "linux-x64": [
-          {
-            "sha256": "37ef37f57854f4ad1a70eed2f4daef16841f007d803f0b627cec7f1501e7910e",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-rocm-10.0-x64.tar.gz"
-          },
-          {
-            "sha256": "8627999dd5f3d38473774ce7924a62af9a2840b2238bc52611e38257bc140b5d",
-            "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb"
-          }
-        ],
-        "win32-x64": [
-          {
-            "sha256": "b45f1b2cd2d05445102a91b9bb8b8f31d530678eba189fdc98e5ae4a128561d1",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-rocm-10.0-x64.zip"
-          },
-          {
-            "sha256": "24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af",
-            "url": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af/Microsoft.VC.14.51.CRT.Redist.X64.base.vsix"
-          }
-        ]
+        "linux-x64": {
+          "sha256": "37ef37f57854f4ad1a70eed2f4daef16841f007d803f0b627cec7f1501e7910e",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-rocm-10.0-x64.tar.gz"
+        },
+        "win32-x64": {
+          "sha256": "b45f1b2cd2d05445102a91b9bb8b8f31d530678eba189fdc98e5ae4a128561d1",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-rocm-10.0-x64.zip"
+        }
       },
       "version": "12969"
     },
@@ -342,36 +306,18 @@
     },
     "llamacpp-vulkan": {
       "artifacts": {
-        "linux-arm64": [
-          {
-            "sha256": "26d20d0bbfa1b2cd758107dbf92551f497f7e2247d4245daa0ac30530e594b0f",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-vulkan-arm64.tar.gz"
-          },
-          {
-            "sha256": "c1719335234ccdef7558e97b37b1f6baf069911ce2f26d2789336051a7c929cd",
-            "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_arm64.deb"
-          }
-        ],
-        "linux-x64": [
-          {
-            "sha256": "0c2a4668bb8d1dc2cf968796620966e73faaae23dc652b279cc718fa538e3da0",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-vulkan-x64.tar.gz"
-          },
-          {
-            "sha256": "8627999dd5f3d38473774ce7924a62af9a2840b2238bc52611e38257bc140b5d",
-            "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb"
-          }
-        ],
-        "win32-x64": [
-          {
-            "sha256": "3fee05b4c7123a20a4a4c314b117ad87c31191565ed5baf84af90ee0766a344f",
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-vulkan-x64.zip"
-          },
-          {
-            "sha256": "24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af",
-            "url": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af/Microsoft.VC.14.51.CRT.Redist.X64.base.vsix"
-          }
-        ]
+        "linux-arm64": {
+          "sha256": "26d20d0bbfa1b2cd758107dbf92551f497f7e2247d4245daa0ac30530e594b0f",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-vulkan-arm64.tar.gz"
+        },
+        "linux-x64": {
+          "sha256": "0c2a4668bb8d1dc2cf968796620966e73faaae23dc652b279cc718fa538e3da0",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-vulkan-x64.tar.gz"
+        },
+        "win32-x64": {
+          "sha256": "3fee05b4c7123a20a4a4c314b117ad87c31191565ed5baf84af90ee0766a344f",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-vulkan-x64.zip"
+        }
       },
       "version": "12969"
     },
@@ -388,10 +334,6 @@
         "linux-arm64": {
           "sha256": "42aa04922591ee5d4dbc7740d452621acf28508239daa512f5ee8c47ee224fdb",
           "url": "https://nodejs.org/dist/v26.12.1/node-v26.12.1-linux-arm64.tar.xz"
-        },
-        "linux-arm64-bionic": {
-          "sha256": "eaf3ed8a6e4b72ebaa8c2cb3bad778c577cdf9ea87ca91761213d8a3940fc090",
-          "url": "https://packages.termux.dev/apt/termux-main/pool/main/n/nodejs/nodejs_26.4.0-1_aarch64.deb"
         },
         "linux-arm64-musl": {
           "sha256": "87d822005776f222f2964c93df055f926d80595a63442b891d3aafe1f0a1dc67",
@@ -534,10 +476,6 @@
           "sha256": "847895ba727440b012207bb0192282d7e182eb991ae5c7bb5c35c6a12a99e732",
           "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-aarch64-unknown-linux-gnu-install_only.tar.gz"
         },
-        "linux-arm64-bionic": {
-          "sha256": "3166e56c2b6c03fff41191fbb9d736302978e7c484702814d9f6dc99dd6006bd",
-          "url": "https://packages.termux.dev/apt/termux-main/pool/main/p/python/python_3.14.6-1_aarch64.deb"
-        },
         "linux-arm64-musl": {
           "sha256": "ef171f00a80763ea5e3f547686217a1baf24cdb13905204ef8e647bfef511715",
           "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-aarch64-unknown-linux-musl-install_only.tar.gz"
@@ -624,10 +562,6 @@
           "sha256": "4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403",
           "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-unknown-linux-gnu.tar.gz"
         },
-        "linux-arm64-bionic": {
-          "sha256": "d174f8397eeff5aefdf798add7abeee1294e1662eeb6d52b6b160ae0e47f7f43",
-          "url": "https://packages.termux.dev/apt/termux-main/pool/main/u/uv/uv_0.12.23_aarch64.deb"
-        },
         "linux-arm64-musl": {
           "sha256": "7906c79adb21c81abd559841ba76bb1d9af9d791acac7a041b2972e03ae16538",
           "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-unknown-linux-musl.tar.gz"
@@ -653,16 +587,10 @@
     },
     "whispercpp-cpu": {
       "artifacts": {
-        "win32-arm64": [
-          {
-            "sha256": "799543b926ab5b6c2d60cab269a2092e0ae8d27820e9e15429e59de3699546fc",
-            "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-bin-win-cpu-arm64.zip"
-          },
-          {
-            "sha256": "4090d939c83e50ba36a3023bd46c7ea622082fadd88a42bd0a9bba445ff710c8",
-            "url": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/4090d939c83e50ba36a3023bd46c7ea622082fadd88a42bd0a9bba445ff710c8/Microsoft.VC.14.51.CRT.Redist.ARM64.base.vsix"
-          }
-        ]
+        "win32-arm64": {
+          "sha256": "799543b926ab5b6c2d60cab269a2092e0ae8d27820e9e15429e59de3699546fc",
+          "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-bin-win-cpu-arm64.zip"
+        }
       },
       "version": "b5130"
     }

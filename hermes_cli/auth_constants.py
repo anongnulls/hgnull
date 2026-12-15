@@ -51,7 +51,7 @@ else:
 AUTH_STORE_VERSION = 1
 AUTH_LOCK_TIMEOUT_SECONDS = 15.0
 
-# Nous Portal defaults (disabled in hgnull — set explicitly if needed)
+# Custom Portal defaults (disabled in hgnull — set explicitly if needed)
 DEFAULT_NOUS_PORTAL_URL = ""
 DEFAULT_NOUS_INFERENCE_URL = ""
 DEFAULT_NOUS_WELCOME_URL = ""

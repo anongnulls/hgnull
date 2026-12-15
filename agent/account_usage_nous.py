@@ -315,7 +315,7 @@ def nous_credits_usage_fields(agent: Any = None, *, nous_route: bool = True) -> 
 
 
 # Heads the Nous section of a session another provider runs, so it never reads as that provider's balance.
-NOUS_OTHER_ROUTE_HEADING = "Nous Portal balance (a separate account: this session runs on another provider)"
+NOUS_OTHER_ROUTE_HEADING = "Custom Portal balance (a separate account: this session runs on another provider)"
 
 
 def nous_usage_lines(*, nous_route: bool, markdown: bool = False, credits_state: Any = None) -> list[str]:

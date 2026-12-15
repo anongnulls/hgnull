@@ -350,9 +350,21 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
 
         return "no_credential", "none"
 
-    # Loopback: on the Webapp a one-use ticket ``/api/webapp/socket-ticket`` minted for the
-    # session-token owner (its sockets on this same origin), else the HttpOnly cookie or ``?token=``.
-    consumed = _consume_ws_ticket(ws, _ignore_rejection, socket) if webapp else None
+    # Loopback: accept (1) internal server-spawned credential on allowed sockets,
+    # (2) one-use browser WS ticket, (3) HttpOnly session cookie, or (4) Bearer
+    # header. Persistent `_SESSION_TOKEN` is never accepted in `?token=` query strings.
+    internal = ws.query_params.get("internal", "")
+    if internal:
+        if not allow_internal:
+            return "internal_not_allowed", "internal"
+        from hermes_cli.dashboard_auth.ws_tickets import TicketInvalid, consume_internal_credential
+        try:
+            consume_internal_credential(internal)
+            return None, "internal"
+        except TicketInvalid:
+            return "internal_invalid", "internal"
+
+    consumed = _consume_ws_ticket(ws, _ignore_rejection, socket)
     if consumed is not None:
         return consumed
     from hermes_cli.web_server import _LOOPBACK_COOKIE_NAME
@@ -361,15 +373,16 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
     if cookie_token and matches_loopback_session_token(cookie_token, _SESSION_TOKEN, app.state):
         track(ws, generation_of(cookie_token))
         return None, "cookie"
-    token = ws.query_params.get("token", "")
-    if not token:
-        return "no_credential", "none"
-    if hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
-        track(ws, generation_of(token))
-        return None, "token"
-    if matches_loopback_session_token(token, "", app.state):
-        return None, "token"
-    return "token_mismatch", "token"
+    auth_header = (ws.headers.get("authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        bearer = auth_header[7:].strip()
+        if bearer and matches_loopback_session_token(bearer, _SESSION_TOKEN, app.state):
+            track(ws, generation_of(bearer))
+            return None, "bearer"
+        return "token_mismatch", "bearer"
+    if ws.query_params.get("token", ""):
+        return "query_token_forbidden", "token"
+    return "no_credential", "none"
 
 
 def _ignore_rejection(reason: str) -> None:
@@ -621,18 +634,14 @@ def _server_internal_ws_url(path: str, **extra_qs) -> Optional[str]:
     browser ticket: the child reads the URL once and reuses it on every
     reconnect, and a 30s-TTL ticket can expire before a slow cold boot dials.
     """
-    from hermes_cli.web_server import _SESSION_TOKEN, app
+    from hermes_cli.dashboard_auth.ws_tickets import internal_ws_credential
+    from hermes_cli.web_server import app
     host = _resolve_client_ws_host()
     port = getattr(app.state, "bound_port", None)
     if not host or not port:
         return None
     netloc = f"[{host}]:{port}" if ":" in host and not host.startswith("[") else f"{host}:{port}"
-    if getattr(app.state, "auth_required", False):
-        from hermes_cli.dashboard_auth.ws_tickets import internal_ws_credential
-
-        auth = {"internal": internal_ws_credential()}
-    else:
-        auth = {"token": _SESSION_TOKEN}
+    auth = {"internal": internal_ws_credential()}
     return f"ws://{netloc}{path}?{urllib.parse.urlencode({**auth, **extra_qs})}"
 
 

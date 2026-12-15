@@ -1,4 +1,4 @@
-"""Nous Portal provider profile."""
+"""Custom Portal provider profile."""
 
 from typing import Any
 
@@ -9,7 +9,7 @@ from providers.base import ProviderProfile
 
 
 class NousProfile(ProviderProfile):
-    """Nous Portal — product tags, reasoning with Nous-specific omission."""
+    """Custom Portal — product tags, reasoning with Nous-specific omission."""
 
     def listed(self) -> bool:
         from hermes_cli.auth_nous import portal_configured

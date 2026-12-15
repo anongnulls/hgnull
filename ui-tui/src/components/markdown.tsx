@@ -703,7 +703,7 @@ function MdImpl({ cols, compact, t, text }: MdProps) {
       return cached
     }
 
-    const lines = ensureEmojiPresentation(text).split('\n')
+    const lines = (t.monochrome ? text : ensureEmojiPresentation(text)).split('\n')
     const nodes: ReactNode[] = []
 
     let prevKind: Kind = null

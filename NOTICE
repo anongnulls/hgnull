@@ -2,7 +2,7 @@ NOTICE FOR hgnull
 =================
 
 This project (hgnull) is an independent community fork of NousResearch/hermes-agent
-(baseline tag `hermes-baseline`, commit `7847a8e6cc455bc38641aa83813faa360976690b`),
+(baseline tag `hgnull-baseline`, commit `7847a8e6cc455bc38641aa83813faa360976690b`),
 licensed under the MIT License (see `LICENSE` in the repository root).
 
 Third-Party Credentials and Fork Notice (from NousResearch/hermes-agent)
@@ -39,7 +39,12 @@ local execution, monochrome defaults, and repository hygiene:
    `cloudflare/cloudflare-os` (Apache-2.0), `Merit-Systems/OpenInstinct` (MIT),
    `qwibitai/nanoclaw` (MIT), `paperclipai/paperclip` (MIT), `gastown`,
    `github-vscode-theme` (MIT), `pi` (MIT), `opencode` (MIT), `openclaw` (MIT),
-   `ironclaw` (MIT/Apache-2.0), and `grok-cli` (MIT). Verbatim Apache License
+   `ironclaw` (MIT/Apache-2.0), `grok-cli` (MIT), OpenAI `hatch-pet`
+   (Apache-2.0, adapted in `agent/pet/generate/atlas.py`),
+   `JimLiu/baoyu-skills` (MIT, `skills/creative/baoyu-infographic/`),
+   `obra/superpowers` (MIT, adapted in `agent/plan_prompt.py`), and
+   `gsd-build/get-shit-done` (MIT, adapted in
+   `skills/software-development/spike/SKILL.md`). Verbatim Apache License
    2.0 text is preserved in `plugins/security-guidance/LICENSE`. Modified files
    have been adapted for hgnull's isolated runtime and egress boundaries.
 

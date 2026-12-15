@@ -17,7 +17,6 @@ import { SecretPrompt, SudoPrompt, VaultCodePrompt, VaultSaveLoginPrompt, VaultU
 import { ModelPicker } from './modelPicker.js'
 import { OverlayHint } from './overlayControls.js'
 import { focusProps, listRowStyle } from './overlayPrimitives.js'
-import { PetPicker } from './petPicker.js'
 import { PluginsHub } from './pluginsHub.js'
 import { ApprovalPrompt, ClarifyPrompt, ConfirmPrompt } from './prompts.js'
 import { RewindBrowse } from './rewindBrowse.js'
@@ -353,17 +352,6 @@ export function FloatingOverlays({
             sessionId={sid}
             t={theme}
           />
-        </FloatBox>
-      )
-    })
-  }
-
-  if (overlay.petPicker) {
-    widgets.push({
-      id: 'pet-picker',
-      render: width => (
-        <FloatBox color={theme.color.border}>
-          <PetPicker gw={gw} maxWidth={width} onClose={() => patchOverlayState({ petPicker: false })} t={theme} />
         </FloatBox>
       )
     })

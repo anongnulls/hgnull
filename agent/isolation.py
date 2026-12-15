@@ -184,9 +184,22 @@ def _build_bare_env(
             env[key] = value
     if preserve_macos_user and sys.platform == "darwin":
         for key in _MACOS_USER_KEYS:
-            if key in source:
+            if key in source and source[key]:
                 env[key] = source[key]
-        ensure_isolated_macos_keychain(layout.home, create_home_dir=True)
+        if not env.get("USER"):
+            try:
+                import pwd
+
+                pw_name = pwd.getpwuid(os.getuid()).pw_name
+                if pw_name:
+                    env["USER"] = pw_name
+                    env.setdefault("LOGNAME", pw_name)
+            except Exception:
+                pass
+        if not ensure_isolated_macos_keychain(layout.home, create_home_dir=True):
+            raise RuntimeError(
+                f"Failed to provision isolated macOS keychain inside synthetic home: {layout.home}"
+            )
 
     home_str = str(layout.home)
     tmp_str = str(layout.tmp)

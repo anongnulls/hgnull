@@ -1,7 +1,7 @@
 {
   "version": 2,
   "upstreamRepo": "NousResearch/hermes-agent",
-  "upstreamBaselineTag": "hermes-baseline",
+  "upstreamBaselineTag": "hgnull-baseline",
   "upstreamBaselineCommit": "7847a8e6cc455bc38641aa83813faa360976690b",
   "historyMode": "scrubbed-baseline",
   "description": "Declarative deletion and ban manifest for hgnull. Applied by scripts/sync-upstream.py and verified by scripts/audit-privacy.py.",
@@ -120,7 +120,12 @@
     ".envrc",
     "skills/creative/popular-web-designs/templates/claude.md",
     "skills/index-cache/lobehub_index.json",
-    "speech/synthesis/neutts_samples"
+    "speech/synthesis/neutts_samples",
+    "speech/wake_word/wakewords/hey_hermes.tflite",
+    "tests/fixtures/audio/voice_note.ogg",
+    "hermes",
+    "skills/autonomous-ai-agents/hermes-agent/references/petdex.md",
+    "skills/autonomous-ai-agents/hermes-agent/references/portal-auth-for-third-party-apps.md"
   ],
   "deleteWorkflowGlobs": [
     ".github/workflows/*.yml",
@@ -150,7 +155,9 @@
       "datadog",
       "ddtrace",
       "piper-tts",
-      "pilk"
+      "pilk",
+      "pvporcupine",
+      "neutts"
     ],
     "js": [
       "electron",
@@ -233,7 +240,6 @@
     "resvg-py",
     "python-telegram-bot",
     "edge-tts",
-    "num2words",
     "mautrix",
     "tqdm",
     "caniuse-lite"

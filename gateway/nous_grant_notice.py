@@ -1,4 +1,4 @@
-"""Home-channel warning before a served profile's Nous Portal sign-in runs out (#135518).
+"""Home-channel warning before a served profile's Custom Portal sign-in runs out (#135518).
 
 A Portal whose device-code grant dies a fixed time after a human approved it, whatever the hourly
 token refreshes do, lets a headless gateway report itself healthy right up to the refused refresh
@@ -134,7 +134,7 @@ async def _deliver(runner: Any, notice: GrantNotice, targets: list) -> None:
     homes = [(platform, home, transport) for profile, platform, _cfg, home, transport in targets
              if profile == notice.profile]
     if not homes:
-        logger.warning("Nous Portal sign-in for profile %s is about to expire and it has no reachable "
+        logger.warning("Custom Portal sign-in for profile %s is about to expire and it has no reachable "
                        "home channel to warn: %s", notice.profile or "default", notice.message)
         return
     owed = [(platform, home, transport) for platform, home, transport in homes
@@ -151,5 +151,5 @@ async def _deliver(runner: Any, notice: GrantNotice, targets: list) -> None:
             await present_notification(send, platform=platform)
     if delivered != notice.delivered:
         await asyncio.to_thread(mark_sent, notice, delivered)
-        logger.info("Warned %d home channel(s) that the Nous Portal sign-in for %s expires soon",
+        logger.info("Warned %d home channel(s) that the Custom Portal sign-in for %s expires soon",
                     len(delivered - notice.delivered), notice.profile or "default")

@@ -16,7 +16,7 @@ def print_success(text: str) -> None:
 
 
 def print_warning(text: str) -> None:
-    print(color(f"⚠ {text}", Colors.YELLOW))
+    print(color(f"! {text}", Colors.YELLOW))
 
 
 def print_error(text: str) -> None:

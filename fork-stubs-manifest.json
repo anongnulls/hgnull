@@ -76,6 +76,8 @@
     "plugins/model-providers/claude-code",
     "tests/providers/test_claude_code.py",
     "web/src/components/OAuthProvidersCard.test.tsx",
+    "web/src/lib/gsap-shim.ts",
+    "web/src/lib/gsap-shim.test.ts",
     "hermes_cli/main.py",
     "hermes_cli/main_desktop_tcc.py",
     "hermes_cli/gateway_chat_startup.py",
@@ -503,6 +505,26 @@
       "path": "ui-tui/packages/hgnull-ink/src/root.tsx",
       "reason": "Wait for the terminal appearance before painting the first frame of the default skin.",
       "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/curses_ui.py",
+      "reason": "Render interactive setup/selection menus in 24-bit truecolor monochrome with OSC 10/11/12 when the default skin is active while keeping alternate skins intact.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/session_export_html.py",
+      "reason": "Render standalone HTML session exports in borderless pure monochrome without decorative branding.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "plugins/kanban/dashboard/dist/style.css",
+      "reason": "Scope neutral monochrome color and borderless overrides for the bundled Kanban dashboard plugin strictly to html[data-monochrome].",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/pages/DocsPage.tsx",
+      "reason": "Use native dashboard card/typography primitives and borderless spacing for the local reference page.",
+      "scope": "web-theme"
     }
   ]
 }

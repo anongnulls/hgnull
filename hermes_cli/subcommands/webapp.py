@@ -54,12 +54,12 @@ def build_webapp_parser(
 
     register_parser = webapp_subparsers.add_parser(
         "register",
-        help="Register the gateway Webapp with Nous Portal for OAuth sign-in",
+        help="Register the gateway Webapp with a configured OAuth portal for sign-in",
         description=(
-            "Register a Nous Portal OAuth client for the gateway-served Webapp and save its "
+            "Register an OAuth client for the gateway-served Webapp and save its "
             "registration under the gateway home (webapp/sign-in-registration.json). Never overwrites "
-            "HGNULL_DASHBOARD_OAUTH_CLIENT_ID in .env. Requires being logged into Nous Portal "
-            "(hgnull setup or hgnull auth add nous)."
+            "HGNULL_DASHBOARD_OAUTH_CLIENT_ID in .env. Requires an explicit custom OAuth portal "
+            "configured via HGNULL_DASHBOARD_PORTAL_URL or --portal-url."
         ),
     )
     target_group = register_parser.add_mutually_exclusive_group()
@@ -93,7 +93,7 @@ def build_webapp_parser(
         dest="portal_url",
         default=None,
         metavar="URL",
-        help="Override the Nous Portal base URL (default: the portal you logged into or HGNULL_DASHBOARD_PORTAL_URL)",
+        help="Override the custom OAuth portal base URL (default: HGNULL_DASHBOARD_PORTAL_URL)",
     )
     register_parser.set_defaults(func=cmd_webapp_register or _cmd_webapp_register)
 

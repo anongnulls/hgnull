@@ -71,7 +71,7 @@ def _unified_status(
 
     if flt.kind == "hosted" and not hosted_ready:
         return tool_error(
-            "Hosted connectors are not available in this session (sign in to Nous Portal). "
+            "Hosted connectors are not available in this session (sign in to Custom Portal). "
             "Plain MCP servers can be checked with kind='mcp'."
         )
 
@@ -160,7 +160,7 @@ MANAGE_CONNECTIONS_SCHEMA: dict[str, Any] = {
     "name": "manage_connections",
     "description": (
         "Connect hosted app accounts and install or manage plain MCP servers. "
-        "Action 'status' inspects hosted connectors (Nous Portal) and plain MCP servers (every install; cached; "
+        "Action 'status' inspects hosted connectors (Custom Portal) and plain MCP servers (every install; cached; "
         "supports kind/state/query). "
         "Hosted actions: display, connect, reconnect, rename (disconnecting is portal/desktop-only). "
         "Plain MCP actions (require mcp:true): install (add/update HTTP/OAuth or stdio server; pass url or "

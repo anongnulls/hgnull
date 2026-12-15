@@ -189,7 +189,7 @@ _ai_gateway_catalog_cache: list[tuple[str, str]] | None = None
 
 
 # ---------------------------------------------------------------------------
-# Nous Portal free-model helpers — the Portal models endpoint is the source of truth for what is
+# Custom Portal free-model helpers — the Portal models endpoint is the source of truth for what is
 # offered (free or paid); we surface it as-is, no local allowlist filtering.
 # ---------------------------------------------------------------------------
 
@@ -321,7 +321,7 @@ def get_cached_nous_free_tier() -> Optional[bool]:
 
 
 def check_nous_free_tier(*, force_fresh: bool = False, cached_only: bool = False) -> bool:
-    """True only when the Nous Portal user is KNOWN to be free-tier (unknown/error → False so this
+    """True only when the Custom Portal user is KNOWN to be free-tier (unknown/error → False so this
     never blocks users). Cached ``_FREE_TIER_CACHE_TTL`` seconds so an upgrade shows within minutes.
     ``cached_only`` returns the live cached answer or the fail-open ``False`` without contacting Portal."""
     now = time.monotonic()
@@ -343,7 +343,7 @@ def check_nous_free_tier(*, force_fresh: bool = False, cached_only: bool = False
 
 
 # ---------------------------------------------------------------------------
-# Nous Portal recommended models — curated paid/free suggestions plus dedicated compaction (aux)
+# Custom Portal recommended models — curated paid/free suggestions plus dedicated compaction (aux)
 # and vision picks, TTL-cached per process. Fields read: {paid,free}RecommendedModels:
 # [{modelName}], {paid,free}Recommended{Compaction,Vision}Model: {modelName} | null
 # ---------------------------------------------------------------------------
@@ -567,7 +567,7 @@ def _openrouter_model_is_free(pricing: Any) -> bool:
 
 def _openrouter_model_supports_tools(item: Any) -> bool:
     """True when ``supported_parameters`` advertises ``tools`` (hermes-agent is tool-calling-first).
-    Permissive when the field is absent/malformed: some OpenRouter-compatible gateways (Nous Portal,
+    Permissive when the field is absent/malformed: some OpenRouter-compatible gateways (Custom Portal,
     private mirrors) don't populate it, and the picker must not silently empty for them.
 
     Ported from Kilo-Org/kilocode#9068.
@@ -693,7 +693,7 @@ def model_ids(*, force_refresh: bool = False) -> list[str]:
 
 
 def get_curated_nous_model_ids() -> list[str]:
-    """Curated Nous Portal model ids: the remote catalog manifest, else the in-repo
+    """Curated Custom Portal model ids: the remote catalog manifest, else the in-repo
     ``_PROVIDER_MODELS["nous"]`` snapshot. Always a list."""
     try:
         from hermes_cli.model_catalog import get_curated_nous_models
@@ -1889,26 +1889,50 @@ def _credential_fingerprint(provider: str) -> str:
         except Exception:
             pass
 
+    from hermes_constants import allow_ambient_auth, get_hermes_home
+
+    _hgnull_home = get_hermes_home()
+
+    def _isolated_or_ambient(rel: str) -> list:
+        """Resolve credential paths inside $HGNULL_HOME/providers by default;
+        only expand host dotdirs (~/) when HGNULL_ALLOW_AMBIENT_AUTH is enabled."""
+        if rel.startswith("~/"):
+            suffix = rel[2:].lstrip("/")
+            if allow_ambient_auth():
+                return [os.path.expanduser(rel)]
+            # Map known host dotdir paths into isolated $HGNULL_HOME/providers/
+            if suffix.startswith(".codex/"):
+                return [_hgnull_home / "providers" / "codex" / suffix[len(".codex/"):]]
+            if suffix.startswith(".claude/"):
+                rest = suffix[len(".claude/"):]
+                return [
+                    _hgnull_home / "providers" / "claude" / rest,
+                    _hgnull_home / "providers" / "claude" / "home" / ".claude" / rest,
+                ]
+            if suffix.startswith(".minimax/"):
+                return [_hgnull_home / "providers" / "minimax" / suffix[len(".minimax/"):]]
+            return []
+        return [os.path.expanduser(rel)]
+
     if provider == "openai-codex":
         from hermes_cli.codex_models import codex_catalog_credential_identity
         parts.append(f"codex_identity={codex_catalog_credential_identity()}")
     elif process_profile is not None:
         # Only the profile's own files: the vendor CLI rewrites its token file on every refresh (#129094).
         for rel in process_profile.catalog_credential_files:
-            path = os.path.expanduser(rel)
-            _mtime_part(path, path)
+            for path in _isolated_or_ambient(rel):
+                _mtime_part(str(path), path)
     else:
         try:
-            from hermes_constants import get_hermes_home
             for rel in ("auth.json", "credentials.json"):
-                _mtime_part(rel, get_hermes_home() / rel)
+                _mtime_part(rel, _hgnull_home / rel)
         except Exception:
             pass
         from providers import list_providers
         profile_files = [rel for profile in list_providers() for rel in profile.catalog_credential_files]
         for rel in ("~/.codex/auth.json", "~/.claude/.credentials.json", *profile_files, "~/.minimax/credentials.json"):
-            path = os.path.expanduser(rel)
-            _mtime_part(path, path)
+            for path in _isolated_or_ambient(rel):
+                _mtime_part(str(path), path)
 
     blob = "|".join(parts).encode("utf-8", errors="replace")
     # blake2b, not sha256: fingerprint only (collisions = a harmless cache miss), and CodeQL's

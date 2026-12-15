@@ -4,7 +4,7 @@
   "envPrefix": "HGNULL",
   "upstreamRepo": "NousResearch/hermes-agent",
   "upstreamUrl": "https://github.com/NousResearch/hermes-agent.git",
-  "baselineTag": "hermes-baseline",
+  "baselineTag": "hgnull-baseline",
   "baselineCommit": "7847a8e6cc455bc38641aa83813faa360976690b",
   "historyMode": "scrubbed-baseline",
   "stack": "Python 3.14 + FastAPI + React Web + Node/Ink TUI + Native Cocoa/WKWebView + vendored local CDP browser-harness-gnull",

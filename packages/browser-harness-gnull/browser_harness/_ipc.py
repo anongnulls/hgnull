@@ -157,6 +157,36 @@ def identify(name, timeout=1.0):
         except OSError: pass
 
 
+def _posix_peer_uid_matches(writer) -> bool:
+    """Verify the AF_UNIX peer effective UID matches our own UID via getpeereid / SO_PEERCRED."""
+    if IS_WINDOWS:
+        return True
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return False
+    expected_uid = os.geteuid()
+    # Linux: SO_PEERCRED returns (pid, uid, gid) as 3 signed/unsigned ints.
+    if hasattr(socket, "SO_PEERCRED"):
+        try:
+            import struct
+            creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            _pid, peer_uid, _gid = struct.unpack("3i", creds)
+            return peer_uid == expected_uid
+        except OSError:
+            return False
+    # macOS / BSD: getpeereid(fd, &euid, &egid) via libc.
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None)
+        euid = ctypes.c_uint32()
+        egid = ctypes.c_uint32()
+        if libc.getpeereid(sock.fileno(), ctypes.byref(euid), ctypes.byref(egid)) == 0:
+            return int(euid.value) == expected_uid
+    except Exception:
+        return False
+    return False
+
+
 async def serve(name, handler):
     """Run the server until cancelled. handler(reader, writer) sees the same interface either way."""
     global _server_token
@@ -173,9 +203,20 @@ async def serve(name, handler):
             # getsockname() can return a relative path for a deep profile.
             # Remove the endpoint by its absolute path on shutdown.
             inode = path.stat().st_ino
+
+            async def _uid_guarded_handler(reader, writer):
+                if not _posix_peer_uid_matches(writer):
+                    writer.close()
+                    try:
+                        await writer.wait_closed()
+                    except Exception:
+                        pass
+                    return
+                await handler(reader, writer)
+
             try:
                 options = {"cleanup_socket": False} if sys.version_info >= (3, 13) else {}
-                server = await asyncio.start_unix_server(handler, sock=listener, **options)
+                server = await asyncio.start_unix_server(_uid_guarded_handler, sock=listener, **options)
                 _server_token = None
                 async with server:
                     await asyncio.Event().wait()
@@ -188,7 +229,8 @@ async def serve(name, handler):
         return
     server = await asyncio.start_server(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    _server_token = secrets.token_hex(32)
+    # 512-bit CSPRNG token for Windows loopback IPC.
+    _server_token = secrets.token_hex(64)
     pf = port_path(name)
     # Atomic write so a concurrent reader never sees a half-written file.
     tmp = pf.with_name(pf.name + ".tmp")

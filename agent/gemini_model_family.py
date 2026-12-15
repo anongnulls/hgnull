@@ -1,6 +1,6 @@
 """Vendor-agnostic Gemini model-family rules (versioning, thinking config, sampling, output headroom).
 
-Shared across core (OpenRouter, Nous Portal, Vertex AI, and custom endpoints serving Gemini models
+Shared across core (OpenRouter, Custom Portal, Vertex AI, and custom endpoints serving Gemini models
 with no Google provider plugin loaded) and the Google model-provider plugin. Keep import-light
 (stdlib + ``agent.reasoning_effort`` only).
 """

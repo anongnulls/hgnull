@@ -558,8 +558,22 @@ describe('background-aware adaptation (OSC-11 light terminals)', () => {
     expect(fallback.color.syntaxString).toBe('#abcdef') // string follows accent
   })
 
-  it('lets skins override diff colors', async () => {
-    const { fromSkin } = await importThemeWithCleanEnv()
+  it('lets skins override diff colors and keeps monochrome diff tokens high-contrast and scoped', async () => {
+    const { DARK_THEME, LIGHT_THEME, fromSkin } = await importThemeWithCleanEnv()
+
+    expect(DARK_THEME.color.diffAdded).toBe('#0D0D0D')
+    expect(DARK_THEME.color.diffAddedWord).toBe('#FFFFFF')
+    expect(DARK_THEME.color.diffRemoved).toBe('#0D0D0D')
+    expect(DARK_THEME.color.diffRemovedWord).toBe('#B0B0B0')
+
+    expect(LIGHT_THEME.color.diffAdded).toBe('#F5F5F5')
+    expect(LIGHT_THEME.color.diffAddedWord).toBe('#000000')
+    expect(LIGHT_THEME.color.diffRemoved).toBe('#F5F5F5')
+    expect(LIGHT_THEME.color.diffRemovedWord).toBe('#525252')
+
+    const nonMono = fromSkin({ banner_accent: '#2266aa' }, {}, { monochrome: false })
+    expect(nonMono.color.diffAdded).not.toBe('#0D0D0D')
+    expect(nonMono.color.diffAddedWord).not.toBe('#FFFFFF')
 
     const { color } = fromSkin(
       { diff_added: '#0a0', diff_removed: '#a00', diff_added_word: '#0f0', diff_removed_word: '#f00' },

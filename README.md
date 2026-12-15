@@ -52,6 +52,6 @@ State lives under `~/.hgnull` by default and can be isolated per process with `H
 
 ## Attribution and license
 
-`hgnull` is an independent [MIT-licensed](LICENSE) fork of [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent), based on scrubbed baseline `hermes-baseline` (`7847a8e6cc455bc38641aa83813faa360976690b`; see [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)).
+`hgnull` is an independent [MIT-licensed](LICENSE) fork of [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent), based on scrubbed baseline `hgnull-baseline` (`7847a8e6cc455bc38641aa83813faa360976690b`; see [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)).
 
 [Agent guide](AGENTS.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Notice](NOTICE) · [Third-party licenses](THIRD_PARTY_LICENSES.txt)

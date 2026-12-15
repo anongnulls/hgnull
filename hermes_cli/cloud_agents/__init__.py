@@ -4,7 +4,7 @@ auto-saved connection rows, and the machine passes the Webapp relay dials Cloud 
 Native Desktop and the Webapp render the same Machines view over the ``/api/cloud/*`` routes
 (``hermes_cli/web_routers/cloud.py``); the gateway is the only writer of auto-saved Cloud rows.
 
-- ``portal``: Nous Portal's agent API for one bearer (list, start, the RFC 8693
+- ``portal``: Custom Portal's agent API for one bearer (list, start, the RFC 8693
   machine-pass exchange) and :class:`CloudAgentsError`.
 - ``accounts``: the install account (this install's Nous login) and the per-profile record of
   which account each profile's install login was last.

@@ -648,8 +648,11 @@ class Daemon:
         # connect and issue CDP commands. expected_token() is None on POSIX so
         # this check is a no-op there (AF_UNIX + chmod 600 is the boundary).
         expected = ipc.expected_token()
-        if expected is not None and req.get("token") != expected:
-            return {"error": "unauthorized"}
+        if expected is not None:
+            import hmac
+            presented = req.get("token")
+            if not isinstance(presented, str) or not hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8")):
+                return {"error": "unauthorized"}
         meta = req.get("meta")
         # Liveness probe — lets clients confirm the listener is actually this
         # daemon and not an unrelated process that reused our port post-crash.

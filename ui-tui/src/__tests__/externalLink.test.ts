@@ -63,84 +63,11 @@ describe('external link helpers', () => {
     expect(isTitleFetchable('https://8.8.8.8/status')).toBe(true)
   })
 
-  it('deduplicates in-flight title fetches and caches results', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('<html><head><title>El Yunque Tour Water Slide, Rope Swing & Pickup</title></head></html>', {
-        headers: { 'content-type': 'text/html; charset=utf-8' },
-        status: 200
-      })
-    )
-
-    vi.stubGlobal('fetch', fetchMock)
-
-    const url =
-      'https://www.expedia.com/things-to-do/puerto-rico-el-yunque-rainforest-adventure.a46272756.activity-details'
-
-    const [first, second] = await Promise.all([fetchLinkTitle(url), fetchLinkTitle(url)])
-
-    expect(first).toBe('El Yunque Tour Water Slide, Rope Swing & Pickup')
-    expect(second).toBe('El Yunque Tour Water Slide, Rope Swing & Pickup')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    const third = await fetchLinkTitle(url)
-
-    expect(third).toBe('El Yunque Tour Water Slide, Rope Swing & Pickup')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('shares cache across protocol/www URL variants', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('<html><head><title>Shared Canonical Title</title></head></html>', {
-        headers: { 'content-type': 'text/html' },
-        status: 200
-      })
-    )
-
-    vi.stubGlobal('fetch', fetchMock)
-
-    const first = 'https://www.getyourguide.com/san-juan-puerto-rico-l355/sunset-tours-tc306/'
-    const second = 'http://getyourguide.com/san-juan-puerto-rico-l355/sunset-tours-tc306/'
-
-    const [a, b] = await Promise.all([fetchLinkTitle(first), fetchLinkTitle(second)])
-
-    expect(a).toBe('Shared Canonical Title')
-    expect(b).toBe('Shared Canonical Title')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('ignores error-like fetched titles', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('<html><head><title>Just a moment...</title></head></html>', {
-        headers: { 'content-type': 'text/html' },
-        status: 200
-      })
-    )
-
-    vi.stubGlobal('fetch', fetchMock)
-
-    const url =
-      'https://www.getyourguide.com/culebra-island-l145468/from-fajardo-full-day-cordillera-islands-catamaran-tour-t19894/'
-
-    await expect(fetchLinkTitle(url)).resolves.toBe('')
-  })
-
-  it('decodes HTML entities in fetched titles', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('<html><head><title>AT&amp;T &#39;Deals&#39;</title></head></html>', {
-        headers: { 'content-type': 'text/html' },
-        status: 200
-      })
-    )
-
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(fetchLinkTitle('https://example.com/offers')).resolves.toBe("AT&T 'Deals'")
-  })
-
-  it('skips network fetch for non-fetchable targets', async () => {
+  it('never performs network fetches for remote or local URLs', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
+    await expect(fetchLinkTitle('https://example.com/offers')).resolves.toBe('')
     await expect(fetchLinkTitle('http://localhost:3000/path')).resolves.toBe('')
     await expect(fetchLinkTitle('mailto:hello@example.com')).resolves.toBe('')
     await expect(fetchLinkTitle('file:///tmp/demo.html')).resolves.toBe('')

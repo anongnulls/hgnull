@@ -97,10 +97,10 @@ def validate_cached_context_length(model: str, base_url: str, cached: int, *, ap
             log(msg, model, base_url, shown)
             _invalidate_cached_context_length(model, base_url)
             return None
-    # Nous Portal: /v1/models is authoritative. Bypass (don't drop) the cache so step
+    # Custom Portal: /v1/models is authoritative. Bypass (don't drop) the cache so step
     # 5b reconciles OR-seeded entries without touching disk when the portal is down.
     if _infer_provider_from_url(base_url) == "nous" and not model_metadata_http.is_offline():
-        logger.debug("Bypassing persistent cache for %s@%s (Nous portal authoritative)", model, base_url)
+        logger.debug("Bypassing persistent cache for %s@%s (Custom portal authoritative)", model, base_url)
         return None
 
     # For local endpoints, run the probe that respects configured Modelfile context values first.

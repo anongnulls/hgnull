@@ -44,7 +44,7 @@ The [local Google provider](plugins/model-providers/google/) adapts the MIT plug
 
 ## Removed upstream surfaces
 
-Compared to the pinned upstream commit (`7847a8e6cc455bc38641aa83813faa360976690b`), `hgnull` removes the Electron desktop tree, hosted relay services, telemetry exporters, auto-updaters, and remote plugin/model catalogs. See [strip-manifest.json](strip-manifest.json) for the full list of removed paths, banned packages, and blocked domains, and [fork-stubs-manifest.json](fork-stubs-manifest.json) for fork-maintained modules and compatibility stubs (such as [agent/relay_runtime.py](agent/relay_runtime.py)). Inspect the complete source delta in a full clone with `git diff --stat 7847a8e6cc455bc38641aa83813faa360976690b..HEAD`.
+Compared to the pinned upstream commit (`7847a8e6cc455bc38641aa83813faa360976690b`), `hgnull` removes the Electron desktop tree, hosted relay services, telemetry exporters, auto-updaters, and remote plugin/model catalogs. See [strip-manifest.json](strip-manifest.json) for the full list of removed paths, banned packages, and blocked domains, and [fork-stubs-manifest.json](fork-stubs-manifest.json) for fork-maintained modules and compatibility stubs (such as [agent/relay_runtime.py](agent/relay_runtime.py)). Because this repository uses a scrubbed baseline (`hgnull-baseline`) without raw upstream commit objects, inspect the fork's commit history with `git log --stat hgnull-baseline..HEAD` or compare against an independent checkout of the pinned upstream commit.
 
 ## Automated verification
 

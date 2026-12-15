@@ -310,25 +310,32 @@ export interface ThemeSeeds {
   warn: string
 }
 
-const DIFF_DARK = {
-  diffAdded: 'rgb(235,235,235)',
-  diffRemoved: 'rgb(176,176,176)',
-  diffAddedWord: 'rgb(255,255,255)',
-  diffRemovedWord: 'rgb(120,120,120)'
+const DIFF_DARK_MONO = {
+  diffAdded: '#0D0D0D',
+  diffRemoved: '#0D0D0D',
+  diffAddedWord: '#FFFFFF',
+  diffRemovedWord: '#B0B0B0'
 }
 
-const DIFF_LIGHT = {
-  diffAdded: 'rgb(20,20,20)',
-  diffRemoved: 'rgb(82,82,82)',
-  diffAddedWord: 'rgb(0,0,0)',
-  diffRemovedWord: 'rgb(115,115,115)'
+const DIFF_LIGHT_MONO = {
+  diffAdded: '#F5F5F5',
+  diffRemoved: '#F5F5F5',
+  diffAddedWord: '#000000',
+  diffRemovedWord: '#525252'
 }
 
-export function buildPalette(seeds: ThemeSeeds, isLight: boolean): ThemeColors {
+export function buildPalette(seeds: ThemeSeeds, isLight: boolean, monochrome = false): ThemeColors {
   const tones = deriveTones(seeds)
   const surface = seeds.surface ?? tones.surface
   const activeRow = seeds.activeRow ?? (seeds.surface ? mix(surface, seeds.accent, 0.22) : tones.activeRow)
   const muted = seeds.muted ?? tones.muted
+  const diff = monochrome
+    ? isLight
+      ? DIFF_LIGHT_MONO
+      : DIFF_DARK_MONO
+    : isLight
+      ? SKIN_DIFF_LIGHT
+      : SKIN_DIFF_DARK
 
   return {
     bg: seeds.bg,
@@ -374,7 +381,7 @@ export function buildPalette(seeds: ThemeSeeds, isLight: boolean): ThemeColors {
     statusCritical: seeds.statusCritical,
     selectionBg: seeds.selection ?? tones.selection,
 
-    ...(isLight ? DIFF_LIGHT : DIFF_DARK),
+    ...diff,
     shellDollar: seeds.shellDollar
   }
 }
@@ -424,7 +431,7 @@ export const LIGHT_SEEDS: ThemeSeeds = {
 
 export const DARK_THEME: Theme = {
   monochrome: true,
-  color: { ...buildPalette(DARK_SEEDS, false), label: DARK_SEEDS.shellDollar, statusFg: DARK_SEEDS.shellDollar },
+  color: { ...buildPalette(DARK_SEEDS, false, true), label: DARK_SEEDS.shellDollar, statusFg: DARK_SEEDS.shellDollar },
   brand: BRAND,
   bannerLogo: '',
   bannerHero: ''
@@ -432,10 +439,25 @@ export const DARK_THEME: Theme = {
 
 export const LIGHT_THEME: Theme = {
   monochrome: true,
-  color: { ...buildPalette(LIGHT_SEEDS, true), label: LIGHT_SEEDS.shellDollar, statusFg: LIGHT_SEEDS.shellDollar },
+  color: { ...buildPalette(LIGHT_SEEDS, true, true), label: LIGHT_SEEDS.shellDollar, statusFg: LIGHT_SEEDS.shellDollar },
   brand: BRAND,
   bannerLogo: '',
   bannerHero: ''
+}
+
+// Distinct switchable non-default skin diff palettes (never used by default monochrome themes).
+const SKIN_DIFF_DARK = {
+  diffAdded: 'rgb(20,58,34)',
+  diffRemoved: 'rgb(74,24,28)',
+  diffAddedWord: 'rgb(166,244,197)',
+  diffRemovedWord: 'rgb(253,162,155)'
+}
+
+const SKIN_DIFF_LIGHT = {
+  diffAdded: 'rgb(218,245,226)',
+  diffRemoved: 'rgb(253,226,228)',
+  diffAddedWord: 'rgb(14,96,47)',
+  diffRemovedWord: 'rgb(155,28,28)'
 }
 
 // ── Background-aware readability adaptation ─────────────────────────
@@ -894,7 +916,7 @@ export function fromSkin(
 
   // 2. Derive: every secondary tone is a color-mix of the seeds against the
   //    REAL background — dim is a derivative of the skin's own identity.
-  const derived = buildPalette(seeds, isLight)
+  const derived = buildPalette(seeds, isLight, monochrome)
 
   // 3. Authored tone overrides: a skin may still hand-tune any tone; the
   //    derived ladder is the default, not a cage. Chip/selection re-derive

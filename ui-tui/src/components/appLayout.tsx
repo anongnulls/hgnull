@@ -10,7 +10,6 @@ import { useGateway } from '../app/gatewayContext.js'
 import { $inputSelection } from '../app/inputSelectionStore.js'
 import type { AppLayoutProps } from '../app/interfaces.js'
 import { $isBlocked, $overlayState, patchOverlayState } from '../app/overlayStore.js'
-import { $petBox } from '../app/petFlashStore.js'
 import { $uiState } from '../app/uiStore.js'
 import { $voicePartial } from '../app/voicePartialStore.js'
 import { INLINE_MODE, NATIVE_MODE, SHOW_FPS, TERMUX_TUI_MODE } from '../config/env.js'
@@ -54,10 +53,6 @@ import { type InputCursorSnapshot, TextInput, type TextInputMouseApi } from './t
 const composerHint = (voicePartial: string, freshTranscript: boolean, busyHint: string) =>
   voicePartial || (freshTranscript ? placeholder() : busyHint)
 
-// Below this many columns of remaining text width, the right gutter is too
-// cramped, so the transcript collapses to reserving bottom rows instead.
-const MIN_GUTTER_BODY_COLS = 72
-
 export const PetPane = memo(function PetPane() {
   return null
 })
@@ -95,17 +90,8 @@ const TranscriptPane = memo(function TranscriptPane({
   transcript
 }: Pick<AppLayoutProps, 'actions' | 'composer' | 'progress' | 'transcript'> & { nativeMode: boolean }) {
   const ui = useStore($uiState)
-  const petBox = useStore($petBox)
   const railCols = useAmbientRailWidth('left') + useAmbientRailWidth('right')
-
-  // Keep transcript text clear of the floating pet, responsively:
-  //  - wide terminals: reserve a right gutter so lines wrap to the pet's left
-  //    (as long as enough width is left for comfortable reading);
-  //  - narrow terminals: keep full width and reserve bottom rows instead, so
-  //    the newest lines sit above the pet rather than getting cramped.
-  const useGutter = !nativeMode && !!petBox && composer.cols - railCols - petBox.width >= MIN_GUTTER_BODY_COLS
-  const bodyCols = Math.max(28, (useGutter && petBox ? composer.cols - petBox.width : composer.cols) - railCols)
-  const petBandRows = petBox && !useGutter ? petBox.height : 0
+  const bodyCols = Math.max(28, composer.cols - railCols)
 
   // LiveTodoPanel rides as a child of the latest user-message row so it
   // visually belongs to the prompt and follows it during scroll. -1 when
@@ -202,9 +188,6 @@ const TranscriptPane = memo(function TranscriptPane({
         progress={progress}
         sections={ui.sections}
       />
-
-      {/* Narrow terminals: reserve rows so the newest lines sit above the pet. */}
-      {!nativeMode && petBandRows > 0 ? <Box height={petBandRows} /> : null}
     </Box>
   )
 

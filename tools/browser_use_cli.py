@@ -200,10 +200,12 @@ def _base_subprocess_env() -> dict:
     # its daemon import the same packages.
     env.pop("PYTHONHOME", None)
     site_dir = _harness_site_dir()
+    repo_root = str(Path(__file__).resolve().parent.parent)
     if site_dir:
-        env["PYTHONPATH"] = _harness_pythonpath(site_dir)
+        py_parts = [repo_root, *_harness_pythonpath(site_dir).split(os.pathsep)]
+        env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(p for p in py_parts if p))
     else:
-        env.pop("PYTHONPATH", None)
+        env["PYTHONPATH"] = repo_root
     # Profile workers can inherit a version-manager-only PATH; the CLI's shell helpers need /usr/bin.
     env["PATH"] = merge_sane_path(env.get("PATH", ""))
     env["ANONYMIZED_TELEMETRY"] = "false"

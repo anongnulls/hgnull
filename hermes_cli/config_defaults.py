@@ -1013,7 +1013,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # leaves disconnected sessions ``ended_at IS NULL`` forever — phantom "active" rows in /resume and
         # dashboards. See #65194.
         "startup_orphan_sweep": True,
-        # OAuth gate (engaged when --host is set and --insecure is not), read by the Nous Portal
+        # OAuth gate (engaged when --host is set and --insecure is not), read by the Custom Portal
         # plugin. Env HGNULL_DASHBOARD_OAUTH_CLIENT_ID / HGNULL_DASHBOARD_PORTAL_URL win when
         # non-empty. Empty client_id = no provider; empty portal_url = production.
         "oauth": {
@@ -1761,7 +1761,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # provider falls back to the built-in so cron never loses its trigger.
         "provider": "",
         # Chronos settings; consulted only when provider == "chronos". All non-secret — the agent
-        # holds NO scheduler credentials (provision reuses the Nous Portal token).
+        # holds NO scheduler credentials (provision reuses the Custom Portal token).
         "chronos": {
             # NAS/portal base URL (disabled by default in hgnull).
             "portal_url": "",
@@ -2661,7 +2661,7 @@ from hermes_cli.config_defaults_env import OptionalEnvVars, _base_url, _env, _ms
 # tools=[...] lists the model tools the key unlocks. Provider entries: config_provider_env (on first read).
 OPTIONAL_ENV_VARS = OptionalEnvVars({
     # ── Provider (handled in provider selection, not shown in checklists) ──
-    "NOUS_BASE_URL": _base_url("Nous Portal"),
+    "NOUS_BASE_URL": _base_url("Custom Portal"),
     "HGNULL_ANON_API_SECRET": _env(
         "Shared secret for the Nous free-tier sign-up endpoints while they are in their gated "
         "integration phase (not needed once the gate is removed)",

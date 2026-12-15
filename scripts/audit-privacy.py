@@ -450,13 +450,14 @@ def _audit_unicode(rel: str, text: str, findings: list[Finding]) -> None:
 
 FRONTEND_SOURCES = (
     "ui-tui/src/", "web/src/", "apps/shared/src/", "packages/browser-harness-gnull/",
-    "macos/", "agent/prompt_builder.py",
+    "macos/", "agent/prompt_builder.py", "plugins/kanban/dashboard/dist/",
 )
 CLI_SOURCES = (
     "hermes_cli/", "cli.py", "agent/", "acp_adapter/", "tui_gateway/", "plugins/platforms/",
-    "tools/", "gateway/", "SOUL.md", "docker/SOUL.md", "locales/",
+    "tools/", "gateway/", "SOUL.md", "docker/SOUL.md", "locales/", "skills/",
 )
 PRODUCT_NAME = re.compile(r"\bHermes Agent\b", re.I)
+UPSTREAM_SURFACE_BRAND = re.compile(r"\b(?:Nous Research|Nous Portal|Hermes Kanban)\b|hermesagent\.com", re.I)
 
 
 def _docstring_lines(text: str) -> set[int]:
@@ -471,18 +472,36 @@ def _docstring_lines(text: str) -> set[int]:
 
 
 def _audit_branding(rel: str, text: str, findings: list[Finding], *, frontend: bool) -> None:
-    if not (PRODUCT_NAME.search(text) or "Nous Research" in text or "BROWSER_USE_API_KEY" in text):
+    if not (
+        PRODUCT_NAME.search(text)
+        or UPSTREAM_SURFACE_BRAND.search(text)
+        or "BROWSER_USE_API_KEY" in text
+    ):
         return
     docs = _docstring_lines(text) if rel.endswith(".py") and not frontend else set()
+    is_code_file = rel.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".py"))
     for lineno, line in enumerate(text.splitlines(), 1):
-        if lineno in docs or (not frontend and line.lstrip().startswith("#")):
+        stripped = line.lstrip()
+        if lineno in docs or (not frontend and stripped.startswith("#")):
             continue
         # A legacy author value rejected by the metadata linter is input, not display text.
-        if rel == "tools/skill_linter.py" and line.lstrip().startswith("if author and author.strip().lower() in ("):
+        if rel == "tools/skill_linter.py" and stripped.startswith("if author and author.strip().lower() in ("):
             continue
-        if (PRODUCT_NAME.search(line) or
-                (frontend and ("Nous Research" in line or "BROWSER_USE_API_KEY" in line))):
+        is_comment = is_code_file and stripped.startswith(("//", "/*", "*", "#"))
+        if PRODUCT_NAME.search(line) and not (rel.startswith("skills/") and is_comment):
             findings.append(Finding("upstream-brand-leak", rel, "Upstream branding in product text", lineno))
+        elif frontend and "BROWSER_USE_API_KEY" in line:
+            findings.append(Finding("upstream-brand-leak", rel, "Upstream branding in product text", lineno))
+        elif (
+            UPSTREAM_SURFACE_BRAND.search(line)
+            and not is_comment
+            and (
+                frontend
+                or "Nous Portal" in line
+                or rel.startswith(("hermes_cli/subcommands/", "locales/", "skills/"))
+            )
+        ):
+            findings.append(Finding("upstream-brand-leak", rel, "Upstream branding in user-facing surface", lineno))
 
 
 def audit_source_files(
@@ -623,6 +642,14 @@ def audit_compiled_dist(
             content = raw.decode("latin-1" if binary else "utf-8")
             if not binary:
                 _audit_unicode(rel, content, findings)
+                if full.suffix in {".js", ".mjs", ".cjs"} and "Could not resolve \"" in content:
+                    findings.append(
+                        Finding(
+                            "unresolved-bundle-import",
+                            rel,
+                            "Compiled JS bundle contains an unresolved module import error ('Could not resolve \"...\"')",
+                        )
+                    )
             is_legal_notice = full.name in {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"} or full.name.endswith("-OFL.txt")
             if not is_legal_notice:
                 _audit_branding(rel, content, findings, frontend=True)
@@ -719,6 +746,10 @@ def _monochrome_scope_text(rel: str, text: str) -> str:
         return text[:idx] if idx != -1 else text
     if rel == "hermes_cli/skin_engine.py":
         marker = "# Distinct switchable non-default skins"
+        idx = text.find(marker)
+        return text[:idx] if idx != -1 else text
+    if rel == "ui-tui/src/theme.ts":
+        marker = "// Distinct switchable non-default skin diff palettes"
         idx = text.find(marker)
         return text[:idx] if idx != -1 else text
     return text
@@ -894,6 +925,7 @@ PROVENANCE_SCAN_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".c
 PINNED_BINARY_EXTS = {
     ".wasm", ".node", ".so", ".dylib", ".dll", ".exe", ".pdf",
     ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".wav", ".mp4",
+    ".ogg", ".tflite",
 }
 FONT_EXTS = {".woff", ".woff2", ".ttf", ".otf"}
 FORBIDDEN_TAINTED_PATHS: tuple[str, ...] = (

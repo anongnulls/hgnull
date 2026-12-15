@@ -70,10 +70,11 @@ describe('@hgnull/ink monochrome and colorize', () => {
     expect(out).toContain('48;2;0;0;0m')
   })
 
-  it('pads every monochrome frame row to stdout.columns with explicit RGB ground', () => {
-    const darkFrame = projectMonochromeFrame('hi\n', 'dark', 12)
+  it('pads every monochrome frame row to stdout.columns with explicit RGB ground and sanitizes chromatic emojis', () => {
+    const darkFrame = projectMonochromeFrame('✅ done ❌ fail ⚠️ warn 💳\n', 'dark', 24)
     expect(darkFrame).toContain('48;2;0;0;0m')
-    expect(darkFrame).toContain('          ')
+    expect(darkFrame).toContain('✓ done × fail ! warn')
+    expect(darkFrame).not.toMatch(/[\u{1F300}-\u{1FAFF}\u2705\u274C\u26A0]/u)
 
     const lightFrame = projectMonochromeFrame('hi\n', 'light', 10)
     expect(lightFrame).toContain('48;2;255;255;255m')

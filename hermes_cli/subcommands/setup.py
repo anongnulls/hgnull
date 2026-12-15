@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from typing import Callable
 
 
@@ -32,7 +33,5 @@ def build_setup_parser(subparsers, *, cmd_setup: Callable) -> None:
         "or unset, instead of running the full reconfigure wizard.")
     setup_parser.add_argument(
         "--portal", action="store_true",
-        help="One-shot Nous Portal setup: log in via OAuth, pick a Nous "
-        "model, set Nous as the inference provider, and opt into the Tool "
-        "Gateway. Skips the rest of the wizard.")
+        help=argparse.SUPPRESS)
     setup_parser.set_defaults(func=cmd_setup)

@@ -260,6 +260,8 @@ html[data-monochrome] :is(pre, .xterm) code {
 html[data-monochrome] {
   --color-border: transparent;
   --color-input: transparent;
+  --series-cache-read: var(--fg);
+  --series-reasoning: var(--fg-secondary);
   --color-sky-200: var(--fg);
   --color-sky-500: var(--fg);
   --color-amber-300: var(--fg-strong);
@@ -300,14 +302,60 @@ html[data-monochrome] .arc-border {
   display: none !important;
 }
 
-/* Keep translucent upload tiles and session panels white through compositing.
+/* Keep translucent upload tiles, dropdowns, and session panels white through compositing.
    Mixing white with transparent in OKLab can round the green channel down. */
+html[data-monochrome="light"] .bg-background\/20 {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/30 {
+  background-color: rgba(255, 255, 255, 0.3) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/35,
+html[data-monochrome="light"] .hover\:bg-background\/35:hover {
+  background-color: rgba(255, 255, 255, 0.35) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/40,
+html[data-monochrome="light"] .hover\:bg-background\/40:hover,
+html[data-monochrome="light"] .bg-background-base\/40 {
+  background-color: rgba(255, 255, 255, 0.4) !important;
+}
+
 html[data-monochrome="light"] .bg-background\/45 {
   background-color: rgba(255, 255, 255, 0.45) !important;
 }
 
-html[data-monochrome="light"] .bg-background\/50 {
+html[data-monochrome="light"] .bg-background\/50,
+html[data-monochrome="light"] .bg-background-base\/50 {
   background-color: rgba(255, 255, 255, 0.5) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/60 {
+  background-color: rgba(255, 255, 255, 0.6) !important;
+}
+
+html[data-monochrome="light"] .bg-background-base\/80 {
+  background-color: rgba(255, 255, 255, 0.8) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/85 {
+  background-color: rgba(255, 255, 255, 0.85) !important;
+}
+
+html[data-monochrome="light"] .bg-background\/95,
+html[data-monochrome="light"] .bg-background-base\/95 {
+  background-color: rgba(255, 255, 255, 0.95) !important;
+}
+
+html[data-monochrome="light"] .bg-background-base\/98 {
+  background-color: rgba(255, 255, 255, 0.98) !important;
+}
+
+/* Tonal elevation for floating menus and listboxes in borderless monochrome mode. */
+html[data-monochrome] [role="listbox"] {
+  background-color: var(--popover) !important;
 }
 
 /* Leave attachments, embedded previews and other user media untouched. */

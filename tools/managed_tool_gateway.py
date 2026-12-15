@@ -1,6 +1,6 @@
 """Zero-egress managed-tool gateway stub for hgnull.
 
-Nous Portal OAuth token minting, guest identity bootstrapping, and managed
+Custom Portal OAuth token minting, guest identity bootstrapping, and managed
 vendor gateway passthroughs are permanently disabled. All imported symbols are
 preserved as clean disabled stubs.
 """

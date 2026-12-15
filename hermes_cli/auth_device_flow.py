@@ -131,6 +131,13 @@ def _make_loopback_callback_handler(
         timeout = 60
 
         def do_GET(self) -> None:
+            host_header = (self.headers.get("Host") or "").strip().lower()
+            host_only = host_header.split(":", 1)[0] if not host_header.startswith("[") else host_header.split("]", 1)[0] + "]"
+            if host_only not in ("127.0.0.1", "localhost", "[::1]"):
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"Forbidden host.")
+                return
             parsed = urlparse(self.path)
             if parsed.path != expected_path:
                 self.send_response(404)

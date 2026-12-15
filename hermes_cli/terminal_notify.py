@@ -71,7 +71,7 @@ def program_status_sequence(state: str, *, kind: str = "", message: str = "") ->
     # The spec treats a kind on any other state, or an unknown kind, as absent; the TUI encoder agrees.
     if state != "blocked" or kind not in _PROGRAM_KINDS:
         kind = ""
-    pairs = [f"state={state}", "app=hermes"]
+    pairs = [f"state={state}", "app=hgnull"]
     if kind:
         pairs.append(f"kind={kind}")
     clean_message = " ".join(_PROGRAM_MSG_CONTROLS.sub(" ", message).split())

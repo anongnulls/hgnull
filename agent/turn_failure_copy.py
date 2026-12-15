@@ -110,7 +110,7 @@ def failed_turn_notice(turn_messages: Any) -> str:
 
 
 def provider_label_for(provider: Any) -> str:
-    """Human-friendly provider name for chat copy (``"OpenRouter"``, ``"Nous Portal"``…)."""
+    """Human-friendly provider name for chat copy (``"OpenRouter"``, ``"Custom Portal"``…)."""
     from hermes_cli.models import provider_label
 
     return provider_label(str(provider or ""))

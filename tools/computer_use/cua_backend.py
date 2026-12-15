@@ -181,15 +181,36 @@ def sandbox_mcp_invocation() -> Optional[tuple[tuple[str, list[str]], dict[str, 
 
 
 def sanitized_cua_driver_env() -> dict[str, str]:
-    """``cua_driver_child_env()`` with hgnull provider secrets stripped — cua-driver is a third-party binary and must
-    never inherit API keys. Falls back to the unsanitized telemetry env if the sanitizer can't import."""
-    env = cua_driver_child_env()
+    """Isolated MCP environment for ``cua-driver`` under ``$HGNULL_HOME/mcp/cua-driver``.
+
+    Uses ``agent.isolation.build_isolated_mcp_env`` so the third-party binary runs
+    with synthetic HOME/XDG directories and zero ambient provider API keys or host
+    dev-toolchain vars, while forwarding only display/Wayland session pointers and
+    the telemetry-disabled flag.
+    """
+    display_keys = (
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+    )
+    extra: dict[str, str] = {}
+    for key in display_keys:
+        val = os.environ.get(key)
+        if val:
+            extra[key] = val
     with contextlib.suppress(Exception):
-        # cua-driver is a third-party binary — never hand it provider API keys via inherited env (same
-        # policy as the manifest probe and MCP spawn; #53503/#55709/#58889 lineage).
-        from terminal_backends.local import _sanitize_subprocess_env
-        return _sanitize_subprocess_env(env)
-    return env
+        from bots.desktop.runtime import desktop_env as _bot_desktop_env
+        for key, val in _bot_desktop_env(dict(extra)).items():
+            if val:
+                extra[key] = val
+    if _cua_telemetry_disabled():
+        extra[_CUA_TELEMETRY_ENV_VAR] = "0"
+    if sys.platform == "linux" and extra.get("WAYLAND_DISPLAY") and bool(_computer_use_cfg().get("native_wayland", False)):
+        extra[_CUA_NATIVE_WAYLAND_ENV_VAR] = "1"
+    from agent.isolation import build_isolated_mcp_env
+    return build_isolated_mcp_env("cua-driver", config_env=extra)
 
 def _run_quiet(argv: list[str], *, timeout: float, swallow: Any = (), **kw: Any) -> Any:
     """``subprocess.run`` for short probe verbs: text mode, stdin=DEVNULL unless overridden (older drivers fall into a

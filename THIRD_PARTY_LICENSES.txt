@@ -12,7 +12,7 @@ directly from their respective ecosystems under their own open-source licenses.
 1. Upstream Project (NousResearch/hermes-agent)
 -----------------------------------------------
 hgnull is an independent community fork of NousResearch/hermes-agent
-(baseline tag `hermes-baseline`, commit `7847a8e6cc455bc38641aa83813faa360976690b`).
+(baseline tag `hgnull-baseline`, commit `7847a8e6cc455bc38641aa83813faa360976690b`).
 
 Copyright (c) 2025 Nous Research
 Copyright (c) 2026 hgnull contributors (fork modifications)
@@ -84,6 +84,15 @@ Copyright (c) 2025 Siqi Chen
 Licensed under the MIT License. Full license text is preserved verbatim in
 `skills/creative/humanizer/LICENSE`.
 
+3c. skills/creative/baoyu-infographic (MIT)
+Ported from `JimLiu/baoyu-skills` (v1.56.1; Copyright (c) JimLiu).
+Licensed under the MIT License. Full license text is preserved in
+`skills/creative/baoyu-infographic/LICENSE`.
+
+3d. skills/software-development/spike (MIT)
+Adapted from `gsd-build/get-shit-done` (`/gsd-spike` workflow;
+Copyright (c) 2025 Lex Christopherson). Licensed under the MIT License.
+
 4. Bundled Fonts
 ----------------
 
@@ -122,7 +131,9 @@ runtime and isolation boundaries:
 - `Merit-Systems/OpenInstinct` — MIT License (opaque-handle browser vault design & login classifier)
 - `qwibitai/nanoclaw` — MIT License (command denial feedback note)
 - `paperclipai/paperclip` — MIT License (explicit skill merge-mode rule)
-- `tirith` — Retired/removed upstream scanner (only config migration cleanup remains)
+- `tirith` — Retired/removed upstream scanner (only config migration cleanup remains; payload checks in `approval/detection/patterns.py` are clean-room MIT implementations)
+- `OpenAI hatch-pet` — Apache License 2.0 (spritesheet segmentation/fit logic adapted in `agent/pet/generate/atlas.py`; modified for hgnull)
+- `obra/superpowers` — MIT License (plan authoring rules adapted in `agent/plan_prompt.py`)
 - `gastown` — Permissive open-source reference patterns
 - `github-vscode-theme` — MIT License
 - `pi` (`earendil-works/pi`) — MIT License
@@ -155,8 +166,6 @@ Optional Python Extras (installed only when explicitly selected):
   extra; source: https://github.com/python-telegram-bot/python-telegram-bot)
 - `edge-tts` — LGPL-3.0-only (optional `[edge-tts]` extra; source:
   https://github.com/rany2/edge-tts)
-- `num2words` — LGPL-2.1-or-later (optional extra dependency; source:
-  https://github.com/savoirfairelinux/num2words)
 - `mautrix` — MPL-2.0 (optional `[matrix]` extra on Linux; source:
   https://github.com/mautrix/python; per MPL-2.0 §3.2(a), unmodified source is
   available from the upstream repo and PyPI)
@@ -195,15 +204,17 @@ strong-copyleft dependencies are explicitly banned and excluded from hgnull
 - Python: `nemo-relay`, `fetch-use`, `opentelemetry-*`,
   `daytona-analytics-api-client*`, `vercel-internal-telemetry`,
   `huggingface-hub`, `posthog`, `sentry-sdk`, `datadog`, `ddtrace`,
-  `piper-tts` (GPL-3.0-or-later), `pilk` (GPL-3.0)
+  `piper-tts` (GPL-3.0-or-later), `pilk` (GPL-3.0), `pvporcupine`
+  (proprietary closed-source binary engine), `neutts` (unlicensed / GPL-3.0-or-later)
 - JavaScript: `electron`, `electron-updater`, `electron-winstaller`,
   `@photon-ai/otel`, `@opentelemetry/*`, `@sentry/*`, `posthog-*`, `@clerk/*`,
   `@statsig/js-client`, `@docsearch/react`, `simple-update-notifier`,
   `gsap` (proprietary/non-OSI)
 - Tool lockfile (`pm/lock.json`): static GPL FFmpeg builds, Windows
   `PortableGit` (GPL-2.0), `bws` (`bitwarden/sdk-sm`), proprietary NVIDIA CUDA
-  runtime archives (`llamacpp-cuda` / `cudart-llama-*`), and unused Electron
-  `dmgbuild` (`electron-builder-binaries`).
+  runtime archives (`llamacpp-cuda` / `cudart-llama-*`), proprietary Microsoft
+  VC++ redistributable `.vsix` archives, Ubuntu `libgomp1` `.deb` archives,
+  and unused Electron `dmgbuild` (`electron-builder-binaries`).
 
 9. Complete Locked Dependency Graphs
 ------------------------------------

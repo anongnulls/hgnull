@@ -496,6 +496,39 @@ def run_doctor_fix_snap():
     return 0
 
 
+_DAEMON_ENV_ALLOWLIST = frozenset({
+    "PATH", "HOME", "USERPROFILE", "USER", "LOGNAME", "USERNAME",
+    "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
+    "TMPDIR", "TMP", "TEMP",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+    "PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING", "PYTHONDONTWRITEBYTECODE",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "COMSPEC", "WINDIR", "LOCALAPPDATA", "APPDATA",
+    "PLAYWRIGHT_BROWSERS_PATH", "ANONYMIZED_TELEMETRY",
+})
+
+_DAEMON_ENV_PREFIXES = (
+    "HGNULL_",
+    "BU_",
+    "BH_",
+    "BROWSER_HARNESS_",
+)
+
+
+def _sanitized_daemon_env(*, name=None, extra_env=None) -> dict:
+    """Build a stripped environment for the detached browser-harness daemon so
+    ambient host provider API keys and cloud credentials are never inherited."""
+    env: dict = {}
+    for key, value in os.environ.items():
+        if key in _DAEMON_ENV_ALLOWLIST or key.startswith(_DAEMON_ENV_PREFIXES):
+            env[key] = value
+    if name:
+        env["BU_NAME"] = name
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
 def ensure_daemon(wait=None, name=None, env=None):
     """Idempotent. Self-heals stale daemon, closed Chrome (launches it), cold
     Chrome, and missing Allow on chrome://inspect."""
@@ -533,7 +566,7 @@ def ensure_daemon(wait=None, name=None, env=None):
     launched_browser = None
     opened_inspect = False
     for _ in range(3):
-        e = {**os.environ, **({"BU_NAME": name} if name else {}), **(env or {})}
+        e = _sanitized_daemon_env(name=name, extra_env=env)
         try:
             stderr_sink = open(ipc.log_path(name or NAME), "ab")
         except OSError:

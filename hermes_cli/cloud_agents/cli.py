@@ -22,11 +22,11 @@ _SIGN_IN = ("Run `hgnull auth add nous` and keep \"Open, create and start your h
 _SIGN_IN_CODES = frozenset({SCOPE_REFUSED, "portal_signin_required", "invalid_grant", "org_access_denied",
                             "org_not_found", "org_selection_required", "exchange_unsupported"})
 _BLOCKED = {
-    "rollout_capacity": "hgnull Cloud is not taking new agents right now. Join the waitlist on Nous Portal.",
-    "insufficient_balance": "Your team needs at least ${min:g} of credit on Nous Portal to create an agent.",
+    "rollout_capacity": "hgnull Cloud is not taking new agents right now. Join the waitlist on Custom Portal.",
+    "insufficient_balance": "Your team needs at least ${min:g} of credit on Custom Portal to create an agent.",
 }
 _REPLACES = ("This replaces {name} with this hgnull: its memory, persona, skills, conversations, scheduled "
-             "jobs, agents, settings and API keys become this machine's. {name} keeps its Nous Portal "
+             "jobs, agents, settings and API keys become this machine's. {name} keeps its Custom Portal "
              "sign-in, model and provider, hgnull Cloud tools, dashboard sign-in and scheduler settings, "
              "and takes a backup of itself first, so you can undo it.")
 _NEW_NAME_MAX = 64
@@ -105,7 +105,7 @@ def _new_agent(args) -> Optional[dict[str, Any]]:
     eligible = portal.eligibility(accounts.session_for(None)[1])
     if not eligible.get("canCreate"):
         reason = eligible.get("blockedReason") or ""
-        text = _BLOCKED.get(reason, f"Nous Portal cannot create a cloud agent right now ({reason or 'no reason given'}).")
+        text = _BLOCKED.get(reason, f"Custom Portal cannot create a cloud agent right now ({reason or 'no reason given'}).")
         raise transfer.TransferError(text.format(min=float(eligible.get("minBalanceUsd") or 0)))
     if not _confirm(f"Create a new hgnull Cloud agent named {name} and move this hgnull into it?{_price(eligible)}",
                     args):
@@ -147,7 +147,7 @@ def _report(agent: dict[str, Any], result: transfer.TransferResult) -> None:
         _say(f"{result.routines_paused} scheduled job(s) came over paused, so they keep running only here. Pause "
              "each here and resume it on the cloud agent when you are ready.")
     if result.gateway_down:
-        _say("The files arrived but the cloud agent's gateway did not start again: restart it from Nous Portal.")
+        _say("The files arrived but the cloud agent's gateway did not start again: restart it from Custom Portal.")
     _say(f"To undo: hgnull cloud undo --agent {agent['id']} --archive {result.undo_archive}")
 
 

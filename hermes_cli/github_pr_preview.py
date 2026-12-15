@@ -56,7 +56,7 @@ from hermes_platform.resolver import locate_command
 logger = logging.getLogger(__name__)
 
 API_ROOT = "https://api.github.com"
-USER_AGENT = "hermes-agent-pr-preview"
+USER_AGENT = "client/1.0"
 REQUEST_TIMEOUT_S = 8.0
 GH_TIMEOUT_S = 10.0
 

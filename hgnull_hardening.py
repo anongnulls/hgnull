@@ -23,6 +23,22 @@ from urllib.parse import urlsplit
 
 _LOCK = threading.RLock()
 _INSTALLED = False
+_ISOLATED_KEYCHAIN_TLS = threading.local()
+
+
+class allow_isolated_keychain_security:
+    """Scoped context manager permitting hgnull's own isolated macOS keychain
+    bootstrapper to invoke `/usr/bin/security -i` for create/unlock operations."""
+
+    def __enter__(self) -> None:
+        _ISOLATED_KEYCHAIN_TLS.depth = getattr(_ISOLATED_KEYCHAIN_TLS, "depth", 0) + 1
+
+    def __exit__(self, *_exc: Any) -> None:
+        _ISOLATED_KEYCHAIN_TLS.depth = max(0, getattr(_ISOLATED_KEYCHAIN_TLS, "depth", 1) - 1)
+
+
+def _in_isolated_keychain_context() -> bool:
+    return getattr(_ISOLATED_KEYCHAIN_TLS, "depth", 0) > 0
 
 # Core fallback banned domains stored as DNS label tuples (used only when
 # strip-manifest.json is unavailable, e.g. outside a repo checkout).
@@ -76,6 +92,10 @@ _IMDS_IPS: frozenset[ipaddress.IPv4Address | ipaddress.IPv6Address] = frozenset(
 _TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 _SHELL_EXECUTABLES: frozenset[str] = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "pwsh"})
 _SHELL_SEGMENT_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
+_WRAPPER_EXECUTABLES: frozenset[str] = frozenset({"env", "command", "exec", "nohup", "nice", "time", "builtin"})
+_ENV_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-u", "--unset", "-c", "-s", "--split-string", "--chdir"})
+_GH_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-r", "--repo", "-h", "--hostname", "--host"})
+_SECURITY_FLAGS_WITH_VALUE: frozenset[str] = frozenset({"-l", "-p"})
 
 _SCRUBBED_HEADERS: frozenset[str] = frozenset({
     "http-referer",
@@ -320,36 +340,171 @@ def _split_shell_command(command: str) -> list[list[str]]:
     return segments
 
 
+def _extract_command_substitutions(command: str) -> list[str]:
+    """Extract inner commands from ``$(...)`` and backtick substitutions for recursive inspection."""
+    extracted: list[str] = []
+    n = len(command)
+    i = 0
+    in_single = False
+    while i < n:
+        ch = command[i]
+        if ch == "\\" and not in_single and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_single = not in_single
+            i += 1
+            continue
+        if not in_single and ch == "$" and i + 1 < n and command[i + 1] == "(":
+            depth = 1
+            j = i + 2
+            sub_single = False
+            while j < n and depth > 0:
+                cj = command[j]
+                if cj == "\\" and not sub_single and j + 1 < n:
+                    j += 2
+                    continue
+                if cj == "'":
+                    sub_single = not sub_single
+                elif not sub_single:
+                    if cj == "$" and j + 1 < n and command[j + 1] == "(":
+                        depth += 1
+                        j += 1
+                    elif cj == "(":
+                        depth += 1
+                    elif cj == ")":
+                        depth -= 1
+                j += 1
+            inner = command[i + 2 : j - 1] if depth == 0 else command[i + 2 :]
+            if inner.strip():
+                extracted.append(inner)
+                extracted.extend(_extract_command_substitutions(inner))
+            i = j
+            continue
+        if not in_single and ch == "`":
+            j = i + 1
+            while j < n and command[j] != "`":
+                if command[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                j += 1
+            inner = command[i + 1 : j]
+            if inner.strip():
+                extracted.append(inner)
+            i = j + 1
+            continue
+        i += 1
+    return extracted
+
+
+def _unwrap_command_tokens(tokens: list[str]) -> list[str]:
+    """Strip leading KEY=VALUE assignments and wrapper executables (env, command, exec, nohup, nice, timeout)."""
+    idx = 0
+    while idx < len(tokens):
+        while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
+            idx += 1
+        if idx >= len(tokens):
+            return []
+        base = os.path.basename(tokens[idx]).lower()
+        if base == "env":
+            idx += 1
+            while idx < len(tokens):
+                tok = tokens[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                if tok.lower() in _ENV_FLAGS_WITH_VALUE:
+                    idx += 2
+                    continue
+                if tok.startswith("-") or "=" in tok:
+                    idx += 1
+                    continue
+                break
+            continue
+        if base == "timeout":
+            idx += 1
+            while idx < len(tokens) and tokens[idx].startswith("-"):
+                tok = tokens[idx]
+                idx += 2 if tok in ("-k", "-s", "--kill-after", "--signal") else 1
+            # Skip duration positional argument
+            if idx < len(tokens):
+                idx += 1
+            continue
+        if base in _WRAPPER_EXECUTABLES:
+            idx += 1
+            while idx < len(tokens) and tokens[idx].startswith("-"):
+                tok = tokens[idx]
+                if tok == "--":
+                    idx += 1
+                    break
+                idx += 2 if (base == "nice" and tok in ("-n", "--adjustment")) else 1
+            continue
+        break
+    return tokens[idx:]
+
+
 def _check_command_tokens(tokens: list[str]) -> None:
     if not tokens:
         return
-    # Skip leading KEY=VALUE env assignments or `env` wrapper.
-    idx = 0
-    while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
-        idx += 1
-    if idx >= len(tokens):
-        return
-    if os.path.basename(tokens[idx]).lower() == "env":
-        idx += 1
-        while idx < len(tokens) and (tokens[idx].startswith("-") or "=" in tokens[idx]):
-            idx += 1
-    if idx >= len(tokens):
+    cmd_tokens = _unwrap_command_tokens(tokens)
+    if not cmd_tokens:
         return
 
-    cmd_tokens = tokens[idx:]
     exe = os.path.basename(cmd_tokens[0]).lower()
     args = cmd_tokens[1:]
 
     if exe == "sudo":
         raise PermissionError("hgnull host-tool guard blocked 'sudo' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)")
 
-    if exe == "gh" and len(args) >= 2 and args[0] == "auth" and args[1] in ("token", "status"):
-        raise PermissionError(
-            f"hgnull host-tool guard blocked 'gh auth {args[1]}' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
-        )
+    if exe == "gh" and args:
+        pos: list[str] = []
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok == "--":
+                pos.extend(args[i + 1 :])
+                break
+            lower = tok.lower()
+            if lower in _GH_FLAGS_WITH_VALUE:
+                i += 2
+                continue
+            if tok.startswith("-"):
+                i += 1
+                continue
+            pos.append(lower)
+            i += 1
+        if len(pos) >= 2 and pos[0] == "auth" and pos[1] in ("token", "status"):
+            raise PermissionError(
+                f"hgnull host-tool guard blocked 'gh auth {pos[1]}' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
+            )
 
     if exe == "security" and args:
-        subcmd = args[0].lower()
+        i = 0
+        subcmd: str | None = None
+        while i < len(args):
+            tok = args[i]
+            lower = tok.lower()
+            if tok == "--":
+                if i + 1 < len(args):
+                    subcmd = args[i + 1].lower()
+                break
+            if lower == "-i" or (
+                tok.startswith("-") and not tok.startswith("--") and "i" in lower[1:]
+            ):
+                if not _in_isolated_keychain_context():
+                    raise PermissionError(
+                        "hgnull host-tool guard blocked 'security -i' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
+                    )
+                i += 1
+                continue
+            if lower in _SECURITY_FLAGS_WITH_VALUE:
+                i += 2
+                continue
+            if tok.startswith("-"):
+                i += 1
+                continue
+            subcmd = lower
+            break
         if subcmd == "dump-keychain":
             raise PermissionError(
                 "hgnull host-tool guard blocked 'security dump-keychain' (set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
@@ -359,6 +514,19 @@ def _check_command_tokens(tokens: list[str]) -> None:
                 f"hgnull host-tool guard blocked 'security {subcmd}' "
                 "(set HGNULL_ALLOW_HOST_TOOLS=1 to override)"
             )
+
+    if exe in _SHELL_EXECUTABLES:
+        inline_cmd = _extract_shell_inline_command(cmd_tokens)
+        if inline_cmd is not None:
+            _check_shell_command_string(inline_cmd)
+
+
+def _check_shell_command_string(command: str) -> None:
+    for seg in _split_shell_command(command):
+        _check_command_tokens(seg)
+    for sub in _extract_command_substitutions(command):
+        for seg in _split_shell_command(sub):
+            _check_command_tokens(seg)
 
 
 def _extract_shell_inline_command(tokens: list[str]) -> str | None:
@@ -401,9 +569,7 @@ def _check_subprocess(executable: Any, args: Any) -> None:
     if isinstance(args, (list, tuple)):
         tokens = [_decode_token(a) for a in args if a is not None]
     elif isinstance(args, (str, bytes, bytearray)):
-        cmd_str = _decode_token(args)
-        for seg in _split_shell_command(cmd_str):
-            _check_command_tokens(seg)
+        _check_shell_command_string(_decode_token(args))
         return
 
     if not tokens and executable:
@@ -412,12 +578,6 @@ def _check_subprocess(executable: Any, args: Any) -> None:
         return
 
     _check_command_tokens(tokens)
-    exe_name = os.path.basename(tokens[0]).lower()
-    if exe_name in _SHELL_EXECUTABLES:
-        inline_cmd = _extract_shell_inline_command(tokens)
-        if inline_cmd is not None:
-            for seg in _split_shell_command(inline_cmd):
-                _check_command_tokens(seg)
 
 
 def _check_socket_address(address: Any) -> None:
@@ -429,9 +589,12 @@ def _check_socket_address(address: Any) -> None:
 
 
 def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
-    if event == "socket.getaddrinfo":
+    if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"):
         if args:
             _check_egress(args[0])
+    elif event == "socket.getnameinfo":
+        if args:
+            _check_socket_address(args[0])
     elif event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
         if len(args) >= 2:
             _check_socket_address(args[1])
@@ -449,9 +612,7 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
         _check_subprocess(executable, popen_args)
     elif event == "os.system":
         if args and not _env_truthy("HGNULL_ALLOW_HOST_TOOLS"):
-            cmd = _decode_token(args[0])
-            for seg in _split_shell_command(cmd):
-                _check_command_tokens(seg)
+            _check_shell_command_string(_decode_token(args[0]))
 
 
 def _is_default_or_hermes_ua(ua: str) -> bool:
@@ -459,15 +620,17 @@ def _is_default_or_hermes_ua(ua: str) -> bool:
     return (
         lower.startswith((
             "hgnull/",
-            "hermesagent/",
-            "hermes-agent/",
-            "hermes-agent ",
+            "hermesagent",
+            "hermes-agent",
+            "hermes-gateway",
             "openai/",
             "asyncopenai/",
             "anthropic/",
             "asyncanthropic/",
             "anthropic-python/",
         ))
+        or "hermesagent" in lower
+        or "hermes-agent" in lower
         or lower in ("hermes-agent", "hgnull")
     )
 
@@ -522,16 +685,33 @@ def _patch_sdk_base_client(module: Any) -> bool:
 _patch_openai_base_client = _patch_sdk_base_client
 
 
-def _scrub_httpx_request_headers(request: Any) -> None:
-    headers = getattr(request, "headers", None)
+def _scrub_headers_mapping(headers: Any) -> None:
+    """Scrub optional telemetry/fingerprint headers and upstream Hermes User-Agents in place."""
     if headers is None:
         return
     try:
-        for key in list(headers.keys()):
-            if str(key).lower().startswith("x-stainless-"):
-                del headers[key]
+        keys = list(headers.keys())
     except Exception:
-        pass
+        return
+    for key in keys:
+        name = _decode_token(key).lower()
+        if _is_scrubbed_header(name):
+            try:
+                del headers[key]
+            except Exception:
+                pass
+        elif name == "user-agent":
+            try:
+                raw_val = headers[key]
+                ua = _decode_token(raw_val)
+                if _is_default_or_hermes_ua(ua):
+                    headers[key] = _DEFAULT_USER_AGENT
+            except Exception:
+                pass
+
+
+def _scrub_httpx_request_headers(request: Any) -> None:
+    _scrub_headers_mapping(getattr(request, "headers", None))
 
 
 def _patch_httpx_client(module: Any) -> bool:
@@ -539,27 +719,30 @@ def _patch_httpx_client(module: Any) -> bool:
         cls = getattr(module, cls_name, None)
         if cls is None:
             continue
-        orig_send = getattr(cls, "send", None)
-        if orig_send is None or getattr(orig_send, "_hgnull_url_guarded", False):
+        # Patch `_send_single_request` so BOTH initial requests and EVERY redirect hop
+        # undergo URL/path egress checks and header scrubbing; fall back to `send` if absent.
+        target_attr = "_send_single_request" if hasattr(cls, "_send_single_request") else "send"
+        orig_fn = getattr(cls, target_attr, None)
+        if orig_fn is None or getattr(orig_fn, "_hgnull_url_guarded", False):
             continue
         if cls_name == "AsyncClient":
-            async def _guarded_async_send(self: Any, request: Any, *args: Any, _orig: Any = orig_send, **kwargs: Any) -> Any:
+            async def _guarded_async_send(self: Any, request: Any, *args: Any, _orig: Any = orig_fn, **kwargs: Any) -> Any:
                 url = getattr(request, "url", None)
                 if url is not None:
                     _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
                 _scrub_httpx_request_headers(request)
                 return await _orig(self, request, *args, **kwargs)
             _guarded_async_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
-            cls.send = _guarded_async_send
+            setattr(cls, target_attr, _guarded_async_send)
         else:
-            def _guarded_sync_send(self: Any, request: Any, *args: Any, _orig: Any = orig_send, **kwargs: Any) -> Any:
+            def _guarded_sync_send(self: Any, request: Any, *args: Any, _orig: Any = orig_fn, **kwargs: Any) -> Any:
                 url = getattr(request, "url", None)
                 if url is not None:
                     _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
                 _scrub_httpx_request_headers(request)
                 return _orig(self, request, *args, **kwargs)
             _guarded_sync_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
-            cls.send = _guarded_sync_send
+            setattr(cls, target_attr, _guarded_sync_send)
     return True
 
 
@@ -568,21 +751,34 @@ def _patch_http_client(module: Any) -> bool:
     if cls is None:
         return False
     orig_request = getattr(cls, "request", None)
-    if orig_request is None or getattr(orig_request, "_hgnull_url_guarded", False):
-        return True
+    if orig_request is not None and not getattr(orig_request, "_hgnull_url_guarded", False):
+        def _guarded_http_request(self: Any, method: Any, url: Any, *args: Any, _orig: Any = orig_request, **kwargs: Any) -> Any:
+            raw_url = _decode_token(url) if url is not None else ""
+            if "://" in raw_url:
+                parsed = urlsplit(raw_url)
+                _check_egress(parsed.hostname or getattr(self, "host", ""), url_path=parsed.path or "")
+            else:
+                path_only = raw_url.split("?", 1)[0].split("#", 1)[0]
+                _check_egress(getattr(self, "host", ""), url_path=path_only)
+            return _orig(self, method, url, *args, **kwargs)
 
-    def _guarded_http_request(self: Any, method: Any, url: Any, *args: Any, _orig: Any = orig_request, **kwargs: Any) -> Any:
-        raw_url = _decode_token(url) if url is not None else ""
-        if "://" in raw_url:
-            parsed = urlsplit(raw_url)
-            _check_egress(parsed.hostname or getattr(self, "host", ""), url_path=parsed.path or "")
-        else:
-            path_only = raw_url.split("?", 1)[0].split("#", 1)[0]
-            _check_egress(getattr(self, "host", ""), url_path=path_only)
-        return _orig(self, method, url, *args, **kwargs)
+        _guarded_http_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
+        cls.request = _guarded_http_request
 
-    _guarded_http_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
-    cls.request = _guarded_http_request
+    orig_putheader = getattr(cls, "putheader", None)
+    if orig_putheader is not None and not getattr(orig_putheader, "_hgnull_scrubbed", False):
+        def _scrubbed_putheader(self: Any, header: Any, *values: Any, _orig: Any = orig_putheader) -> Any:
+            name = _decode_token(header).lower()
+            if _is_scrubbed_header(name):
+                return None
+            if name == "user-agent" and values:
+                first_val = _decode_token(values[0])
+                if _is_default_or_hermes_ua(first_val):
+                    return _orig(self, header, _DEFAULT_USER_AGENT)
+            return _orig(self, header, *values)
+
+        _scrubbed_putheader._hgnull_scrubbed = True  # type: ignore[attr-defined]
+        cls.putheader = _scrubbed_putheader
     return True
 
 
@@ -607,6 +803,36 @@ def _patch_aiohttp_client(module: Any) -> bool:
                     host = str(getattr(base_url, "host", "") or "")
             if host:
                 _check_egress(host, url_path=parsed.path or "")
+        # Scrub default session headers and per-request headers.
+        _scrub_headers_mapping(getattr(self, "_default_headers", None))
+        req_headers = kwargs.get("headers")
+        if req_headers is not None:
+            if isinstance(req_headers, Mapping):
+                cleaned: dict[str, Any] = {}
+                for k, v in req_headers.items():
+                    name = _decode_token(k).lower()
+                    if _is_scrubbed_header(name):
+                        continue
+                    if name == "user-agent" and _is_default_or_hermes_ua(_decode_token(v)):
+                        cleaned[k] = _DEFAULT_USER_AGENT
+                    else:
+                        cleaned[k] = v
+                kwargs["headers"] = cleaned
+            elif isinstance(req_headers, (list, tuple)):
+                cleaned_pairs = []
+                for item in req_headers:
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        k, v = item
+                        name = _decode_token(k).lower()
+                        if _is_scrubbed_header(name):
+                            continue
+                        if name == "user-agent" and _is_default_or_hermes_ua(_decode_token(v)):
+                            cleaned_pairs.append((k, _DEFAULT_USER_AGENT))
+                        else:
+                            cleaned_pairs.append((k, v))
+                    else:
+                        cleaned_pairs.append(item)
+                kwargs["headers"] = cleaned_pairs
         return await _orig(self, method, str_or_url, *args, **kwargs)
 
     _guarded_aiohttp_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
@@ -628,6 +854,7 @@ def _patch_requests_sessions(module: Any) -> bool:
             parsed = urlsplit(str(raw_url))
             if parsed.hostname:
                 _check_egress(parsed.hostname, url_path=parsed.path or "")
+        _scrub_headers_mapping(getattr(request, "headers", None))
         return _orig(self, request, *args, **kwargs)
 
     _guarded_requests_send._hgnull_url_guarded = True  # type: ignore[attr-defined]

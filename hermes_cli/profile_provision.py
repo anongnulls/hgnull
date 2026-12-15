@@ -64,7 +64,7 @@ class ProfileCreateRequest:
     sync_imports: bool = False
     description: Optional[str] = None
     soul: Optional[str] = None
-    alias: bool = True                 # ~/.local/bin/<name> wrapper when the name is free
+    alias: bool = True                 # $HGNULL_HOME/bin/<name> wrapper when the name is free
     quiet: bool = True                 # bundled-skill seeding prints its own failures when False
     # Bot-page defaults (see module docstring); every surface exposes both opt-outs.
     mirror_credentials: bool = True    # launch .env keys / voice / model (and auth.json unless shared)

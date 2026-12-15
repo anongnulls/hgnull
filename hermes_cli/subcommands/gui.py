@@ -11,8 +11,8 @@ def build_gui_parser(subparsers, *, cmd_gui: Callable) -> None:
         "desktop", aliases=["gui"], help="Build and launch the native macOS app",
         description=(
             "Open hgnull.app from HGNULL_APP_INSTALL_DIR on macOS, or use dist "
-            "when no installed copy is available. Run 'hgnull dashboard' "
-            "to use the web interface on any platform."
+            "when no installed copy is available. Run 'hgnull dashboard' or "
+            "'hgnull webapp' to use the browser interface on any platform."
         ),
     )
     gui_parser.add_argument(

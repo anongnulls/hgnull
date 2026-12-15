@@ -284,7 +284,7 @@ def record_nous_credential_failure(exc: BaseException) -> str:
     code = getattr(exc, "code", None)
     if code and str(code) not in message:
         message = f"{message} (code: {code})"
-    detail = f"Nous Portal runtime credentials unavailable: {message}"
+    detail = f"Custom Portal runtime credentials unavailable: {message}"
     level = logging.WARNING if _nous_credential_present(exc, state) else logging.DEBUG
     global _last_nous_detail
     with _lock:

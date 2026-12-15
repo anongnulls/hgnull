@@ -87,7 +87,7 @@ export function snapMonochromeChannel(
 
   if (role === 'background') {
     if (mode === 'light') {
-      return clamped >= 0.96 ? 255 : clamped <= 0.15 ? 0 : 245
+      return clamped >= 0.98 ? 255 : clamped <= 0.15 ? 0 : 245
     }
 
     return clamped <= 0.04 ? 0 : clamped >= 0.85 ? 255 : 13
@@ -294,9 +294,68 @@ function visibleLineWidth(line: string): number {
   return stringWidth(plain)
 }
 
+const MONO_EMOJI_MAP: ReadonlyArray<readonly [string, string]> = [
+  ['\u2705', '✓'],
+  ['\u274c', '×'],
+  ['\u274e', '×'],
+  ['\u26a0\ufe0f', '!'],
+  ['\u26a0', '!'],
+  ['\u2139\ufe0f', 'i'],
+  ['\u2139', 'i'],
+  ['\u2757', '!'],
+  ['\u2755', '!'],
+  ['\u2753', '?'],
+  ['\u2754', '?'],
+  ['\u26a1\ufe0f', '!'],
+  ['\u26a1', '!'],
+  ['\u23f3', '…'],
+  ['\u231b', '…'],
+  ['\u2728', '*'],
+  ['\u2b50', '*'],
+  ['\u{1f7e2}', '●'],
+  ['\u{1f7e1}', '◐'],
+  ['\u{1f7e0}', '◐'],
+  ['\u{1f534}', '!'],
+  ['\u{1f535}', '●'],
+  ['\u26aa', '◌'],
+  ['\u26ab', '●']
+]
+
+const CHROMATIC_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]\uFE0F?|\uFE0F/gu
+const KEEP_MONO_GLYPHS = new Set(['✓', '✔', '✗', '✘', '✕', '✖', '×', '●', '◐', '◌', '○', '◉', '▸', '▾', '◂', '▴', '•', '─', '│', '▎', '▌'])
+
+export function sanitizeMonochromeSymbols(text: string): string {
+  if (!text) {
+    return text
+  }
+
+  let out = text
+
+  for (const [emoji, replacement] of MONO_EMOJI_MAP) {
+    if (out.includes(emoji)) {
+      out = out.replaceAll(emoji, replacement)
+    }
+  }
+
+  return out.replace(CHROMATIC_EMOJI_RE, match => {
+    const base = match.replace(/\uFE0F/g, '')
+
+    if (KEEP_MONO_GLYPHS.has(base)) {
+      return base
+    }
+
+    if (match === '\uFE0F') {
+      return ''
+    }
+
+    return ''
+  })
+}
+
 /**
  * Post-process an Ink frame chunk while monochrome canvas mode is active:
  * - Rewrites SGR resets (0/39/49), dim/bold, and chromatic SGR codes to the active 24-bit neutral palette.
+ * - Replaces chromatic Unicode emojis with monochrome glyphs.
  * - Prefixes every line with explicit 24-bit neutral foreground/background RGB.
  * - Pads every line to `columns` cells with explicit `48;2;0;0;0` (dark) or `48;2;255;255;255` (light).
  */
@@ -329,7 +388,7 @@ export function projectMonochromeFrame(
     const leadMatch = LEADING_CTRL_RE.exec(rawLine)
     const lead = leadMatch ? leadMatch[0] : ''
     const rest = lead ? rawLine.slice(lead.length) : rawLine
-    const mapped = remapAnsiToMonochrome(rest, mode)
+    const mapped = sanitizeMonochromeSymbols(remapAnsiToMonochrome(rest, mode))
     const width = visibleLineWidth(mapped)
     const pad = Math.max(0, safeCols - width)
     const padding = pad > 0 ? `${resetToBase}${' '.repeat(pad)}` : ''

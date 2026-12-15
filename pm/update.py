@@ -273,10 +273,20 @@ _LLAMA_BUCKET_RESOLVE = f"https://huggingface.co/buckets/{_LLAMA_BUCKET}/resolve
 
 
 def _hf_headers() -> dict:
-    """Optional bearer auth for HF bucket fetches (HF_TOKEN), like the
-    installer's own requests."""
+    """Optional bearer auth for HF bucket fetches (HF_TOKEN), honoring
+    HGNULL_ALLOW_AMBIENT_AUTH isolation by default."""
     headers = {}
-    token = os.environ.get("HF_TOKEN")
+    token = None
+    try:
+        from hermes_cli.config import get_env_value
+        token = get_env_value("HF_TOKEN")
+    except Exception:
+        try:
+            from hermes_constants import allow_ambient_auth
+            if allow_ambient_auth():
+                token = os.environ.get("HF_TOKEN")
+        except Exception:
+            token = None
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers

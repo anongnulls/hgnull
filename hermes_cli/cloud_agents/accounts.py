@@ -208,7 +208,7 @@ def session_for(account_id: Optional[str]) -> tuple[Account, Session]:
     given, must name it: any other account is not this gateway's (404 ``unknown_account``)."""
     install = install_session()
     if install is None:
-        raise signin_required("Sign in to Nous Portal first.")
+        raise signin_required("Sign in to Custom Portal first.")
     if account_id and install[0].id != account_id:
         raise CloudAgentsError("No such Nous account here.", 404, "unknown_account")
     return install

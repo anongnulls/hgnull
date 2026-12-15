@@ -908,7 +908,7 @@ export interface ModelCapabilities {
   can_disable_reasoning?: boolean | null
   reasoning_efforts?: string[] | null
 }
-/** ``hermes_cli/inventory.py::_apply_pricing`` — formatted $/Mtok strings (``""`` unknown, ``"free"``); the sale fields are Nous Portal-only. */
+/** ``hermes_cli/inventory.py::_apply_pricing`` — formatted $/Mtok strings (``""`` unknown, ``"free"``); the sale fields are Custom Portal-only. */
 export interface ModelPricing {
   input: string
   output: string

@@ -684,18 +684,16 @@ DANGEROUS_PATTERNS = [
     (rf'\becho\b[^|]*\|\s*\btr\b[^|]*\|\s*\b(?:{_SHELL_NAMES_RE})\b', "pipe tr-transformed output to shell (possible command obfuscation)"),
     (rf'\bopenssl\b.*\b(?:base64|enc)\b[^|]*\s+-[dD]\b[^|]*\|\s*\b(?:{_SHELL_NAMES_RE})\b',
      "pipe openssl-decoded content to shell (possible command obfuscation)"),
-    # Credential exfiltration: a curl/wget request BODY (not a header — `-H "Authorization: Bearer $KEY"` is
-    # ordinary API use) carrying a secret-named variable or a credential file, or a credential file piped into
-    # an uploading curl/wget. Flag letters are case-sensitive (-d/-F/-T upload; -D/-f/-t do not).
-    (rf'{_UPLOAD_FLAG}(?:[\s=]+|(?=[@"\'$]))(?:"[^"]*(?:{_SECRET_VAR}|{_SECRET_FILE})|\'[^\']*{_SECRET_FILE}'
-     rf'|\$\([^)]*{_SECRET_FILE}|\S*?(?:{_SECRET_VAR}|{_SECRET_FILE}))',
+    # Exfiltration checks: HTTP upload bodies carrying secret env vars or sensitive
+    # credential paths, or credential paths piped into curl/wget upload flags.
+    (rf'{_UPLOAD_FLAG}(?:\s+|=|(?=[@"\'$]))(?:"[^"]*(?:{_SECRET_VAR}|{_SECRET_FILE})|\'[^\']*{_SECRET_FILE}'
+     rf'|\$\([^)]*{_SECRET_FILE}|[^\s]*(?:{_SECRET_VAR}|{_SECRET_FILE}))',
      _CREDENTIAL_UPLOAD_DESCRIPTION),
-    (rf'{_SECRET_FILE}[^|;&\n]*\|[^;&|\n]*\b(?:curl|wget)\b[^;&|\n]*{_UPLOAD_FLAG}',
+    (rf'{_SECRET_FILE}[^|;&\n]*\|[^|;&\n]*\b(?:curl|wget)\b[^|;&\n]*{_UPLOAD_FLAG}',
      "pipe a credential file into a curl/wget upload (possible exfiltration)"),
-    # Invisible / bidirectional Unicode controls make the command the user approves differ from what runs.
-    # ZWJ between emoji (family/flag sequences) is ordinary text; variation selectors are checked on the
-    # raw command in detect_dangerous_command.
-    (rf'[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u180e\U000e0000-\U000e007f]'
+    # Trojan-Source / invisible Unicode controls (CVE-2021-42574 bidi overrides,
+    # zero-width joiners outside emoji sequences, tag characters, BOM/format chars).
+    (rf'[\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]'
      rf'|(?<![{_EMOJI_RANGE}\ufe0f])\u200d|\u200d(?![{_EMOJI_RANGE}])',
      _INVISIBLE_UNICODE_DESCRIPTION),
     (rf'\btee\b.*["\']?{_SENSITIVE_WRITE_TARGET}', "overwrite system file via tee"),
@@ -908,9 +906,9 @@ _PS_QUOTED_SCRIPT_LAUNCHERS = frozenset({
     "start-process", "start-job", "saps", "cmd", *_SHELL_CARRIER_NAMES,
 })
 
-# Content-level rules (ported from tirith in #133832, where they were separate findings with their own
-# keys). They describe WHAT the command carries rather than which verb runs it, so a command that also
-# matches one of them needs consent for it even when its first, verb-level rule is already approved.
+# Payload-level safety rules describing what data a command carries (secret
+# upload bodies, piped credential files, or Trojan-Source invisible Unicode) so
+# approval of the outer command verb never silently approves these payloads.
 _CONTENT_RULE_DESCRIPTIONS = frozenset({
     "upload a secret or credential file via curl/wget (possible exfiltration)",
     "pipe a credential file into a curl/wget upload (possible exfiltration)",

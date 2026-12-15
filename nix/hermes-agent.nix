@@ -416,7 +416,10 @@ stdenv.mkDerivation (finalAttrs: {
     description = "hgnull — local-first AI agent CLI, TUI, and dashboard";
     homepage = "https://github.com/tenignull/hgnull";
     mainProgram = "hgnull";
-    license = licenses.mit;
+    # hgnull source is MIT; runtime dependencies include weak-copyleft
+    # libraries (e.g. pillow-heif LGPL-3.0-or-later, certifi/pathspec MPL-2.0)
+    # disclosed in THIRD_PARTY_LICENSES.txt.
+    license = [ licenses.mit licenses.lgpl3Plus licenses.mpl20 ];
     platforms = platforms.unix;
   };
 })

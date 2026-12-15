@@ -10,7 +10,8 @@ import pytest
 
 from gateway.config import GatewayConfig
 
-VOICE_NOTE = Path(__file__).resolve().parents[1] / "fixtures" / "audio" / "voice_note.ogg"
+# Minimal synthetic OggS capture-pattern header bytes (no external audio asset required).
+_SYNTHETIC_OGG_HEADER = b"OggS\x00\x02" + b"\x00" * 20 + b"\x01\x13OpusHead\x01\x01\x38\x01\x80\xbb\x00\x00\x00\x00\x00"
 
 
 @pytest.mark.asyncio
@@ -18,7 +19,7 @@ async def test_transcription_start_is_logged_at_info_before_stt_runs(tmp_path, c
     from gateway.run import GatewayRunner
 
     clip = tmp_path / "audio_3f20dbc49b73.ogg"
-    clip.write_bytes(VOICE_NOTE.read_bytes())
+    clip.write_bytes(_SYNTHETIC_OGG_HEADER)
     runner = GatewayRunner.__new__(GatewayRunner)
     runner.config = GatewayConfig(stt_enabled=True)
     runner._has_setup_skill = lambda: False

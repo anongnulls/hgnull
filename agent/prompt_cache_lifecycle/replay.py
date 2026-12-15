@@ -66,7 +66,7 @@ def _requests_effort(api_kwargs: dict[str, Any]) -> bool:
 def replay_output_cap(model: str) -> int:
     """The smallest output cap the replay may carry: OpenAI's GPT-5 family and o-series refuse an
     output cap below 16 (``max_output_tokens`` minimum, also behind Chat Completions gateways that
-    translate to Responses: Nous Portal answers 400 "Expected a value >= 16" to a cap of 1)."""
+    translate to Responses: Custom Portal answers 400 "Expected a value >= 16" to a cap of 1)."""
     return 16 if _OPENAI_REASONING_MODEL.search((model or "").lower()) else 1
 
 

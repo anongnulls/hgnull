@@ -26,7 +26,6 @@ ANCHORS: dict[str, str | tuple[str, ...]] = {
     "otlp": "opentelemetry.sdk",
     "mistral": "mistralai",
     "edge-tts": "edge_tts",
-    "neutts": "neutts",
     "kittentts": ("kittentts", "soundfile"),
     "piper": "piper",
     "tts-premium": "elevenlabs",

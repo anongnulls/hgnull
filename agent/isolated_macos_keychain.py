@@ -24,6 +24,11 @@ import time
 from typing import Literal
 
 try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None  # type: ignore[assignment]
+
+try:
     import pwd
 except ImportError:  # pragma: no cover - non-POSIX platforms
     pwd = None  # type: ignore[assignment]
@@ -325,9 +330,14 @@ def _ensure_private_directory(canonical_home: str, directory: str) -> bool:
 
 
 def _create_fresh_pass_file(canonical_home: str, pass_file_path: str) -> str | None:
+    """Atomically create a complete 0600 ``.keychain-pass`` file via temp + fsync + link
+    so concurrent readers never observe an empty or half-written file."""
     if not _is_safe_path_inside_home(canonical_home, pass_file_path):
         return None
     candidate = secrets.token_hex(32)
+    tmp_path = f"{pass_file_path}.tmp.{os.getpid()}.{secrets.token_hex(6)}"
+    if not _is_safe_path_inside_home(canonical_home, tmp_path):
+        return None
     flags = (
         os.O_CREAT
         | os.O_EXCL
@@ -337,7 +347,7 @@ def _create_fresh_pass_file(canonical_home: str, pass_file_path: str) -> str | N
     )
     fd: int | None = None
     try:
-        fd = os.open(pass_file_path, flags, 0o600)
+        fd = os.open(tmp_path, flags, 0o600)
         os.fchmod(fd, 0o600)
         payload = f"{candidate}\n".encode("utf-8")
         written = 0
@@ -346,6 +356,10 @@ def _create_fresh_pass_file(canonical_home: str, pass_file_path: str) -> str | N
             if chunk <= 0:
                 return None
             written += chunk
+        os.fsync(fd)
+        os.close(fd)
+        fd = None
+        os.link(tmp_path, pass_file_path)
         return candidate
     except OSError:
         return None
@@ -353,6 +367,8 @@ def _create_fresh_pass_file(canonical_home: str, pass_file_path: str) -> str | N
         if fd is not None:
             with contextlib.suppress(OSError):
                 os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
 
 
 def _read_existing_pass_file(canonical_home: str, pass_file_path: str) -> str | None:
@@ -395,13 +411,40 @@ def _safe_unlink_inside_home(canonical_home: str, target_path: str) -> bool:
         return False
 
 
+# Distinct security(1) unlock failure markers that indicate a genuinely wrong
+# passphrase or corrupt keychain file rather than a transient/environmental failure
+# (such as sandbox Mach IPC denial or securityd unavailability).
+_KEYCHAIN_AUTH_OR_CORRUPT_EXIT_CODES = frozenset({44, 50, 51})
+_KEYCHAIN_AUTH_OR_CORRUPT_STDERR_TOKENS = (
+    "errsecauthfailed",
+    "passphrase",
+    "password",
+    "-25293",
+    "-25294",
+    "-25295",
+    "-25304",
+    "not a valid keychain",
+    "invalid keychain",
+    "corrupt",
+    "authorization failed",
+    "user interaction is not allowed",
+)
+
+
+def _is_keychain_auth_or_corrupt_error(rc: int, stderr_text: str) -> bool:
+    if rc in _KEYCHAIN_AUTH_OR_CORRUPT_EXIT_CODES:
+        return True
+    lower = (stderr_text or "").lower()
+    return any(tok in lower for tok in _KEYCHAIN_AUTH_OR_CORRUPT_STDERR_TOKENS)
+
+
 def _run_security_command(
     security_bin: str,
     args: Sequence[str],
     canonical_home: str,
     stdin_text: str | None = None,
-) -> int | None:
-    """Run `/usr/bin/security` and return exit status, or `None` on spawn/timeout/signal error."""
+) -> tuple[int | None, str]:
+    """Run `/usr/bin/security` and return `(exit_status, stderr)`, or `(None, '')` on error."""
     kwargs: dict[str, object] = {
         "text": True,
         "stdout": subprocess.DEVNULL,
@@ -417,13 +460,24 @@ def _run_security_command(
         kwargs["stdin"] = subprocess.DEVNULL
     else:
         kwargs["input"] = stdin_text
+
+    ctx: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
     try:
-        proc = subprocess.run([security_bin, *args], **kwargs)  # type: ignore[arg-type]
+        import hgnull_hardening
+
+        ctx = hgnull_hardening.allow_isolated_keychain_security()
+    except Exception:
+        pass
+
+    try:
+        with ctx:
+            proc = subprocess.run([security_bin, *args], **kwargs)  # type: ignore[arg-type]
     except (OSError, subprocess.SubprocessError):
-        return None
+        return None, ""
+    stderr_text = proc.stderr if isinstance(proc.stderr, str) else ""
     if proc.returncode < 0:
-        return None
-    return proc.returncode
+        return None, stderr_text
+    return proc.returncode, stderr_text
 
 
 def _unlock_and_configure_keychain(
@@ -438,7 +492,7 @@ def _unlock_and_configure_keychain(
     quoted_keychain = _escape_security_interactive_arg(paths.keychain_path)
 
     if create_first:
-        create_rc = _run_security_command(
+        create_rc, _create_err = _run_security_command(
             security_bin,
             ("-i",),
             canonical_home,
@@ -452,7 +506,7 @@ def _unlock_and_configure_keychain(
             return "transient_error"
 
     # Always unlock in its own single-command `-i` call so exit status 0 strictly proves unlock.
-    unlock_rc = _run_security_command(
+    unlock_rc, unlock_stderr = _run_security_command(
         security_bin,
         ("-i",),
         canonical_home,
@@ -461,7 +515,9 @@ def _unlock_and_configure_keychain(
     if unlock_rc is None:
         return "transient_error"
     if unlock_rc != 0:
-        return "auth_or_corrupt"
+        if _is_keychain_auth_or_corrupt_error(unlock_rc, unlock_stderr):
+            return "auth_or_corrupt"
+        return "transient_error"
 
     if not skip_configure:
         # Run each non-password configuration command directly so every exit code is checked.
@@ -470,7 +526,7 @@ def _unlock_and_configure_keychain(
                 security_bin,
                 ("set-keychain-settings", paths.keychain_path),
                 canonical_home,
-            )
+            )[0]
             != 0
         ):
             return "transient_error"
@@ -479,7 +535,7 @@ def _unlock_and_configure_keychain(
                 security_bin,
                 ("default-keychain", "-d", "user", "-s", paths.keychain_path),
                 canonical_home,
-            )
+            )[0]
             != 0
         ):
             return "transient_error"
@@ -488,7 +544,7 @@ def _unlock_and_configure_keychain(
                 security_bin,
                 ("list-keychains", "-d", "user", "-s", paths.keychain_path),
                 canonical_home,
-            )
+            )[0]
             != 0
         ):
             return "transient_error"
@@ -526,27 +582,27 @@ def ensure_isolated_macos_keychain(
         return False
     if home_dir is None:
         return False
-    trimmed_home = os.fspath(home_dir).strip()
-    if not trimmed_home or _CONTROL_CHAR_RE.search(trimmed_home):
+    raw_home = os.fspath(home_dir)
+    if not raw_home or not raw_home.strip() or _CONTROL_CHAR_RE.search(raw_home):
         return False
-    if _is_forbidden_target_home(trimmed_home) or _has_unsafe_symlink_ancestor(trimmed_home):
+    if _is_forbidden_target_home(raw_home) or _has_unsafe_symlink_ancestor(raw_home):
         return False
 
-    if create_home_dir and not os.path.lexists(trimmed_home):
+    if create_home_dir and not os.path.lexists(raw_home):
         try:
-            os.makedirs(trimmed_home, mode=0o700, exist_ok=True)
-            if _has_unsafe_symlink_ancestor(trimmed_home):
+            os.makedirs(raw_home, mode=0o700, exist_ok=True)
+            if _has_unsafe_symlink_ancestor(raw_home):
                 return False
-            if not _fchmod_nofollow(trimmed_home, 0o700, expect_directory=True):
+            if not _fchmod_nofollow(raw_home, 0o700, expect_directory=True):
                 return False
         except OSError:
             return False
 
     try:
-        lst = os.lstat(trimmed_home)
+        lst = os.lstat(raw_home)
         if stat.S_ISLNK(lst.st_mode) or not stat.S_ISDIR(lst.st_mode):
             return False
-        canonical_home = os.path.realpath(trimmed_home)
+        canonical_home = os.path.realpath(raw_home)
     except OSError:
         return False
 
@@ -588,71 +644,98 @@ def ensure_isolated_macos_keychain(
     ):
         return False
 
-    keychain_exists = _path_exists_nofollow(paths.keychain_path)
-    passphrase = _read_existing_pass_file(canonical_home, paths.pass_file_path)
+    lock_path = os.path.join(paths.keychains_dir, ".keychain-lock")
+    if not _is_safe_path_inside_home(canonical_home, lock_path):
+        return False
+    lock_fd: int | None = None
+    if fcntl is not None:
+        try:
+            lock_flags = (
+                os.O_CREAT
+                | os.O_RDWR
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0)
+            )
+            lock_fd = os.open(lock_path, lock_flags, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(lock_fd)
+            return False
 
-    # If keychain exists with a matching valid pass file, try unlocking (fast path skips configure if fresh).
-    if keychain_exists and passphrase is not None:
+    try:
+        keychain_exists = _path_exists_nofollow(paths.keychain_path)
+        passphrase = _read_existing_pass_file(canonical_home, paths.pass_file_path)
+
+        # If keychain exists with a matching valid pass file, try unlocking (fast path skips configure if fresh).
+        if keychain_exists and passphrase is not None:
+            outcome = _unlock_and_configure_keychain(
+                security_binary,
+                canonical_home,
+                paths,
+                passphrase,
+                create_first=False,
+                skip_configure=cache_fresh,
+            )
+            if outcome == "ok":
+                if not cache_fresh:
+                    with _CACHE_LOCK:
+                        _CONFIGURED_KEYCHAINS[paths.keychain_path] = time.monotonic()
+                return True
+            # Never wipe a user's valid keychain on transient errors (timeout, spawn failure, sandbox/IPC failure).
+            if outcome == "transient_error":
+                with _CACHE_LOCK:
+                    _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
+                return False
+            # outcome == "auth_or_corrupt": fall through to recreate the unrecoverable isolated keychain.
+
+        # Only reset an existing isolated keychain when passfile is missing/corrupt or unlock failed with auth error.
+        if keychain_exists:
+            if not _safe_unlink_inside_home(
+                canonical_home, paths.keychain_path
+            ) or not _safe_unlink_inside_home(canonical_home, paths.pass_file_path):
+                with _CACHE_LOCK:
+                    _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
+                return False
+            passphrase = None
+        elif passphrase is None and os.path.lexists(paths.pass_file_path):
+            if not _safe_unlink_inside_home(canonical_home, paths.pass_file_path):
+                with _CACHE_LOCK:
+                    _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
+                return False
+
+        if passphrase is None:
+            passphrase = _create_fresh_pass_file(
+                canonical_home, paths.pass_file_path
+            ) or _read_existing_pass_file(canonical_home, paths.pass_file_path)
+        if passphrase is None:
+            with _CACHE_LOCK:
+                _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
+            return False
+
         outcome = _unlock_and_configure_keychain(
             security_binary,
             canonical_home,
             paths,
             passphrase,
-            create_first=False,
-            skip_configure=cache_fresh,
+            create_first=not _path_exists_nofollow(paths.keychain_path),
+            skip_configure=False,
         )
-        if outcome == "ok":
-            if not cache_fresh:
-                with _CACHE_LOCK:
-                    _CONFIGURED_KEYCHAINS[paths.keychain_path] = time.monotonic()
-            return True
-        # Never wipe a user's valid keychain on transient errors (timeout, spawn failure, config contention).
-        if outcome == "transient_error":
-            with _CACHE_LOCK:
-                _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
-            return False
-        # outcome == "auth_or_corrupt": fall through to recreate the unrecoverable isolated keychain.
-
-    # Only reset an existing isolated keychain when passfile is missing/corrupt or unlock failed with auth error.
-    if keychain_exists:
-        if not _safe_unlink_inside_home(
-            canonical_home, paths.keychain_path
-        ) or not _safe_unlink_inside_home(canonical_home, paths.pass_file_path):
-            with _CACHE_LOCK:
-                _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
-            return False
-        passphrase = None
-    elif passphrase is None and os.path.lexists(paths.pass_file_path):
-        if not _safe_unlink_inside_home(canonical_home, paths.pass_file_path):
+        if outcome != "ok":
             with _CACHE_LOCK:
                 _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
             return False
 
-    if passphrase is None:
-        passphrase = _create_fresh_pass_file(
-            canonical_home, paths.pass_file_path
-        ) or _read_existing_pass_file(canonical_home, paths.pass_file_path)
-    if passphrase is None:
         with _CACHE_LOCK:
-            _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
-        return False
-
-    outcome = _unlock_and_configure_keychain(
-        security_binary,
-        canonical_home,
-        paths,
-        passphrase,
-        create_first=not _path_exists_nofollow(paths.keychain_path),
-        skip_configure=False,
-    )
-    if outcome != "ok":
-        with _CACHE_LOCK:
-            _CONFIGURED_KEYCHAINS.pop(paths.keychain_path, None)
-        return False
-
-    with _CACHE_LOCK:
-        _CONFIGURED_KEYCHAINS[paths.keychain_path] = time.monotonic()
-    return True
+            _CONFIGURED_KEYCHAINS[paths.keychain_path] = time.monotonic()
+        return True
+    finally:
+        if lock_fd is not None and fcntl is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                os.close(lock_fd)
 
 
 __all__ = [

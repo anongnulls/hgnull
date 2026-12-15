@@ -1,6 +1,6 @@
 # Installing and building `hgnull` from source
 
-`hgnull` is built locally from a Git checkout. There are no prebuilt installers, published PyPI/npm fork packages, or built-in auto-updaters.
+`hgnull` is built locally from a Git checkout. There are no prebuilt installers, published PyPI/npm fork packages, or background auto-updaters (updates are strictly manual via Git and `just install`, or manual `hgnull update`).
 
 A local build produces the Python CLI and FastAPI server (`.venv`), the Node/Ink terminal UI (`ui-tui/dist`), the React web bundle (`hermes_cli/web_dist`), the bundled `packages/browser-harness-gnull` package, and on macOS a native Cocoa/WKWebView app (`dist/hgnull.app`).
 

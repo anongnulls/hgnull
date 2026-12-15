@@ -40,7 +40,7 @@ bound to the prompt and route it replays (``prompt_cache_clock.context_witness``
 lock ``cancel`` takes, and fires the auxiliary call hooks (``aux_task="cache_warm"``). Every stop
 reason is logged at INFO (once per change).
 
-Requests are replayed on the Anthropic Messages wire and on the Chat Completions wire (Nous Portal,
+Requests are replayed on the Anthropic Messages wire and on the Chat Completions wire (Custom Portal,
 OpenRouter and other gateways): Claude by its ``cache_control`` markers, every other model as an
 OpenAI-spec automatic cache the clock declares at 30 minutes, renewed by a read. A request whose
 thinking is budget-based is skipped because the replay's small output cap would change ``budget_tokens``.

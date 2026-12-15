@@ -124,7 +124,7 @@ def _anthropic_oauth_status() -> dict[str, Any]:
     from hermes_cli.config import get_env_value
     from hermes_cli.env_loader import format_secret_source_suffix
     for var in env_var_order:
-        value = get_env_value(var) or os.getenv(var)
+        value = get_env_value(var)
         if value and not value.startswith(("sk-ant-oat", "cc-")):
             return {
                 "logged_in": True, "source": "env_var", "source_label": f"{var}{format_secret_source_suffix(var)}",

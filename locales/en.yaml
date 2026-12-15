@@ -590,7 +590,7 @@ gateway:
     unknown_subcommand: "Unknown /usage subcommand: `{args}`. Try `/usage` or `/usage reset [--force]`."
     reset_wrong_provider: "Banked usage resets are only available on the openai-codex provider. Switch with `/model` first."
   credits:
-    not_logged_in: "Not logged into Nous Portal. Log in to see your credit balance and top up."
+    not_logged_in: "Not logged into an OAuth portal. Sign in to view credit balance and top up."
   verbose:
     not_enabled: "The `/verbose` command is not enabled for messaging platforms.\n\nEnable it in `config.yaml`:\n```yaml\ndisplay:\n  tool_progress_command: true\n```"
     mode_off: "⚙️ Tool progress: **OFF** — no tool activity shown."
@@ -925,7 +925,7 @@ gateway:
     db_then_restart: "{action} Then `hgnull {profile_arg}gateway restart`."
     db_unavailable: "⚠️ Session database unavailable — messages may not be saved and /resume will be empty. Cause: {cause}. {action}"
   nous_grant:
-    expiring: "⚠️ This gateway's Nous Portal sign-in expires {when} (about {days} day(s) from now). After that, Nous models and Tool Gateway tools stop working here. To renew it, send /login to me in a direct message, or run `hgnull auth add nous --type oauth` on the host."
+    expiring: "! This gateway's OAuth portal sign-in expires {when} (about {days} day(s) from now). After that, portal models and Tool Gateway tools stop working here. To renew it, send /login to me in a direct message, or run `hgnull auth add nous --type oauth` on the host."
   cron_store:
     unwritable: "⚠️ Cron store {store} is not writable ({error}) since {since}. Scheduled jobs are being skipped until it accepts writes again. Fix: {fix}."
     recovered: "✅ Cron store {store} is writable again; {skipped} skipped run(s), catching up once per job."
@@ -1711,7 +1711,7 @@ slash:
   bundles:
     description: "List skill bundles (aliases /<name> for multiple skills)"
   pet:
-    description: "Toggle or adopt a petdex mascot (/pet, /pet list, /pet <slug>)"
+    description: "Animated mascots are disabled in hgnull"
   learn:
     description: "Learn a reusable skill from anything you describe (dirs, URLs, this chat, notes)"
   init:
@@ -1795,7 +1795,7 @@ cli:
     # shared helpers (/billing topup + /billing upgrade)
     load_failed: "{label}: {error}"
     load_failed_label: "Couldn't load billing"
-    not_logged_in: "Not logged into Nous Portal."
+    not_logged_in: "Not logged into an OAuth portal."
     run_portal_then: "Run `hgnull portal` to log in, then {cmd}."
     org_line: "Org: {org}"
     org_line_role: "Org: {org} · {role}"
@@ -1905,7 +1905,7 @@ cli:
     confirm_purchase: "Confirm purchase"
     total_line: "Total: {amount}"
     portal_card_will_be_charged: "Your card saved on the portal will be charged."
-    consent_charge: "By confirming, you allow Nous Research to charge your card."
+    consent_charge: "By confirming, you allow your configured provider to charge your card."
     choice_pay_now: "Pay {amount} now"
     desc_submit_charge: "submit the charge"
     desc_manage_card_billing: "manage your card / billing in the browser"
@@ -1969,7 +1969,7 @@ cli:
     threshold_label: "When balance falls below"
     reload_to_label: "Reload balance to"
     reload_must_exceed_threshold: "🔴 Reload-to amount must be greater than the threshold."
-    auto_reload_consent: "By confirming, you authorize Nous Research to charge {card} whenever your balance reaches {threshold}. Turn off any time here or on the portal."
+    auto_reload_consent: "By confirming, you authorize your configured provider to charge {card} whenever your balance reaches {threshold}. Turn off any time here or on the portal."
     turn_on_auto_reload_question: "Turn on auto-reload?"
     auto_reload_enabled: "✅ Auto-reload on: below {threshold} → reload to {reload_to}."
     auto_reload_disabled: "✅ Auto-reload turned off."
@@ -2860,7 +2860,7 @@ cli:
       put_away: "(-_-)zzZ Pet put away."
       usage_scale: "(o_o) Usage: /pet scale <factor>  (e.g. /pet scale 0.5)"
       scale_set: "(^_^) Pet scale → {scale}."
-      fetching: "(o_o) Fetching '{name}' from petdex…"
+      fetching: "Animated mascots are disabled in hgnull."
       adopt_failed: "(x_x) Couldn't adopt '{name}': {error}"
       error: "(x_x) {error}"
     diff:

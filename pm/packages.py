@@ -1679,15 +1679,9 @@ class Chromium(Package):
         return {"PLAYWRIGHT_BROWSERS_PATH": str(entry.parent)}
 
 
-# A fresh Windows has no MSVCP140.dll; it must be at least the newest MSVC toolset of the binaries it serves.
-_VC_RUNTIME = {
-    "win32-x64": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/"
-                 "24a1c8dba0376d9b008ac2ba430d13c06664fc6f163511fd7866485030e289af/"
-                 "Microsoft.VC.14.51.CRT.Redist.X64.base.vsix",
-    "win32-arm64": "https://download.visualstudio.microsoft.com/download/pr/3984a6ef-2ffc-4c07-962e-bf9e9b862819/"
-                   "4090d939c83e50ba36a3023bd46c7ea622082fadd88a42bd0a9bba445ff710c8/"
-                   "Microsoft.VC.14.51.CRT.Redist.ARM64.base.vsix",
-}
+# Proprietary Microsoft VC++ redistributable .vsix archives are excluded from
+# hgnull source-only manifests; Windows users rely on the system VC++ runtime.
+_VC_RUNTIME: dict[str, str] = {}
 
 
 def _unpack_vc_runtime(name: str, archive: Path, staged: Path, target: str) -> None:
@@ -1748,10 +1742,9 @@ class LlamaCpp(BinaryPackage):
     # Vulkan builds, and provides every GOMP version the builds reference. The
     # release-pocket file stays in the pool until 22.04's EOL; the artifact
     # mirror serves the pinned bytes after that.
-    _LIBGOMP = {
-        "linux-x64": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb",
-        "linux-arm64": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_arm64.deb",
-    }
+    # System OpenMP runtime (`libgomp1`) is provided by the host Linux distro;
+    # third-party GPL `.deb` binary redistributions are excluded from pm/lock.json.
+    _LIBGOMP: dict[str, str] = {}
 
     @property
     def gaps(self) -> dict[str, str]:  # type: ignore[override]
@@ -1989,7 +1982,10 @@ class WhisperCppCpu(BinaryPackage):
     url = "https://github.com/ggml-org/whisper.cpp/releases/download/{version}/whisper-bin-win-cpu-arm64.zip"
 
     def fetch_urls(self, version: str, target: str) -> list[str]:
-        return [self.fetch_url(version, target), _VC_RUNTIME[target]]
+        urls = [self.fetch_url(version, target)]
+        if target in _VC_RUNTIME:
+            urls.append(_VC_RUNTIME[target])
+        return urls
 
     def unpack(self, archive: Path, staged: Path, target: str) -> None:
         if archive.name.endswith(".vsix"):

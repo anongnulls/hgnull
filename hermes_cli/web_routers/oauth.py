@@ -588,6 +588,13 @@ async def _start_device_code_flow(provider_id: str, profile: Optional[str] = Non
 def _oauth_provider_disconnect_hint(provider: dict[str, Any], status: dict[str, Any]) -> Optional[str]:
     """Return the manual disconnect path when the API cannot clear this provider."""
     if provider.get("flow") == "external" and provider.get("id") != "anthropic":
+        provider_id = provider.get("id") or ""
+        try:
+            from hermes_cli.auth_plugin_providers import plugin_auth_handler
+            if provider_id and plugin_auth_handler(provider_id) is not None:
+                return f"Run `hgnull auth logout {provider_id}` to disconnect this account."
+        except Exception:
+            pass
         return "Sign out in the provider's CLI to disconnect this account."
     if provider.get("id") == "anthropic" and status.get("source") == "credential_pool":
         return "Use hgnull auth remove anthropic to remove a saved API key."

@@ -28,7 +28,7 @@ def build_update_parser(subparsers, *, cmd_update: Callable) -> None:
         "--list-venv-holders", action="store_true", default=False,
         help="Print the processes the Windows venv-holder guard would refuse on as a JSON list "
             "[{pid, exe, argv, kind}] and exit: 0 when the venv is free, 3 when holders are present. "
-            "Read-only; kind is gateway / backend (Desktop serve) / hermes:<subcommand> / python, so a "
+            "Read-only; kind is gateway / backend (Desktop serve) / hgnull:<subcommand> / python, so a "
             "scheduled update can stop exactly those PIDs instead of looping. Always [] off Windows.")
     update_parser.add_argument(
         "--no-backup", action="store_true", default=False,
@@ -52,7 +52,7 @@ def build_update_parser(subparsers, *, cmd_update: Callable) -> None:
     update_parser.add_argument(
         "--branch", default=None, metavar="NAME",
         help="Update against this branch instead of the default (main). "
-            "If the local checkout is on a different branch, hermes will "
+            "If the local checkout is on a different branch, hgnull will "
             "switch to the requested branch first (auto-stashing any "
             "uncommitted changes).")
     update_parser.add_argument(
@@ -71,7 +71,7 @@ def build_update_parser(subparsers, *, cmd_update: Callable) -> None:
             "to finish: running turns are interrupted, background subagents and tool/background processes "
             "are stopped (anything still alive after ~12s is killed), then the update runs and the gateways "
             "restart on the new code. Choose it when starting the update; it cannot interrupt another update "
-            "that is already waiting. Windows: proceed when another hermes.exe is detected (the Windows "
+            "that is already waiting. Windows: proceed when another hgnull.exe is detected (the Windows "
             "pause keeps its drain). Does NOT bypass the Windows venv-process guard (see --force-venv).",
     )
     update_parser.add_argument(

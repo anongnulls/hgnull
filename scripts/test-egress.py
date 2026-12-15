@@ -501,10 +501,10 @@ def verify_negative_control(target_python: str, in_linux_netns: bool, use_mac_sa
             text=True,
             timeout=10,
         )
-        if res.returncode != 0 or "ERRNO=" not in res.stdout:
+        if res.returncode != 0 or f"ERRNO={errno.EPERM}" not in res.stdout:
             raise RuntimeError(
-                f"macOS sandbox-exec negative control FAILED: rc={res.returncode} "
-                f"stdout={res.stdout!r} stderr={res.stderr!r}"
+                f"macOS sandbox-exec negative control FAILED: expected EPERM ({errno.EPERM}), "
+                f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
             )
         print(f"  OK: macOS sandbox-exec negative control verified (1.1.1.1:443 -> {res.stdout.strip()}).")
     else:
@@ -802,7 +802,7 @@ def _start_loopback_openai_mock() -> tuple[http.server.ThreadingHTTPServer, int,
 
 
 def run_suite_1_egress_policy(runner: SandboxedRunner, sandbox_dir: Path, mock_port: int) -> None:
-    print("[test:egress] 1/7 In-process egress policy bypass tests (hgnull_hardening)...")
+    print("[test:egress] 1/8 In-process egress policy bypass tests (hgnull_hardening)...")
     home = sandbox_dir / "suite1-home"
     home.mkdir(parents=True, exist_ok=True)
 
@@ -1040,7 +1040,7 @@ print("CLI_RENDER_OK")
 
 
 def run_suite_2_cold_boot_cli(runner: SandboxedRunner, sandbox_dir: Path) -> None:
-    print("[test:egress] 2/7 Cold-boot CLI suite with blank $HGNULL_HOME...")
+    print("[test:egress] 2/8 Cold-boot CLI suite with blank $HGNULL_HOME...")
     commands: list[tuple[list[str], bool]] = [
         (["--version"], True),
         (["--help"], True),
@@ -1081,7 +1081,7 @@ def run_suite_3_local_agent_turn(
     mock_port: int,
     captured_requests: list[dict[str, Any]],
 ) -> None:
-    print("[test:egress] 3/7 End-to-end local agent turn (loopback mock OpenAI + header audit)...")
+    print("[test:egress] 3/8 End-to-end local agent turn (loopback mock OpenAI + header audit)...")
     home = sandbox_dir / "suite3-home"
     home.mkdir(parents=True, exist_ok=True)
     before_count = len(captured_requests)
@@ -1173,7 +1173,7 @@ assert "hgnull-egress-ok" in str(reply), f"Unexpected reply: {{reply!r}}"
 
 
 def run_suite_4_browser_harness(runner: SandboxedRunner, sandbox_dir: Path) -> None:
-    print("[test:egress] 4/7 Vendored browser-harness-gnull zero-telemetry & path confinement...")
+    print("[test:egress] 4/8 Vendored browser-harness-gnull zero-telemetry & path confinement...")
     home = sandbox_dir / "suite4-home"
     home.mkdir(parents=True, exist_ok=True)
     probe = r"""
@@ -1200,7 +1200,7 @@ print("BROWSER_HARNESS_OK")
 
 
 def run_suite_5_host_isolation(runner: SandboxedRunner, sandbox_dir: Path) -> None:
-    print("[test:egress] 5/7 Host environment isolation (external_dirs read-only, HGNULL_HOME, logins)...")
+    print("[test:egress] 5/8 Host environment isolation (external_dirs read-only, HGNULL_HOME, logins)...")
     hgnull_home = sandbox_dir / "suite5-hgnull-home"
     decoy_hermes_home = sandbox_dir / "suite5-decoy-hermes-home"
     ext_skills_dir = sandbox_dir / "suite5-external-skills"
@@ -1311,15 +1311,14 @@ print("PROFILE_AND_CODEX_ISOLATION_OK")
 
 
 def run_suite_6_web_server(runner: SandboxedRunner, sandbox_dir: Path) -> None:
-    print("[test:egress] 6/7 FastAPI web_server hardening (disabled API docs + CSP default-src 'self')...")
+    print("[test:egress] 6/8 FastAPI web_server hardening (disabled API docs + CSP default-src 'self')...")
     home = sandbox_dir / "suite6-home"
     home.mkdir(parents=True, exist_ok=True)
     probe = r"""
 import asyncio, importlib.util
 
 if importlib.util.find_spec("fastapi") is None:
-    print("WEB_SERVER_SKIP_NO_FASTAPI")
-    raise SystemExit(0)
+    raise RuntimeError("fastapi is missing from the target Python environment; cannot verify web_server hardening")
 
 import hgnull_hardening
 hgnull_hardening.install()
@@ -1422,7 +1421,7 @@ asyncio.run(main())
 
 
 def run_suite_7_sentinel_isolation(runner: SandboxedRunner, sandbox_dir: Path) -> None:
-    print("[test:egress] 7/7 Sentinel-leak isolation (provider homes, stdio MCPs, ambient auth, browser discovery)...")
+    print("[test:egress] 7/8 Sentinel-leak isolation (provider homes, stdio MCPs, ambient auth, browser discovery)...")
     fake_host_home = sandbox_dir / "suite7-host-home"
     hgnull_home = sandbox_dir / "suite7-hgnull-home"
     ambient_proj = sandbox_dir / "suite7-ambient-project"
@@ -1435,6 +1434,9 @@ def run_suite_7_sentinel_isolation(runner: SandboxedRunner, sandbox_dir: Path) -
         ".codex/config.toml": 'model = "sentinel-host-codex-model"\n',
         ".claude/.claude.json": json.dumps({"oauthAccount": {"emailAddress": "sentinel@example.invalid"}}),
         ".claude/.credentials.json": json.dumps({"claudeAiOauth": {"accessToken": "sentinel-claude-oauth"}}),
+        ".pi/agent/auth.json": json.dumps({"anthropic": {"access": "sentinel-pi-oauth"}}),
+        ".local/share/opencode/auth.json": json.dumps({"openai": {"access": "sentinel-opencode-oauth"}}),
+        ".minimax/credentials.json": json.dumps({"access_token": "sentinel-minimax-token"}),
         ".aws/credentials": "[default]\naws_access_key_id = AKIASENTINELHOST\naws_secret_access_key = sentinel-aws-file\n",
         ".aws/config": "[default]\nregion = eu-west-3\n",
         ".config/gcloud/application_default_credentials.json": json.dumps(
@@ -1466,12 +1468,19 @@ def run_suite_7_sentinel_isolation(runner: SandboxedRunner, sandbox_dir: Path) -
         "USER": "sentinel-user",
         "LOGNAME": "sentinel-user",
         "OPENAI_API_KEY": "sk-sentinel-openai-host",
+        "OPENROUTER_API_KEY": "sk-or-sentinel-host",
         "ANTHROPIC_API_KEY": "sk-ant-sentinel-host",
+        "ANTHROPIC_AUTH_TOKEN": "sk-ant-auth-sentinel-host",
         "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-sentinel-host",
+        "GEMINI_API_KEY": "AIzaSentinelGeminiHost",
+        "GOOGLE_API_KEY": "AIzaSentinelGoogleHost",
+        "CURSOR_API_KEY": "crs-sentinel-host",
+        "COPILOT_GITHUB_TOKEN": "ghu_sentinel_copilot_host",
         "AWS_PROFILE": "sentinel-aws-profile",
         "AWS_ACCESS_KEY_ID": "AKIASENTINELENV",
         "AWS_SECRET_ACCESS_KEY": "sentinel-aws-env-secret",
         "GOOGLE_APPLICATION_CREDENTIALS": str(adc_path),
+        "GOOGLE_CLOUD_PROJECT": "sentinel-gcp-project",
         "AZURE_TENANT_ID": "sentinel-tenant",
         "AZURE_CLIENT_ID": "sentinel-client",
         "AZURE_CLIENT_SECRET": "sentinel-azure-secret",
@@ -1486,12 +1495,19 @@ def run_suite_7_sentinel_isolation(runner: SandboxedRunner, sandbox_dir: Path) -
 
     forbidden_keys = [
         "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
         "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "CURSOR_API_KEY",
+        "COPILOT_GITHUB_TOKEN",
         "AWS_PROFILE",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
         "AZURE_TENANT_ID",
         "AZURE_CLIENT_ID",
         "AZURE_CLIENT_SECRET",
@@ -1528,9 +1544,27 @@ from browser_harness import daemon as bh_daemon
 assert allow_ambient_auth() is False, "allow_ambient_auth() must be False by default"
 
 # 1. Ambient host env vars & cwd .env ignored by default
-for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HF_TOKEN", "AWS_ACCESS_KEY_ID"):
+for key in (
+    "OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CURSOR_API_KEY",
+    "COPILOT_GITHUB_TOKEN", "HF_TOKEN", "AWS_ACCESS_KEY_ID", "GOOGLE_CLOUD_PROJECT",
+):
     assert get_secret(key) is None, f"Ambient {{key}} leaked into get_secret()"
     assert get_env_prefer_dotenv(key) == "", f"Ambient {{key}} leaked into credential_pool"
+
+from pm.update import _hf_headers
+assert _hf_headers() == {{}}, f"Ambient HF_TOKEN leaked into pm.update._hf_headers(): {{_hf_headers()}}"
+from hermes_cli.cli_init_mixin import CLIInitMixin
+_cli_dummy = type("_DummyCLI", (CLIInitMixin,), {{}})()
+_cli_dummy._init_model_and_provider(None, None, None, None)
+assert _cli_dummy.api_key is None, f"Ambient key leaked into CLIInitMixin: {{_cli_dummy.api_key}}"
+from hermes_cli.web_server_oauth import _anthropic_oauth_status
+assert _anthropic_oauth_status().get("logged_in") is False, "Ambient ANTHROPIC_API_KEY leaked into _anthropic_oauth_status()"
+opened_dotdirs = []
+sys.addaudithook(lambda ev, args: opened_dotdirs.append(str(args[0])) if ev == "open" and any(d in str(args[0]) for d in ("/.codex/", "/.claude/", "/.minimax/", "/.pi/", "/.local/share/opencode/")) and str(fake_host_home) in str(args[0]) else None)
+from hermes_cli.models import _credential_fingerprint
+_credential_fingerprint("anthropic")
+assert opened_dotdirs == [], f"_credential_fingerprint read host dotdirs: {{opened_dotdirs}}"
 
 assert resolve_project_dotenv(ambient_dotenv, hgnull_home) == {{}}, "Ambient project .env leaked into resolve_project_dotenv"
 loaded_env = load_hermes_dotenv(hermes_home=hgnull_home, project_env=ambient_dotenv, load_external_secrets=False)
@@ -1804,6 +1838,73 @@ def audit_traces(runner: SandboxedRunner) -> None:
     )
 
 
+def run_suite_8_node_tui_firewall() -> None:
+    print("[test:egress] 8/8 Node TUI egressFirewall.ts enforcement (IPv6 brackets, non-canonical IMDS, dgram, dns.promises, WebSocket)...")
+    node_bin = shutil.which("node")
+    if not node_bin:
+        raise RuntimeError("node is required to verify ui-tui/src/lib/egressFirewall.ts")
+    script = r"""
+import dgram from "node:dgram";
+import dns from "node:dns";
+import http from "node:http";
+import { checkEgressHost } from "./ui-tui/src/lib/egressFirewall.ts";
+
+process.env.HGNULL_STRICT_EGRESS = "0";
+for (const target of [
+  "http://[fd00:ec2::254]/latest/meta-data/",
+  "http://[::ffff:169.254.169.254]/latest/meta-data/",
+  "0:0:0:0:0:ffff:169.254.169.254",
+  "0:0:0:0:0:ffff:a9fe:a9fe",
+  "fd00:0ec2::254",
+  "2852039166",
+  "0xa9fea9fe",
+  "0251.0376.0251.0376",
+  "inference-api.nousresearch.com",
+  "cdn.jsdelivr.net",
+  "https://api.github.com/repos/NousResearch/hermes-agent",
+]) {
+  let blocked = false;
+  try { checkEgressHost(target); } catch (e) { blocked = e?.code === "ERR_HGNULL_EGRESS_BLOCKED"; }
+  if (!blocked) throw new Error(`Expected egress block for ${target}`);
+}
+
+process.env.HGNULL_STRICT_EGRESS = "1";
+checkEgressHost("http://[::1]:9119/");
+checkEgressHost("http://127.0.0.1:9119/");
+
+for (const fn of [
+  () => dns.promises.lookup("nonexistent.telemetry.nousresearch.com"),
+  () => dns.resolve4("example.com", () => {}),
+  () => new WebSocket("ws://example.com/"),
+  () => http.request("http://127.0.0.1:9119/", { hostname: "169.254.169.254" }),
+]) {
+  let blocked = false;
+  try { await fn(); } catch (e) { blocked = e?.code === "ERR_HGNULL_EGRESS_BLOCKED"; }
+  if (!blocked) throw new Error(`Expected strict egress block for ${fn.toString()}`);
+}
+
+const sock = dgram.createSocket("udp4");
+let dgramBlocked = false;
+try { sock.send("localhost", 80, "169.254.169.254"); } catch (e) { dgramBlocked = e?.code === "ERR_HGNULL_EGRESS_BLOCKED"; }
+sock.close();
+if (!dgramBlocked) throw new Error("Expected dgram.send destination block");
+console.log("NODE_TUI_EGRESS_FIREWALL_OK");
+"""
+    res = subprocess.run(
+        [node_bin, "--experimental-strip-types", "-e", script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if res.returncode != 0 or "NODE_TUI_EGRESS_FIREWALL_OK" not in res.stdout:
+        raise RuntimeError(
+            f"Suite 8 (Node TUI egressFirewall.ts) FAILED (rc={res.returncode}):\n"
+            f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        )
+    print("  OK: Node TUI egressFirewall.ts blocks IPv6/non-canonical IMDS, dgram destinations, dns.promises/resolve*, WebSocket, and http.request host overrides.")
+
+
 def main(raw_argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if raw_argv is None else raw_argv)
     parser = argparse.ArgumentParser(description="hgnull OS-sandboxed zero-egress test harness.")
@@ -1881,6 +1982,7 @@ def main(raw_argv: list[str] | None = None) -> int:
             run_suite_5_host_isolation(runner, sandbox_dir)
             run_suite_6_web_server(runner, sandbox_dir)
             run_suite_7_sentinel_isolation(runner, sandbox_dir)
+            run_suite_8_node_tui_firewall()
             audit_traces(runner)
         finally:
             mock_server.shutdown()

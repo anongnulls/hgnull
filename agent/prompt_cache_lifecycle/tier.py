@@ -5,7 +5,7 @@ A 1h write costs 2x input against 1.25x for 5m, and only pays when the person pa
 the 5m entry lives. A chat that never pauses (back-to-back tool loops) would pay the premium on every
 write for nothing, so an ``auto`` human chat starts on 5m and asks for 1h from the first request after
 its 5m entry is gone. The tier changes only then, because changing it costs a full rewrite whenever it
-happens: on Nous Portal a request asking 1h while the 5m entry is warm re-writes the whole prompt at 2x,
+happens: on Custom Portal a request asking 1h while the 5m entry is warm re-writes the whole prompt at 2x,
 and a 1h keep-alive of the same prompt only reads the 5m entry without extending it (live probes,
 2026-11-26). Once upgraded a session stays on 1h: the choice is kept per session id (an agent rebuilt
 for the same session by gateway eviction, the child session a compaction continues in) and read back

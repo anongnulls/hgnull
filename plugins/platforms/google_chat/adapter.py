@@ -287,7 +287,9 @@ def _load_sa_credentials_from(sa_value: Optional[str]) -> Any:
                 raise _SACredentialError("file_invalid", exc) from exc
         return service_account.Credentials.from_service_account_info(info, scopes=_CHAT_SCOPES)
     # No explicit SA — ADC (Cloud Run / GCE workload identity, or gcloud ADC login).
-    if _adc_would_borrow_foreign_credentials():
+    # Ambient host cloud credential chains require explicit HGNULL_ALLOW_AMBIENT_AUTH opt-in.
+    from hermes_constants import allow_ambient_auth
+    if not allow_ambient_auth() or _adc_would_borrow_foreign_credentials():
         raise _SACredentialError("adc_foreign")
     try:
         import google.auth as google_auth

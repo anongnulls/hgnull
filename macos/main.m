@@ -17,7 +17,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
-static NSString *const kHgnullContentRuleId = @"hgnull-loopback-only-wall-v3";
+static NSString *const kHgnullContentRuleId = @"hgnull-loopback-only-wall-v4";
 
 static BOOL hgnullIsLoopbackHost(NSString *host) {
   if (!host || host.length == 0) return NO;
@@ -47,20 +47,22 @@ static BOOL hgnullIsSafeExternalURL(NSURL *url) {
   return url.host.length > 0 && !url.user && !url.password && !hgnullIsLoopbackHost(url.host);
 }
 
-static NSString *hgnullLoopbackRuleListJson(void) {
-  // Match resource URLs themselves. A local top-level document is not a
-  // reason to exempt the resources that it embeds.
-  return @"["
-          "{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
-          "{\"trigger\":{\"url-filter\":\"^http://127[.]0[.]0[.]1:[0-9]+/\"},"
-          "\"action\":{\"type\":\"ignore-previous-rules\"}},"
-          "{\"trigger\":{\"url-filter\":\"^ws://127[.]0[.]0[.]1:[0-9]+/\"},"
-          "\"action\":{\"type\":\"ignore-previous-rules\"}},"
-          "{\"trigger\":{\"url-filter\":\"^blob:http://127[.]0[.]0[.]1:[0-9]+/\"},"
-          "\"action\":{\"type\":\"ignore-previous-rules\"}},"
-          "{\"trigger\":{\"url-filter\":\"^data:\",\"resource-type\":[\"image\",\"font\",\"media\"]},"
-          "\"action\":{\"type\":\"ignore-previous-rules\"}}"
-          "]";
+static NSString *hgnullLoopbackRuleListJsonForPort(uint16_t port) {
+  // Match exact loopback port for the owned dashboard server only so subresources
+  // and WebSockets cannot target unrelated services on other localhost ports.
+  return [NSString stringWithFormat:
+          @"["
+           "{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
+           "{\"trigger\":{\"url-filter\":\"^http://127[.]0[.]0[.]1:%u/\"},"
+           "\"action\":{\"type\":\"ignore-previous-rules\"}},"
+           "{\"trigger\":{\"url-filter\":\"^ws://127[.]0[.]0[.]1:%u/\"},"
+           "\"action\":{\"type\":\"ignore-previous-rules\"}},"
+           "{\"trigger\":{\"url-filter\":\"^blob:http://127[.]0[.]0[.]1:%u/\"},"
+           "\"action\":{\"type\":\"ignore-previous-rules\"}},"
+           "{\"trigger\":{\"url-filter\":\"^data:\",\"resource-type\":[\"image\",\"font\",\"media\"]},"
+           "\"action\":{\"type\":\"ignore-previous-rules\"}}"
+           "]",
+          (unsigned)port, (unsigned)port, (unsigned)port];
 }
 
 static BOOL hgnullIsDarkAppearance(NSAppearance *appearance) {
@@ -237,7 +239,10 @@ static BOOL hgnullRunSelfTest(void) {
   if (!hgnullIsSafeExternalURL([NSURL URLWithString:@"https://example.invalid/"])) return NO;
   if (hgnullIsSafeExternalURL([NSURL URLWithString:@"file:///etc/passwd"])) return NO;
   if (hgnullIsSafeExternalURL([NSURL URLWithString:@"javascript:alert(1)"])) return NO;
-  NSData *jsonData = [hgnullLoopbackRuleListJson() dataUsingEncoding:NSUTF8StringEncoding];
+  NSString *ruleJson = hgnullLoopbackRuleListJsonForPort(9119);
+  if ([ruleJson containsString:@"[0-9]+"]) return NO;
+  if (![ruleJson containsString:@"127[.]0[.]0[.]1:9119/"]) return NO;
+  NSData *jsonData = [ruleJson dataUsingEncoding:NSUTF8StringEncoding];
   NSError *err = nil;
   id parsed = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:&err];
   if (err != nil || ![parsed isKindOfClass:[NSArray class]]) return NO;
@@ -404,10 +409,12 @@ static BOOL hgnullRunSelfTest(void) {
   }
 }
 
-- (void)installContentRuleList:(WKContentRuleList *)ruleList {
+- (void)installContentRuleList:(WKContentRuleList *)ruleList forURL:(NSURL *)url port:(uint16_t)port {
+  [self.webView.configuration.userContentController removeAllContentRuleLists];
   [self.webView.configuration.userContentController addContentRuleList:ruleList];
+  self.serverPort = port;
   self.ruleListReady = YES;
-  [self maybeLoadServerURL];
+  [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
 }
 
 - (NSString *)windowFramePath {
@@ -487,29 +494,44 @@ static BOOL hgnullRunSelfTest(void) {
     self.webView.underPageBackgroundColor = hgnullGroundColor(self.window.effectiveAppearance);
   }
   [self.window.contentView addSubview:self.webView];
+}
 
-  // Cache-first fail-closed loopback-only content rule list.
+- (void)maybeLoadServerURL {
+  if (self.shuttingDown || !self.initialURL) return;
+  NSURL *url = self.initialURL;
+  self.initialURL = nil;
+  uint16_t port = url.port.unsignedShortValue;
+  if (port == 0 || !hgnullIsDashboardURL(url, port)) {
+    self.ruleListReady = NO;
+    [self renderErrorPage:@"Invalid dashboard address"
+                   detail:@"The local server returned a non-loopback or portless address."];
+    return;
+  }
+
+  // Cache-first fail-closed content rule list pinned to this exact server port.
+  NSString *ruleId = [NSString stringWithFormat:@"%@-p%u", kHgnullContentRuleId, (unsigned)port];
+  NSString *ruleJson = hgnullLoopbackRuleListJsonForPort(port);
   __weak typeof(self) weakSelf = self;
   WKContentRuleListStore *ruleStore = [WKContentRuleListStore defaultStore];
-  [ruleStore lookUpContentRuleListForIdentifier:kHgnullContentRuleId
+  [ruleStore lookUpContentRuleListForIdentifier:ruleId
                               completionHandler:^(WKContentRuleList *cachedList, NSError *lookupErr) {
                                 (void)lookupErr;
                                 if (cachedList) {
                                   dispatch_async(dispatch_get_main_queue(), ^{
                                     typeof(self) strongSelf = weakSelf;
                                     if (!strongSelf || strongSelf.shuttingDown) return;
-                                    [strongSelf installContentRuleList:cachedList];
+                                    [strongSelf installContentRuleList:cachedList forURL:url port:port];
                                   });
                                   return;
                                 }
-                                [ruleStore compileContentRuleListForIdentifier:kHgnullContentRuleId
-                                                        encodedContentRuleList:hgnullLoopbackRuleListJson()
+                                [ruleStore compileContentRuleListForIdentifier:ruleId
+                                                        encodedContentRuleList:ruleJson
                                                              completionHandler:^(WKContentRuleList *compiledList, NSError *compileErr) {
                                                                dispatch_async(dispatch_get_main_queue(), ^{
                                                                  typeof(self) strongSelf = weakSelf;
                                                                  if (!strongSelf || strongSelf.shuttingDown) return;
                                                                  if (compiledList && !compileErr) {
-                                                                   [strongSelf installContentRuleList:compiledList];
+                                                                   [strongSelf installContentRuleList:compiledList forURL:url port:port];
                                                                  } else {
                                                                    strongSelf.ruleListReady = NO;
                                                                    [strongSelf renderErrorPage:@"Loopback security rule list failed"
@@ -518,14 +540,6 @@ static BOOL hgnullRunSelfTest(void) {
                                                                });
                                                              }];
                               }];
-}
-
-- (void)maybeLoadServerURL {
-  if (self.shuttingDown || !self.ruleListReady || !self.initialURL) return;
-  NSURL *url = self.initialURL;
-  self.initialURL = nil;
-  self.serverPort = url.port.unsignedShortValue;
-  [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
 }
 
 - (void)renderErrorPage:(NSString *)title detail:(NSString *)detail {
@@ -725,6 +739,19 @@ static BOOL hgnullRunSelfTest(void) {
 }
 
 #pragma mark - WKDownloadDelegate
+
+- (void)download:(WKDownload *)download
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+               decisionHandler:(void (^)(WKDownloadRedirectPolicy))decisionHandler {
+  (void)download;
+  (void)response;
+  if (self.ruleListReady && hgnullIsDashboardURL(request.URL, self.serverPort)) {
+    decisionHandler(WKDownloadRedirectPolicyAllow);
+  } else {
+    decisionHandler(WKDownloadRedirectPolicyCancel);
+  }
+}
 
 - (void)download:(WKDownload *)download
     decideDestinationUsingResponse:(NSURLResponse *)response

@@ -1,7 +1,7 @@
 # Configuration, Toolsets & Voice
 
 Edit with `hgnull config edit` or `hgnull config set section.key value`.
-Full reference: https://hermesagent.com/docs/user-guide/configuration
+See the local repository documentation (`README.md`, `cli-config.yaml.example`) for all configuration keys.
 
 ### Config Sections (most-used keys)
 
@@ -26,7 +26,7 @@ Full reference: https://hermesagent.com/docs/user-guide/configuration
 
 ### Toolsets
 
-Enable/disable via `hermes tools` (interactive) or `hermes tools enable/disable NAME`.
+Enable/disable via `hgnull tools` (interactive) or `hgnull tools enable/disable NAME`.
 Full enumeration: `TOOLSETS` dict in `tools/toolsets.py` (`_HERMES_CORE_TOOLS` is the default bundle most platforms inherit).
 
 | Toolset | What it provides |

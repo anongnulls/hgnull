@@ -113,10 +113,20 @@ def _browser_uses_stdin() -> bool:
 
 # The page a private launch link reaches the browser in: it moves on to the link at once and names nothing
 # else, so the referrer and any script stay out of it.
-_LAUNCH_PAGE = ('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
-                '<meta name="color-scheme" content="dark light"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
-                '<meta http-equiv="refresh" content="0;url={url}"><title>Opening dashboard</title>'
-                '<p><a href="{url}">Open dashboard</a></p>\n')
+_LAUNCH_PAGE = (
+    '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+    '<meta name="color-scheme" content="dark light">'
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+    '<meta http-equiv="refresh" content="0;url={url}"><title>Opening dashboard</title>'
+    '<style>'
+    ':root{{--bg:#000000;--fg:#EBEBEB;--peak:#FFFFFF}}'
+    '@media(prefers-color-scheme:light){{:root{{--bg:#FFFFFF;--fg:#141414;--peak:#000000}}}}'
+    'html,body{{margin:0;padding:24px;background:var(--bg);color:var(--fg);'
+    'font:14px/1.5 ui-sans-serif,-apple-system,BlinkMacSystemFont,sans-serif}}'
+    'a{{color:var(--peak);text-decoration:underline}}'
+    '</style>'
+    '<p><a href="{url}">Open dashboard</a></p>\n'
+)
 
 
 def _open_privately(target: Path, url: str) -> bool:
@@ -610,7 +620,7 @@ def _gated_note(host: str) -> str | None:
     if not should_require_auth(host):
         return None
     return (f"webapp.host {host} reaches beyond this machine, so the gateway serves the Webapp only behind "
-            "sign-in, and keeps it off without a sign-in provider. Register Nous Portal sign-in with "
+            "sign-in, and keeps it off without a sign-in provider. Register Custom Portal sign-in with "
             "hgnull webapp register, set a password with hgnull webapp password, or keep 127.0.0.1 "
             "and use an SSH tunnel.")
 

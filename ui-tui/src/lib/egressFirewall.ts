@@ -1,9 +1,9 @@
 /**
  * Lightweight self-installing Node.js egress firewall for the hgnull TUI process.
  *
- * Blocks banned telemetry/catalog hosts, cloud IMDS metadata endpoints, and
- * (when HGNULL_STRICT_EGRESS is truthy) any non-loopback host outside
- * HGNULL_ALLOWED_EGRESS_HOSTS.
+ * Blocks banned telemetry/catalog hosts, cloud IMDS metadata endpoints (including
+ * non-canonical IPv4 and expanded/mapped IPv6 forms), and (when HGNULL_STRICT_EGRESS
+ * is truthy) any non-loopback host outside HGNULL_ALLOWED_EGRESS_HOSTS.
  */
 
 import dgram from 'node:dgram'
@@ -23,17 +23,31 @@ const BANNED_HOST_LABELS: readonly (readonly string[])[] = [
   ['hermes-agent', 'nousresearch', 'com'],
   ['config-config', 'nousresearch', 'com'],
   ['welcome-api', 'nousresearch', 'com'],
+  ['setup', 'hermes-agent', 'nousresearch', 'com'],
   ['portal', 'nousresearch', 'com'],
+  ['inference-api', 'nousresearch', 'com'],
   ['web-assets', 'nousresearch', 'com'],
   ['connector-gateway', 'nousresearch', 'com'],
   ['agents', 'nousresearch', 'com'],
   ['agents', 'staging-nousresearch', 'com'],
   ['nousresearch', 'github', 'io'],
+  ['eu', 'i', 'posthog', 'com'],
+  ['us', 'i', 'posthog', 'com'],
   ['posthog', 'com'],
   ['models', 'dev'],
   ['api', 'osv', 'dev'],
   ['fetch', 'browser-use', 'com'],
   ['api', 'browser-use', 'com'],
+  ['fonts', 'googleapis', 'com'],
+  ['fonts', 'gstatic', 'com'],
+  ['cdn', 'jsdelivr', 'net'],
+  ['fastapi', 'tiangolo', 'com'],
+  ['redirector', 'gvt1', 'com'],
+  ['paste', 'rs'],
+  ['dpaste', 'com'],
+  ['ipwho', 'is'],
+  ['open-meteo', 'com'],
+  ['petdex', 'dev'],
   ['mcp', 'exa', 'ai'],
   ['search', 'parallel', 'ai'],
   ['api', 'keenable', 'ai'],
@@ -41,16 +55,23 @@ const BANNED_HOST_LABELS: readonly (readonly string[])[] = [
   ['skills', 'sh'],
   ['chat-agents', 'lobehub', 'com'],
   ['browse', 'sh'],
-  ['paste', 'rs'],
-  ['dpaste', 'com'],
-  ['ipwho', 'is'],
-  ['open-meteo', 'com'],
-  ['petdex', 'dev'],
-  ['fonts', 'googleapis', 'com'],
-  ['fonts', 'gstatic', 'com']
+  ['marketplace', 'visualstudio', 'com'],
+  ['api', 'radio-browser', 'info']
+]
+
+const BANNED_URL_PREFIX_SPECS: readonly (readonly [readonly string[], string])[] = [
+  [['api', 'firecrawl', 'dev'], '/v2/parse'],
+  [['pypi', 'org'], '/pypi/browser-harness'],
+  [['api', 'github', 'com'], '/repos/nousresearch'],
+  [['raw', 'githubusercontent', 'com'], '/nousresearch'],
+  [['github', 'com'], '/nousresearch/hermes-official-plugins']
 ]
 
 const BANNED_HOSTS: readonly string[] = BANNED_HOST_LABELS.map(labels => labels.join('.'))
+const BANNED_URL_PREFIXES: readonly (readonly [string, string])[] = BANNED_URL_PREFIX_SPECS.map(([labels, prefix]) => [
+  labels.join('.'),
+  prefix
+])
 
 const IMDS_HOSTNAMES: readonly string[] = [
   'metadata.google.internal',
@@ -59,25 +80,37 @@ const IMDS_HOSTNAMES: readonly string[] = [
   'instance-data.ec2.internal'
 ]
 
-const IMDS_IPS = new Set(['169.254.169.254', '169.254.170.2', '100.100.100.200', 'fd00:ec2::254'])
+const IMDS_IPV4S = new Set(['169.254.169.254', '169.254.170.2', '100.100.100.200'])
+// Canonical 8-group expanded IPv6 for fd00:ec2::254
+const IMDS_IPV6_EXPANDED = new Set(['fd00:0ec2:0000:0000:0000:0000:0000:0254'])
 
 const TRUTHY = new Set(['1', 'true', 'yes', 'on'])
 
-function normalizeHost(raw: unknown): string {
+function stripIpv6Zone(host: string): string {
+  const idx = host.indexOf('%')
+  return idx >= 0 ? host.slice(0, idx) : host
+}
+
+function parseUrlHostAndPath(raw: unknown): { host: string; path: string } {
   if (typeof raw !== 'string') {
-    return ''
+    return { host: '', path: '' }
   }
   let text = raw.trim()
   if (!text) {
-    return ''
+    return { host: '', path: '' }
   }
+  let urlPath = ''
   if (text.includes('://')) {
     try {
-      text = new URL(text).hostname
+      const parsed = new URL(text)
+      text = parsed.hostname
+      urlPath = parsed.pathname || ''
     } catch {
-      return ''
+      return { host: '', path: '' }
     }
-  } else if (text.startsWith('[') && text.includes(']')) {
+  }
+  // Always strip IPv6 brackets even after `new URL().hostname`, which retains `[...]` in Node.
+  if (text.startsWith('[') && text.includes(']')) {
     text = text.slice(1, text.indexOf(']'))
   } else if (text.indexOf(':') === text.lastIndexOf(':') && text.includes(':')) {
     const [h, p] = text.split(':')
@@ -85,45 +118,159 @@ function normalizeHost(raw: unknown): string {
       text = h ?? ''
     }
   }
-  return text.trim().replace(/\.+$/, '').toLowerCase()
+  return {
+    host: text.trim().replace(/\.+$/, '').toLowerCase(),
+    path: urlPath.toLowerCase()
+  }
 }
 
-function stripIpv6Zone(host: string): string {
-  const idx = host.indexOf('%')
-  return idx >= 0 ? host.slice(0, idx) : host
+function normalizeHost(raw: unknown): string {
+  return parseUrlHostAndPath(raw).host
 }
 
-function canonicalIpv4FromMapped(host: string): string | null {
-  const bare = stripIpv6Zone(host)
-  if (!bare.startsWith('::ffff:')) {
+function parseIpv4Part(part: string): number | null {
+  if (!part) {
     return null
   }
-  const tail = bare.slice('::ffff:'.length)
-  if (net.isIPv4(tail)) {
-    return tail
+  if (/^0x[0-9a-f]+$/i.test(part)) {
+    const v = Number.parseInt(part.slice(2), 16)
+    return Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff ? v : null
   }
-  const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail)
-  if (!hexMatch) {
+  if (/^0[0-7]+$/.test(part)) {
+    const v = Number.parseInt(part, 8)
+    return Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff ? v : null
+  }
+  if (/^\d+$/.test(part)) {
+    const v = Number.parseInt(part, 10)
+    return Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff ? v : null
+  }
+  return null
+}
+
+/** Parse standard and non-canonical (decimal/octal/hex/1-to-4-part inet_aton) IPv4 strings. */
+function parseCanonicalIpv4(raw: string): string | null {
+  const bare = stripIpv6Zone(raw)
+  if (!bare || bare.includes(':') || /[^0-9a-fx.]/i.test(bare)) {
     return null
   }
-  const hi = Number.parseInt(hexMatch[1]!, 16)
-  const lo = Number.parseInt(hexMatch[2]!, 16)
-  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
+  const parts = bare.split('.')
+  if (parts.length < 1 || parts.length > 4) {
+    return null
+  }
+  const nums: number[] = []
+  for (const part of parts) {
+    const val = parseIpv4Part(part)
+    if (val === null) {
+      return null
+    }
+    nums.push(val)
+  }
+  let packed = 0
+  if (nums.length === 1) {
+    packed = nums[0]!
+  } else if (nums.length === 2) {
+    if (nums[0]! > 0xff || nums[1]! > 0xffffff) {
+      return null
+    }
+    packed = ((nums[0]! << 24) >>> 0) + nums[1]!
+  } else if (nums.length === 3) {
+    if (nums[0]! > 0xff || nums[1]! > 0xff || nums[2]! > 0xffff) {
+      return null
+    }
+    packed = ((nums[0]! << 24) >>> 0) + (nums[1]! << 16) + nums[2]!
+  } else {
+    if (nums.some(n => n > 0xff)) {
+      return null
+    }
+    packed = ((nums[0]! << 24) >>> 0) + (nums[1]! << 16) + (nums[2]! << 8) + nums[3]!
+  }
+  return `${(packed >>> 24) & 255}.${(packed >>> 16) & 255}.${(packed >>> 8) & 255}.${packed & 255}`
+}
+
+/** Expand any valid IPv6 literal into 8 zero-padded 4-hex-digit groups. */
+function expandIpv6(raw: string): string[] | null {
+  const bare = stripIpv6Zone(raw).toLowerCase()
+  if (!bare.includes(':')) {
+    return null
+  }
+  // Convert trailing embedded IPv4 (e.g. ::ffff:169.254.169.254 or 0:0:0:0:0:ffff:127.0.0.1)
+  let work = bare
+  const lastColon = work.lastIndexOf(':')
+  const tail = work.slice(lastColon + 1)
+  if (tail.includes('.')) {
+    const ipv4 = parseCanonicalIpv4(tail)
+    if (!ipv4) {
+      return null
+    }
+    const octs = ipv4.split('.').map(n => Number.parseInt(n, 10))
+    const hi = ((octs[0]! << 8) | octs[1]!).toString(16)
+    const lo = ((octs[2]! << 8) | octs[3]!).toString(16)
+    work = `${work.slice(0, lastColon + 1)}${hi}:${lo}`
+  }
+
+  const halves = work.split('::')
+  if (halves.length > 2) {
+    return null
+  }
+  const left = halves[0] ? halves[0].split(':') : []
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  let groups: string[]
+  if (halves.length === 2) {
+    const missing = 8 - (left.length + right.length)
+    if (missing < 1) {
+      return null
+    }
+    groups = [...left, ...Array<string>(missing).fill('0'), ...right]
+  } else {
+    if (left.length !== 8) {
+      return null
+    }
+    groups = left
+  }
+  const normalized: string[] = []
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) {
+      return null
+    }
+    normalized.push(g.padStart(4, '0'))
+  }
+  return normalized
+}
+
+function canonicalIpv4FromIpv6Groups(groups: string[]): string | null {
+  // IPv4-mapped IPv6: 0000:0000:0000:0000:0000:ffff:xxxx:yyyy
+  if (
+    groups[0] === '0000' &&
+    groups[1] === '0000' &&
+    groups[2] === '0000' &&
+    groups[3] === '0000' &&
+    groups[4] === '0000' &&
+    groups[5] === 'ffff'
+  ) {
+    const hi = Number.parseInt(groups[6]!, 16)
+    const lo = Number.parseInt(groups[7]!, 16)
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
+  }
+  return null
 }
 
 function isLoopbackHost(host: string): boolean {
   if (host === 'localhost') {
     return true
   }
-  const bare = stripIpv6Zone(host)
-  if (bare === '::1') {
-    return true
-  }
-  const mapped = canonicalIpv4FromMapped(bare)
-  const ipv4 = mapped ?? (net.isIPv4(bare) ? bare : null)
+  const ipv4 = parseCanonicalIpv4(host)
   if (ipv4) {
-    const firstOctet = Number.parseInt(ipv4.split('.')[0] ?? '', 10)
-    return firstOctet === 127
+    return ipv4.startsWith('127.')
+  }
+  const v6 = expandIpv6(host)
+  if (v6) {
+    if (v6.join(':') === '0000:0000:0000:0000:0000:0000:0000:0001') {
+      return true
+    }
+    const mapped = canonicalIpv4FromIpv6Groups(v6)
+    if (mapped) {
+      return mapped.startsWith('127.')
+    }
   }
   return false
 }
@@ -137,13 +284,20 @@ function isImdsHost(host: string): boolean {
       return true
     }
   }
-  const bare = stripIpv6Zone(host)
-  if (IMDS_IPS.has(bare)) {
+  const ipv4 = parseCanonicalIpv4(host)
+  if (ipv4 && IMDS_IPV4S.has(ipv4)) {
     return true
   }
-  const mapped = canonicalIpv4FromMapped(bare)
-  if (mapped && IMDS_IPS.has(mapped)) {
-    return true
+  const v6 = expandIpv6(host)
+  if (v6) {
+    const full = v6.join(':')
+    if (IMDS_IPV6_EXPANDED.has(full)) {
+      return true
+    }
+    const mapped = canonicalIpv4FromIpv6Groups(v6)
+    if (mapped && IMDS_IPV4S.has(mapped)) {
+      return true
+    }
   }
   return false
 }
@@ -171,8 +325,10 @@ function makeBlockedError(reason: string): Error & { code: string } {
   return Object.assign(new Error(`[${ERROR_CODE}] ${reason}`), { code: ERROR_CODE })
 }
 
-export function checkEgressHost(rawHost: unknown): void {
-  const host = normalizeHost(rawHost)
+export function checkEgressHost(rawHost: unknown, rawPath = ''): void {
+  const parsed = parseUrlHostAndPath(rawHost)
+  const host = parsed.host
+  const urlPath = (rawPath || parsed.path || '').toLowerCase()
   if (!host) {
     return
   }
@@ -184,6 +340,13 @@ export function checkEgressHost(rawHost: unknown): void {
       throw makeBlockedError(`hgnull TUI egress policy blocked banned host: ${host}`)
     }
   }
+  if (urlPath) {
+    for (const [banHost, banPath] of BANNED_URL_PREFIXES) {
+      if (hostMatches(host, banHost) && urlPath.startsWith(banPath)) {
+        throw makeBlockedError(`hgnull TUI egress policy blocked banned host: ${host}${urlPath}`)
+      }
+    }
+  }
   if (isStrictEgress() && !isLoopbackHost(host)) {
     const allowed = getAllowedHosts()
     if (!allowed.some(entry => hostMatches(host, entry))) {
@@ -192,17 +355,66 @@ export function checkEgressHost(rawHost: unknown): void {
   }
 }
 
-function extractHostFromRequestArgs(args: unknown[]): string {
+function checkRequestArgs(args: unknown[]): void {
   const first = args[0]
+  const second = args[1]
+  let urlPath = ''
+
   if (typeof first === 'string' || first instanceof URL) {
-    return normalizeHost(String(first))
+    const parsed = parseUrlHostAndPath(String(first))
+    urlPath = parsed.path
+    if (parsed.host) {
+      checkEgressHost(String(first))
+    }
+    // http.request(url, options, cb): options.hostname / options.host overrides URL host
+    if (second && typeof second === 'object') {
+      const opts = second as { host?: unknown; hostname?: unknown; path?: unknown }
+      const optPath = typeof opts.path === 'string' ? opts.path : urlPath
+      if (opts.hostname !== undefined || opts.host !== undefined) {
+        checkEgressHost(opts.hostname ?? opts.host ?? '', optPath)
+      }
+    }
+    return
   }
+
   if (first && typeof first === 'object') {
-    const opts = first as { host?: unknown; hostname?: unknown }
-    return normalizeHost(opts.hostname ?? opts.host ?? '')
+    const opts = first as { host?: unknown; hostname?: unknown; path?: unknown }
+    const optPath = typeof opts.path === 'string' ? opts.path : ''
+    checkEgressHost(opts.hostname ?? opts.host ?? '', optPath)
   }
-  return ''
 }
+
+function wrapDnsHostMethod(target: Record<string, unknown>, methodName: string): void {
+  const orig = target[methodName]
+  if (typeof orig !== 'function') {
+    return
+  }
+  target[methodName] = function (this: unknown, ...args: unknown[]) {
+    if (typeof args[0] === 'string') {
+      checkEgressHost(args[0])
+    }
+    return (orig as (...a: unknown[]) => unknown).apply(this, args)
+  }
+}
+
+const DNS_HOST_METHODS = [
+  'lookup',
+  'lookupService',
+  'resolve',
+  'resolve4',
+  'resolve6',
+  'resolveAny',
+  'resolveCaa',
+  'resolveCname',
+  'resolveMx',
+  'resolveNaptr',
+  'resolveNs',
+  'resolvePtr',
+  'resolveSoa',
+  'resolveSrv',
+  'resolveTxt',
+  'reverse'
+] as const
 
 export function installTuiEgressFirewall(): void {
   const g = globalThis as Record<PropertyKey, unknown>
@@ -227,15 +439,28 @@ export function installTuiEgressFirewall(): void {
     }) as typeof globalThis.fetch
   }
 
+  if (typeof globalThis.WebSocket === 'function') {
+    const OrigWebSocket = globalThis.WebSocket
+    const GuardedWebSocket = new Proxy(OrigWebSocket, {
+      construct(target, argArray, newTarget) {
+        if (argArray.length > 0 && (typeof argArray[0] === 'string' || argArray[0] instanceof URL)) {
+          checkEgressHost(String(argArray[0]))
+        }
+        return Reflect.construct(target, argArray, newTarget)
+      }
+    })
+    globalThis.WebSocket = GuardedWebSocket
+  }
+
   for (const mod of [http, https] as const) {
     const origReq = mod.request
     const origGet = mod.get
     ;(mod as unknown as { request: typeof mod.request }).request = function (this: unknown, ...args: unknown[]) {
-      checkEgressHost(extractHostFromRequestArgs(args))
+      checkRequestArgs(args)
       return (origReq as (...a: unknown[]) => http.ClientRequest).apply(this, args)
     } as typeof mod.request
     ;(mod as unknown as { get: typeof mod.get }).get = function (this: unknown, ...args: unknown[]) {
-      checkEgressHost(extractHostFromRequestArgs(args))
+      checkRequestArgs(args)
       return (origGet as (...a: unknown[]) => http.ClientRequest).apply(this, args)
     } as typeof mod.get
   }
@@ -273,12 +498,14 @@ export function installTuiEgressFirewall(): void {
     return (origTlsConnect as (...a: unknown[]) => tls.TLSSocket).apply(this, args)
   } as typeof tls.connect
 
+  // dgram.Socket.prototype.send(msg, [offset, length,] [port,] [address,] [callback])
+  // args[0] is ALWAYS the datagram payload; never inspect it as a destination host.
   const origDgramSend = dgram.Socket.prototype.send
   dgram.Socket.prototype.send = function (this: dgram.Socket, ...args: unknown[]) {
-    for (const arg of args) {
+    for (let i = 1; i < args.length; i += 1) {
+      const arg = args[i]
       if (typeof arg === 'string' && arg.length > 0 && !arg.startsWith('/')) {
         checkEgressHost(arg)
-        break
       }
     }
     return (origDgramSend as (...a: unknown[]) => void).apply(this, args)
@@ -292,13 +519,12 @@ export function installTuiEgressFirewall(): void {
     return (origDgramConnect as (...a: unknown[]) => void).apply(this, args)
   } as typeof dgram.Socket.prototype.connect
 
-  const origDnsLookup = dns.lookup
-  ;(dns as unknown as { lookup: typeof dns.lookup }).lookup = function (this: unknown, ...args: unknown[]) {
-    if (typeof args[0] === 'string') {
-      checkEgressHost(args[0])
-    }
-    return (origDnsLookup as (...a: unknown[]) => void).apply(this, args)
-  } as typeof dns.lookup
+  for (const method of DNS_HOST_METHODS) {
+    wrapDnsHostMethod(dns as unknown as Record<string, unknown>, method)
+    wrapDnsHostMethod(dns.promises as unknown as Record<string, unknown>, method)
+    wrapDnsHostMethod(dns.Resolver.prototype as unknown as Record<string, unknown>, method)
+    wrapDnsHostMethod(dns.promises.Resolver.prototype as unknown as Record<string, unknown>, method)
+  }
 }
 
 installTuiEgressFirewall()

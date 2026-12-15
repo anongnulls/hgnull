@@ -68,7 +68,7 @@ sync-upstream ref:
     if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
       python3 scripts/sync-upstream.py --sha "$REF"
     else
-      python3 scripts/sync-upstream.py "$REF"
+      python3 scripts/sync-upstream.py -- "$REF"
     fi
 
 # Build and run the static and runtime checks.

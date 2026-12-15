@@ -6,15 +6,15 @@
 3. In gateway: `/restart`. In CLI: exit and relaunch.
 
 ### Tool not available
-1. `hermes tools` — check if toolset is enabled for your platform
+1. `hgnull tools` — check if toolset is enabled for your platform
 2. Some tools need env vars (check `.env`)
 3. `/reset` after enabling tools
 
 ### Model/provider issues
 1. `hgnull doctor` — check config and dependencies
-2. `hermes auth` — re-authenticate OAuth providers (or `hermes auth add <provider>`)
+2. `hgnull auth` — re-authenticate OAuth providers (or `hgnull auth add <provider>`)
 3. Check `.env` has the right API key
-4. **GitHub Copilot** (`copilot` / `copilot-acp`) lives in the `github-copilot` labs plugin (`hgnull plugins install github-copilot`); sign in with `hermes auth add copilot` — `gh` CLI logins are not read.
+4. **GitHub Copilot** (`copilot` / `copilot-acp`) lives in the `github-copilot` plugin (`hgnull plugins install github-copilot`); sign in with `hgnull auth add copilot` — `gh` CLI logins are not read.
 
 ### Changes not taking effect
 - **Tools/skills:** `/reset` starts a new session with updated toolset

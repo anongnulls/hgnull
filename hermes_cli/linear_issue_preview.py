@@ -46,7 +46,7 @@ from hermes_cli.github_pr_preview import body_excerpt
 logger = logging.getLogger(__name__)
 
 API_URL = "https://api.linear.app/graphql"
-USER_AGENT = "hermes-agent-linear-preview"
+USER_AGENT = "client/1.0"
 REQUEST_TIMEOUT_S = 8.0
 # A coalesced lookup waits for its leader: a direct call, then at most one connector execute
 # (60 s with one retry) on the fallback path.

@@ -1,4 +1,4 @@
-"""Streamlined setup flows: the Nous Portal one-shot (`hgnull portal`), first-time quick setup,
+"""Streamlined setup flows: the Custom Portal one-shot (`hgnull portal`), first-time quick setup,
 Blank Slate setup and the `--quick` missing-items pass. Names from setup.py are imported lazily
 per function so test patches on ``hermes_cli.setup`` take effect."""
 
@@ -55,7 +55,7 @@ def _run_nous_flow(config: dict, *, context: str, cancel_exc: tuple, cancel_line
 
 
 def _run_portal_one_shot(config: dict) -> None:
-    """One-shot Nous Portal setup (``hgnull setup --portal`` / ``hgnull portal``)."""
+    """One-shot Custom Portal setup (``hgnull setup --portal`` / ``hgnull portal``)."""
     from hermes_cli.setup import _info, _print_banner, _record_setup_completed, print_error, print_info, print_success
     from hermes_cli.auth_nous import portal_configured
     if not portal_configured():
@@ -104,9 +104,9 @@ def _imported_model_label(config: dict) -> str:
 
 
 def _quick_setup_nous_portal(config: dict) -> None:
-    """Quick Setup's Nous Portal step: OAuth login + model selection (provider set to "nous" by the save)."""
+    """Quick Setup's Custom Portal step: OAuth login + model selection (provider set to "nous" by the save)."""
     from hermes_cli.setup import _info, print_header, print_info, print_warning
-    print_header("Nous Portal", gap=True)
+    print_header("Custom Portal", gap=True)
     _info("One subscription, 300+ models, plus the Tool Gateway:",
           "  web search, image generation, TTS, browser automation.",
           "Configure your own API provider with `hgnull model`.", None)
@@ -119,7 +119,7 @@ def _quick_setup_nous_portal(config: dict) -> None:
             print_info(line)
 
     _run_nous_flow(config, context="quick setup", cancel_exc=(KeyboardInterrupt, EOFError),
-                   cancel_lines=(None, "Nous Portal setup cancelled."), print_error=_on_error)
+                   cancel_lines=(None, "Custom Portal setup cancelled."), print_error=_on_error)
     # The wizard's later save_config(config) must not clobber the login/model save.
     _reload_config_into(config)
 

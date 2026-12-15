@@ -1,4 +1,4 @@
-"""Nous Portal upstream adapter."""
+"""Custom Portal upstream adapter."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ _ALLOWED_PATHS: frozenset[str] = frozenset({"/chat/completions", "/completions",
 
 
 class NousPortalAdapter(UpstreamAdapter):
-    """Proxy upstream for the Nous Portal inference API."""
+    """Proxy upstream for the Custom Portal inference API."""
 
     def __init__(self) -> None:
         # In-process serialization; cross-process refresh/persistence is resolve_nous_runtime_credentials().
@@ -38,7 +38,7 @@ class NousPortalAdapter(UpstreamAdapter):
 
     @property
     def display_name(self) -> str:
-        return "Nous Portal"
+        return "Custom Portal"
 
     @property
     def allowed_paths(self) -> frozenset[str]:
@@ -65,7 +65,7 @@ class NousPortalAdapter(UpstreamAdapter):
     ) -> UpstreamCredential:
         with self._lock:
             if self._read_state() is None:
-                raise RuntimeError("Not logged into Nous Portal. Run `hgnull auth add nous` first.")
+                raise RuntimeError("Not logged into Custom Portal. Run `hgnull auth add nous` first.")
             try:
                 # Every proxied request queues on self._lock: a free-tier browser challenge is
                 # announced and raised, never waited on while holding it.
@@ -77,11 +77,11 @@ class NousPortalAdapter(UpstreamAdapter):
                 # A terminal refresh failure was already quarantined by the resolver, inside the
                 # store transaction that owns the grant. Writing *state* back here would replace a
                 # sign-in that landed since with this pre-refresh snapshot.
-                raise RuntimeError(f"Failed to refresh Nous Portal credentials: {exc}") from exc
+                raise RuntimeError(f"Failed to refresh Custom Portal credentials: {exc}") from exc
             runtime_key = refreshed.get("api_key")
             if not runtime_key:
                 raise RuntimeError(
-                    "Nous Portal refresh did not return a usable inference JWT. "
+                    "Custom Portal refresh did not return a usable inference JWT. "
                     "Try `hgnull auth add nous` to re-authenticate."
                 )
             # The returned base_url already honors the NOUS_INFERENCE_BASE_URL override (documented

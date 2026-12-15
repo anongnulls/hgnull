@@ -44,7 +44,7 @@ OPENROUTER_MODELS: list[tuple[str, str]] = [
     )
 ]
 
-# OpenRouter entries the Nous Portal does not carry (routing/fast variants; ``:free`` SKUs are
+# OpenRouter entries the Custom Portal does not carry (routing/fast variants; ``:free`` SKUs are
 # dropped separately below).
 _OPENROUTER_ONLY = {
     "meta/muse-spark-1.3-contributor", "openrouter/pareto-code",

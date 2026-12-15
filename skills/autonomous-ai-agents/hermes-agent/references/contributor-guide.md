@@ -1,6 +1,6 @@
 # Contributor Quick Reference
 
-For occasional contributors and PR authors. Full developer docs: https://hermesagent.com/docs/developer-guide/
+For occasional contributors and PR authors. See `CONTRIBUTING.md` in the repository root.
 
 ### Project Layout
 

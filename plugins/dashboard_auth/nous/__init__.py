@@ -1,4 +1,4 @@
-"""NousDashboardAuthProvider — Nous Portal OAuth (authorization-code + PKCE).
+"""NousDashboardAuthProvider — Custom Portal OAuth (authorization-code + PKCE).
 
 Implements ``nous-account-service/docs/agent-dashboard-oauth-contract.md``; registers only
 when a client_id (``dashboard.oauth.client_id`` / ``HGNULL_DASHBOARD_OAUTH_CLIENT_ID``, shape
@@ -50,7 +50,7 @@ LAST_SKIP_REASON: str = ""  # cleared on every register() so restarts don't leak
 
 
 class NousDashboardAuthProvider(JwtOAuthProvider):
-    """Nous Portal OAuth via authorization-code + PKCE (S256)."""
+    """Custom Portal OAuth via authorization-code + PKCE (S256)."""
 
     name = "nous"
     display_name = "Nous Research"
@@ -177,7 +177,7 @@ class NousDashboardAuthProvider(JwtOAuthProvider):
         contract_version = claims.get("oauth_contract_version")
         if contract_version is None:
             logger.warning(
-                "Nous Portal token missing oauth_contract_version claim (contract says it should be %d); proceeding anyway.",
+                "Custom Portal token missing oauth_contract_version claim (contract says it should be %d); proceeding anyway.",
                 _EXPECTED_CONTRACT_VERSION)
         elif contract_version != _EXPECTED_CONTRACT_VERSION:
             raise ProviderError(
@@ -214,14 +214,14 @@ def _settings() -> dict:
     if not client_id:
         raise SkipRegistration(
             "HGNULL_DASHBOARD_OAUTH_CLIENT_ID is not set (and dashboard.oauth.client_id "
-            "in config.yaml is empty). Run `hermes webapp register` to register a Nous Portal "
+            "in config.yaml is empty). Run `hermes webapp register` to register a Custom Portal "
             "OAuth client for the Webapp, or set an 'agent:{instance_id}' client id via "
             "HGNULL_DASHBOARD_OAUTH_CLIENT_ID or dashboard.oauth.client_id in config.yaml.")
     if not client_id.startswith("agent:"):
         raise SkipRegistration(
             f"HGNULL_DASHBOARD_OAUTH_CLIENT_ID={client_id!r} doesn't match the contract "
             "shape 'agent:{instance_id}'. Run `hermes webapp register` or set a valid "
-            "client id from the Nous Portal.",
+            "client id from the Custom Portal.",
             level="warning")
     if not portal_url:
         raise SkipRegistration(

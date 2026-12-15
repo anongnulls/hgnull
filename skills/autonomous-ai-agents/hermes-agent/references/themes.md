@@ -87,14 +87,14 @@ background"), use the one deterministic command — it edits the ACTIVE skin's O
 key in place, so everything else (background included) is untouched:
 
 ```
-hermes skin set <key> <hex>      # e.g. hermes skin set ui_tool "#00FFFF"
+hgnull skin set <key> <hex>      # e.g. hgnull skin set ui_tool "#00FFFF"
 ```
 
 It edits the active skin's file (a built-in is forked into an editable copy that
 keeps its full palette), the watcher repaints live, and nothing else moves. Do
 NOT hand-write a new skin from `default` for a tweak — that drops the current
-palette and resets the background. `hermes skin set background "#08201f"` changes
-only the background; `hermes skin use <name>` / `hermes skin list` switch and
+palette and resets the background. `hgnull skin set background "#08201f"` changes
+only the background; `hgnull skin use <name>` / `hgnull skin list` switch and
 enumerate.
 
 ## Pitfalls

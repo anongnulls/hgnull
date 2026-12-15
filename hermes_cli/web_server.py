@@ -334,21 +334,14 @@ def _has_valid_session_token(request: Request) -> bool:
     return bool(cookie_token) and matches_loopback_session_token(cookie_token, _SESSION_TOKEN, state)
 
 
-# Routes that may also authenticate via ``?token=`` for Electron's remote
-# "open externally" download link. Browser pages use path-bound file tickets
-# instead (``web_server_file_tickets``), so the session token never lands in
-# their download history or a copyable media URL. The OAuth gate still requires
-# its session cookie; query credentials are only accepted by the loopback gate.
-_QUERY_TOKEN_API_PATHS: frozenset[str] = frozenset({"/api/files/download"})
+# Browser file downloads authenticate via single-use path-bound file tickets
+# (``web_server_file_tickets``) or the HttpOnly session cookie; persistent
+# ``_SESSION_TOKEN`` is never accepted in ``?token=`` URL query strings.
+_QUERY_TOKEN_API_PATHS: frozenset[str] = frozenset()
 
 
 def _has_valid_query_token(request: Request, path: str) -> bool:
-    if _file_tickets.redeem(request):
-        return True
-    if path not in _QUERY_TOKEN_API_PATHS:
-        return False
-    from hermes_cli.web_server_boundary import matches_loopback_session_token
-    return matches_loopback_session_token(request.query_params.get("token", ""), _SESSION_TOKEN, request.app.state)
+    return bool(_file_tickets.redeem(request))
 
 
 def _require_token(request: Request) -> None:
@@ -1030,7 +1023,7 @@ def _no_auth_provider_message(host: str) -> str:
         fix_hint = ""
 
     oauth_hint = (
-        "  • OAuth: run `hermes webapp register` (Nous Portal) or "
+        "  • OAuth: run `hermes webapp register` (Custom Portal) or "
         "install a DashboardAuthProvider plugin.\n"
         if own_url is not None
         else "  • OAuth: set dashboard.oauth.client_id / HGNULL_DASHBOARD_OAUTH_CLIENT_ID "

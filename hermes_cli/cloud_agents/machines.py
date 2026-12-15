@@ -269,7 +269,7 @@ def reconnect(account: Account, session: Session, machine_id: str, is_self: Self
         target = _require_connectable_target(entry, machine_id, is_self)
         if not _apply_reconnect(account, owner_id, entry, target, machine_id, is_self):
             if not accounts.is_held(account):
-                raise CloudAgentsError("Sign in to Nous Portal first.", 409, "portal_signin_required")
+                raise CloudAgentsError("Sign in to Custom Portal first.", 409, "portal_signin_required")
             raise CloudAgentsError("Your machine list just updated — try reconnecting again.", 409, "busy")
 
     return build(is_self)

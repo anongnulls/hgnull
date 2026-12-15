@@ -39,7 +39,7 @@ _FORBIDDEN = re.compile(r"guest|anonymous|user id|org id|nas_user|nas_organisati
 def _jwt(**claims) -> str:
     def seg(obj):
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
-    payload = {"sub": "nas_user:abc", "client_id": "nas-anonymous", "account_tier": "anonymous",
+    payload = {"sub": "nas_user:abc", "client_id": "test-anon-client", "account_tier": "anonymous",
                "scope": "inference:invoke", "exp": int(time.time()) + 10 ** 8, **claims}
     return f"{seg({'alg': 'RS256'})}.{seg(payload)}.sig"
 

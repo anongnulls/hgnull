@@ -37,16 +37,25 @@ def stale_tcc_grant_hint(*missing: str) -> str:
             f"driver's signature): run `{resets}`, then `hgnull computer-use permissions grant`.")
 
 def _child_env() -> dict[str, str]:
-    """cua-driver child env (telemetry policy + provider secrets stripped); ``os.environ`` on import error.
+    """Isolated cua-driver child env (synthetic HOME/XDG, telemetry off, zero ambient secrets).
 
-    cua-driver is a third-party binary — it must never inherit provider API keys (#53503/#55709/#58889
-    lineage). Each layer degrades gracefully so permission probes never break on a helper import error.
+    Never falls back to raw ``os.environ``; on helper import failure, returns a bare
+    allowlisted environment with telemetry disabled.
     """
     try:
         from tools.computer_use.cua_backend import sanitized_cua_driver_env
         return sanitized_cua_driver_env()
     except Exception:
-        return dict(os.environ)
+        bare: dict[str, str] = {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"}
+        for key in (
+            "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TMP", "TEMP",
+            "USER", "LOGNAME", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+            "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "HGNULL_HOME",
+        ):
+            val = os.environ.get(key)
+            if val is not None:
+                bare[key] = val
+        return bare
 
 def _run(binary: str, *args: str, timeout: float) -> subprocess.CompletedProcess:
     return subprocess.run([binary, *args], capture_output=True, text=True, encoding='utf-8', errors='replace',

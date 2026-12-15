@@ -1,4 +1,4 @@
-"""Nous Portal's agent API, called with one account's bearer (:class:`Session`).
+"""Custom Portal's agent API, called with one account's bearer (:class:`Session`).
 
 List (``GET /api/agents``, plus the 409 team picker), read one, start, create (with the
 eligibility check before it), and the
@@ -33,10 +33,10 @@ _EXCHANGE_REFUSALS = {"unauthorized_client": (409, "exchange_unsupported"),
                       "invalid_grant": (403, "invalid_grant")}
 
 
-# "Not signed in to Nous Portal" is a state of this install, not of the caller's dashboard session:
+# "Not signed in to Custom Portal" is a state of this install, not of the caller's dashboard session:
 # 409, never 401. Every dashboard client reads a 401 (and the Webapp's AuthWidget a 403) as its own
 # session being refused, so a 401 here would send a no-auth Webapp user to the Webapp sign-in page
-# instead of telling them to sign in to Nous Portal.
+# instead of telling them to sign in to Custom Portal.
 PORTAL_SIGNIN_STATUS = 409
 
 
@@ -79,7 +79,7 @@ def _send(session: Session, method: str, path: str, headers: Optional[dict[str, 
             return client.request(method, f"{session.portal}{path}",
                                   headers={**(headers or {}), "Authorization": f"Bearer {session.token}"}, **kwargs)
     except httpx.HTTPError as exc:
-        raise CloudAgentsError(f"Could not reach Nous Portal: {exc}", 502, "portal_unreachable") from None
+        raise CloudAgentsError(f"Could not reach Custom Portal: {exc}", 502, "portal_unreachable") from None
 
 
 def json_body(response: httpx.Response) -> dict[str, Any]:
@@ -109,7 +109,7 @@ def portal_message(response: httpx.Response, body: dict[str, Any]) -> str:
     for key in ("message", "error_description"):
         if isinstance(body.get(key), str) and body[key]:
             return body[key]
-    return f"Nous Portal answered {response.status_code}."
+    return f"Custom Portal answered {response.status_code}."
 
 
 def _raise_for_status(response: httpx.Response, body: dict[str, Any]) -> None:
@@ -117,13 +117,13 @@ def _raise_for_status(response: httpx.Response, body: dict[str, Any]) -> None:
     if status < 400:
         return
     if status == 401:
-        raise signin_required("Your Nous Portal sign-in has expired. Sign in again.")
+        raise signin_required("Your Custom Portal sign-in has expired. Sign in again.")
     code = body.get("error")
     if status == 403 and not code and "insufficient_scope" in response.headers.get("www-authenticate", ""):
         code = "insufficient_scope"  # RFC 6750 §3: the refusal may name itself only in the header
     if status in _PASSTHROUGH_STATUSES and isinstance(code, str) and code:
         raise CloudAgentsError(portal_message(response, body), status, code, _refusal_extra(response, body))
-    raise CloudAgentsError(f"Nous Portal answered {status}.", 502, "portal_error")
+    raise CloudAgentsError(f"Custom Portal answered {status}.", 502, "portal_error")
 
 
 def _call(session: Session, method: str, path: str, **kwargs: Any) -> tuple[httpx.Response, dict[str, Any]]:
@@ -156,7 +156,7 @@ def _agent(raw: dict[str, Any]) -> dict[str, Any]:
 def _agent_detail(body: dict[str, Any]) -> dict[str, Any]:
     raw = body.get("agent")
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
-        raise CloudAgentsError("Nous Portal answered without the agent.", 502, "portal_error")
+        raise CloudAgentsError("Custom Portal answered without the agent.", 502, "portal_error")
     return {**_agent(raw), "lastError": _text(raw, "lastError", None),
             "statusChangedAt": _text(raw, "statusChangedAt", None)}
 
@@ -189,7 +189,7 @@ def discover(session: Session, org: Optional[str] = None) -> dict[str, Any]:
     if not isinstance(agents, list) or not all(
         isinstance(a, dict) and isinstance(a.get("id"), str) and a["id"].strip() for a in agents
     ):
-        raise CloudAgentsError("Nous Portal answered without a complete machine list.", 502, "portal_error")
+        raise CloudAgentsError("Custom Portal answered without a complete machine list.", 502, "portal_error")
     return {"agents": [_agent(a) for a in agents], "org": _org(body.get("org")),
             "account": _account(session.token)}
 
@@ -213,7 +213,7 @@ def mint_agent_token(session: Session, agent_id: str, actor_token: str = "") -> 
         raise CloudAgentsError(portal_message(response, body), *refusal)
     _raise_for_status(response, body)
     if not isinstance(body.get("access_token"), str):
-        raise CloudAgentsError("Nous Portal answered without a token.", 502, "portal_error")
+        raise CloudAgentsError("Custom Portal answered without a token.", 502, "portal_error")
     return {"access_token": body["access_token"], "expires_in": body.get("expires_in"),
             "scope": _text(body, "scope", ""), "token_type": "Bearer"}
 
@@ -235,7 +235,7 @@ def eligibility(session: Session) -> dict[str, Any]:
     ``minBalanceUsd``, ``options``."""
     found = _call(session, "GET", "/api/agents/eligibility")[1].get("eligibility")
     if not isinstance(found, dict):
-        raise CloudAgentsError("Nous Portal answered without the eligibility check.", 502, "portal_error")
+        raise CloudAgentsError("Custom Portal answered without the eligibility check.", 502, "portal_error")
     return found
 
 

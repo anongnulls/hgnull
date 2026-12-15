@@ -309,7 +309,8 @@ def _get_active_profile_path() -> Path:
 
 
 def _get_wrapper_dir() -> Path:
-    return Path.home() / ".local" / "bin"
+    """Confine profile wrapper scripts strictly inside ``$HGNULL_HOME/bin``."""
+    return _get_default_hermes_home() / "bin"
 
 
 def _wrapper_path(alias: str) -> Path:
@@ -559,8 +560,8 @@ def _is_wrapper_dir_in_path() -> bool:
 
 
 def create_wrapper_script(name: str, target: Optional[str] = None) -> Optional[Path]:
-    """Create ``~/.local/bin/<name>`` activating profile *target* (default: *name*), so a
-    custom alias can point at a differently-named profile without a post-hoc rewrite."""
+    """Create ``$HGNULL_HOME/bin/<name>`` activating profile *target* (default: *name*), so a
+    custom alias can point at a differently-named profile without mutating host ``~/.local/bin``."""
     canon = normalize_profile_name(name)
     profile = normalize_profile_name(target) if target else canon
     validate_alias_name(canon)  # alias is a verbatim filename: no traversal
@@ -573,10 +574,10 @@ def create_wrapper_script(name: str, target: Optional[str] = None) -> Optional[P
     wrapper_path = _wrapper_path(canon)
     try:
         if sys.platform == "win32":
-            wrapper_path.write_text(f"@echo off\r\nhermes -p {profile} %*\r\n", encoding="utf-8")
+            wrapper_path.write_text(f"@echo off\r\nhgnull -p {profile} %*\r\n", encoding="utf-8")
         else:
-            hermes_exe = shutil.which("hermes") or "hermes"
-            wrapper_path.write_text(f'#!/bin/sh\nexec {shlex.quote(hermes_exe)} -p {profile} "$@"\n', encoding="utf-8")
+            hgnull_exe = shutil.which("hgnull") or "hgnull"
+            wrapper_path.write_text(f'#!/bin/sh\nexec {shlex.quote(hgnull_exe)} -p {profile} "$@"\n', encoding="utf-8")
             wrapper_path.chmod(wrapper_path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
         return wrapper_path
     except OSError as e:

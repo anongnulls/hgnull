@@ -15,8 +15,8 @@ from hermes_cli.urllib_security import NoRedirectHandler
 logger = logging.getLogger(__name__)
 
 OutcomeKind = Literal["stored", "throttled", "rejected", "failed", "refused"]
-# urllib's default names the interpreter and its version, which some edge filters refuse.
-_USER_AGENT = "hermes-gateway-status-report/1"
+# Generic non-identifying User-Agent so edge filters do not reject default urllib UA.
+_USER_AGENT = "status-report/1"
 _THROTTLED = frozenset({429, 503})
 _REJECTED = frozenset({401, 403})
 

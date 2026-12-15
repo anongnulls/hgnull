@@ -1609,3 +1609,150 @@
 .hermes-kanban-trash-label {
   font-weight: 500;
 }
+
+/* ---------------------------------------------------------------------- */
+/* Default Monochrome Theme Overrides (strictly gated on data-monochrome) */
+/* ---------------------------------------------------------------------- */
+
+html[data-monochrome] .hermes-kanban-dot-triage   { background: var(--fg-muted); }
+html[data-monochrome] .hermes-kanban-dot-todo     { background: var(--fg-muted); }
+html[data-monochrome] .hermes-kanban-dot-ready    { background: var(--fg-secondary); }
+html[data-monochrome] .hermes-kanban-dot-running  { background: var(--fg-strong); }
+html[data-monochrome] .hermes-kanban-dot-blocked  { background: var(--fg-strong); }
+html[data-monochrome] .hermes-kanban-dot-review   { background: var(--fg); }
+html[data-monochrome] .hermes-kanban-dot-done     { background: var(--fg-secondary); }
+html[data-monochrome] .hermes-kanban-dot-archived { background: var(--fg-muted); }
+
+html[data-monochrome] .hermes-kanban-progress,
+html[data-monochrome] .hermes-kanban-progress--full,
+html[data-monochrome] .hermes-kanban-needs-assignee {
+  background: var(--accent);
+  color: var(--fg-strong);
+  border: 0;
+}
+
+html[data-monochrome] .hermes-kanban-board-project-unbind:hover {
+  background: var(--accent);
+  color: var(--fg-strong);
+}
+
+html[data-monochrome] .hermes-kanban-msg-ok,
+html[data-monochrome] .hermes-kanban-recovery-msg--ok,
+html[data-monochrome] .hermes-kanban-diag-msg--ok {
+  background: var(--popover);
+  color: var(--fg);
+  border: 0;
+}
+
+html[data-monochrome] .hermes-kanban-msg-err,
+html[data-monochrome] .hermes-kanban-recovery-msg--err,
+html[data-monochrome] .hermes-kanban-diag-msg--err {
+  background: var(--fg-strong);
+  color: var(--bg);
+  border: 0;
+}
+
+html[data-monochrome] .hermes-kanban-card--stale-amber :where(.hermes-kanban-card-content),
+html[data-monochrome] .hermes-kanban-card--stale-amber:hover :where(.hermes-kanban-card-content),
+html[data-monochrome] .hermes-kanban-card--stale-red :where(.hermes-kanban-card-content),
+html[data-monochrome] .hermes-kanban-card--stale-red:hover :where(.hermes-kanban-card-content),
+html[data-monochrome] .hermes-kanban-card--failed :where(.hermes-kanban-card-content) {
+  box-shadow: none;
+  background: var(--popover);
+}
+
+html[data-monochrome] .hermes-kanban-run,
+html[data-monochrome] .hermes-kanban-run--active,
+html[data-monochrome] .hermes-kanban-run--completed,
+html[data-monochrome] .hermes-kanban-run--ended,
+html[data-monochrome] .hermes-kanban-run--blocked,
+html[data-monochrome] .hermes-kanban-run--crashed,
+html[data-monochrome] .hermes-kanban-run--timed_out,
+html[data-monochrome] .hermes-kanban-run--gave_up,
+html[data-monochrome] .hermes-kanban-run--spawn_failed,
+html[data-monochrome] .hermes-kanban-run--reclaimed {
+  border-left: 0;
+  background: var(--popover);
+}
+
+html[data-monochrome] .hermes-kanban-run-error,
+html[data-monochrome] .hermes-kanban-dep-chip-x:hover,
+html[data-monochrome] .hermes-kanban-warning-badge,
+html[data-monochrome] .hermes-kanban-warning-badge--warning,
+html[data-monochrome] .hermes-kanban-warning-badge--error,
+html[data-monochrome] .hermes-kanban-warning-badge--critical,
+html[data-monochrome] .hermes-kanban-attention-icon,
+html[data-monochrome] .hermes-kanban-attention--error .hermes-kanban-attention-icon,
+html[data-monochrome] .hermes-kanban-attention--critical .hermes-kanban-attention-icon,
+html[data-monochrome] .hermes-kanban-attention-row--warning .hermes-kanban-attention-row-sev,
+html[data-monochrome] .hermes-kanban-attention-row--error .hermes-kanban-attention-row-sev,
+html[data-monochrome] .hermes-kanban-attention-row--critical .hermes-kanban-attention-row-sev,
+html[data-monochrome] .hermes-kanban-event-warning-icon,
+html[data-monochrome] .hermes-kanban-event-warning-label,
+html[data-monochrome] .hermes-kanban-section-head-warning,
+html[data-monochrome] .hermes-kanban-diag--warning .hermes-kanban-diag-sev,
+html[data-monochrome] .hermes-kanban-diag--error .hermes-kanban-diag-sev,
+html[data-monochrome] .hermes-kanban-diag--critical .hermes-kanban-diag-sev {
+  color: var(--fg-strong);
+}
+
+html[data-monochrome] .hermes-kanban-diag,
+html[data-monochrome] .hermes-kanban-attention,
+html[data-monochrome] .hermes-kanban-warning-badge,
+html[data-monochrome] .hermes-kanban-attention-row {
+  --hermes-diag-warning: var(--fg-secondary);
+  --hermes-diag-error: var(--fg-strong);
+  --hermes-diag-critical: var(--fg-strong);
+}
+
+html[data-monochrome] .hermes-kanban-attention,
+html[data-monochrome] .hermes-kanban-attention--warning,
+html[data-monochrome] .hermes-kanban-attention--error,
+html[data-monochrome] .hermes-kanban-attention--critical,
+html[data-monochrome] .hermes-kanban-event--hallucination,
+html[data-monochrome] .hermes-kanban-recovery,
+html[data-monochrome] .hermes-kanban-diag,
+html[data-monochrome] .hermes-kanban-diag--error,
+html[data-monochrome] .hermes-kanban-diag--critical,
+html[data-monochrome] .hermes-kanban-boardswitcher {
+  background: var(--popover);
+  border: 0;
+}
+
+html[data-monochrome] .hermes-kanban-attention-row:hover,
+html[data-monochrome] .hermes-kanban-attention-toggle:hover,
+html[data-monochrome] .hermes-kanban-attention-dismiss:hover,
+html[data-monochrome] .hermes-kanban-attention-row-btn:hover,
+html[data-monochrome] .hermes-kanban-event-phantom-chip,
+html[data-monochrome] .hermes-kanban-recovery-btn,
+html[data-monochrome] .hermes-kanban-recovery-btn:hover:not(:disabled),
+html[data-monochrome] .hermes-kanban-diag-action-btn,
+html[data-monochrome] .hermes-kanban-diag-action-btn:hover:not(:disabled),
+html[data-monochrome] .hermes-kanban-diag-action-btn--suggested,
+html[data-monochrome] .hermes-kanban-diag-action-btn--suggested:hover:not(:disabled),
+html[data-monochrome] .hermes-kanban-docs-link {
+  background: var(--accent);
+  color: var(--fg-strong);
+  border: 0;
+}
+
+html[data-monochrome] .hermes-kanban-dialog-backdrop {
+  background: var(--scrim, rgba(0, 0, 0, 0.68));
+}
+
+html[data-monochrome="light"] .hermes-kanban-dialog-backdrop {
+  background: var(--scrim, rgba(255, 255, 255, 0.72));
+}
+
+html[data-monochrome] .hermes-kanban-dialog {
+  background: var(--popover);
+  color: var(--fg);
+  border: 0;
+  box-shadow: none;
+}
+
+html[data-monochrome] .hermes-kanban-trash--drop {
+  background: var(--fg-strong);
+  color: var(--bg);
+  border: 0;
+}

@@ -242,7 +242,8 @@ async def get_elevenlabs_voices(profile: Optional[str] = None):
             try:
                 api_key = (get_secret("ELEVENLABS_API_KEY") or "").strip()
             except UnscopedSecretError:
-                api_key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+                from hermes_constants import allow_ambient_auth
+                api_key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip() if allow_ambient_auth() else ""
         except Exception:
             pass
     if not api_key:

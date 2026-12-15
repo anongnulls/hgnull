@@ -1771,7 +1771,7 @@ def get_ancestor_display_prefix(holder: StoreHolder, session_id: str) -> list[di
 
 def get_conversation_root(holder: ReadHolder, session_id: str) -> str:
     """ROOT id of the lineage: the stable conversation id across compression segments and delegate
-    subagents (Nous Portal usage tagging). Unchanged when there is no recorded parent."""
+    subagents (Custom Portal usage tagging). Unchanged when there is no recorded parent."""
     from persistence.sqlite.conversation._store.sessions import _session_lineage_root_to_tip
     chain = _session_lineage_root_to_tip(holder, session_id)
     return chain[0] if chain and chain[0] else session_id

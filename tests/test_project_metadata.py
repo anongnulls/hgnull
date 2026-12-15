@@ -36,7 +36,8 @@ def test_wake_dependencies_and_runtime_gate_agree_on_supported_targets():
         assert Marker(gates["wake-openwakeword"]).evaluate(environment) is supported
         selected = {req.name for spec in optional["wake"]
                     if (req := Requirement(spec)).marker is None or req.marker.evaluate(environment)}
-        assert {"sherpa-onnx", "pvporcupine", "sentencepiece", "pypinyin"} <= selected
+        assert {"sherpa-onnx", "sentencepiece", "pypinyin"} <= selected
+        assert "pvporcupine" not in selected
         sherpa_deps = {req.name for spec in optional["wake-sherpa"]
                        if (req := Requirement(spec)).marker is None or req.marker.evaluate(environment)}
         assert {"sherpa-onnx", "sentencepiece", "pypinyin"} <= sherpa_deps

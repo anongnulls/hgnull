@@ -436,9 +436,8 @@ export function useInputHandlers(ctx: InputHandlerContext): InputHandlerResult {
   const pagerPageSize = Math.max(5, (terminal.stdout?.rows ?? 24) - 6)
   const scrollIdleTimer = useRef<null | ReturnType<typeof setTimeout>>(null)
 
-  // Wheel accel ported from claude-code: inter-event timing drives step size,
-  // direction flips reset. wheelStep (WHEEL_SCROLL_STEP) is the base; final
-  // rows = wheelStep × accelMult. State mutates in place across renders.
+  // Velocity-based wheel acceleration: inter-event timing scales step size and
+  // direction flips reset to baseline. State mutates in place across renders.
   const wheelAccelRef = useRef(initWheelAccelForHost())
 
   const precisionWheelRef = useRef(initPrecisionWheel())

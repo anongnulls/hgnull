@@ -25,7 +25,7 @@ class PromptCachePlan:
 def envelope_tool_part_cache_markers_supported(provider: str | None, base_url: str | None) -> bool:
     """Whether the envelope-layout route honors part-level markers on role:tool.
 
-    OpenRouter/Nous Portal relocate a part-level ``cache_control`` onto the ``tool_result``
+    OpenRouter/Custom Portal relocate a part-level ``cache_control`` onto the ``tool_result``
     block; LiteLLM-style proxies copy parts verbatim, so it lands at ``tool_result.content[0]``
     (non-retryable 400). There, role:tool carries no part markers and the budget reallocates.
     """
@@ -237,7 +237,7 @@ _CEILING_TIERS = ("5m", "1h")
 
 def _route_names(provider: str, base_url: str) -> list[str]:
     """Canonical provider names a route answers to: the configured name, then the provider whose
-    host serves ``base_url`` (a ``custom`` endpoint at the Nous Portal is the Nous route)."""
+    host serves ``base_url`` (a ``custom`` endpoint at the Custom Portal is the Nous route)."""
     from agent.model_metadata import _infer_provider_from_url
     from providers import get_provider_profile
 

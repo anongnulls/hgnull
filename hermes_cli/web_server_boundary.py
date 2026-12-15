@@ -365,10 +365,9 @@ def ws_host_origin_reason(ws, state) -> Optional[str]:
         parsed = urllib.parse.urlparse(origin)
     except ValueError:  # malformed authority, e.g. "http://[::1" — fail closed
         parsed = None
-    if parsed is not None and parsed.scheme not in {"http", "https"}:
-        return None
-    if parsed is None or not parsed.netloc or not _is_accepted_host(parsed.netloc, bound_host, trusted_public_hosts,
-                                                                             companion):
+    if parsed is None or parsed.scheme not in {"http", "https"} or not parsed.netloc or not _is_accepted_host(
+        parsed.netloc, bound_host, trusted_public_hosts, companion
+    ):
         return f"origin_mismatch origin={origin} bound={bound_host}"
     # _is_accepted_host drops the port: a page on ANOTHER loopback port is a different origin, the
     # same one CORS refuses — without this it opens /api/pty with a token it read off index.html.

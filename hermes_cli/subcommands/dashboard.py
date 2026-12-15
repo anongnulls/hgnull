@@ -18,11 +18,12 @@ from typing import Callable
 #: starts for itself) and in --help. The one place to change their wording; the docs and the dashboard's banner
 #: say the same.
 DASHBOARD_DEPRECATION = (
-    "`hgnull dashboard` is deprecated: the gateway's Webapp (`hgnull webapp`) and hgnull replace it. "
-    "See what a move would do with `hgnull gateway migrate --backends --apply --dry-run`.")
+    "`hgnull dashboard` starts the standalone local web dashboard; the gateway Webapp "
+    "(`hgnull webapp`) and native macOS app (`hgnull desktop`) are also available. "
+    "Preview gateway migration with `hgnull gateway migrate --backends --apply --dry-run`.")
 SERVE_DEPRECATION = (
-    "`hgnull serve` is deprecated as a way to host chats: the gateway is the supported backend for hgnull "
-    "Desktop, the Webapp and the mobile apps.")
+    "`hgnull serve` starts the headless local backend server used by the desktop app "
+    "and remote clients.")
 
 
 def print_deprecation_notice(*, headless: bool, isolated: bool) -> None:
@@ -32,7 +33,7 @@ def print_deprecation_notice(*, headless: bool, isolated: bool) -> None:
     with contextlib.suppress(Exception):
         is_desktop = bool(os.environ.get("HGNULL_DESKTOP"))
         if not isolated and not is_desktop and sys.stderr.isatty():
-            print(f"⚠ {SERVE_DEPRECATION if headless else DASHBOARD_DEPRECATION}", file=sys.stderr, flush=True)
+            print(f"! {SERVE_DEPRECATION if headless else DASHBOARD_DEPRECATION}", file=sys.stderr, flush=True)
 
 
 def _add_server_runtime_args(parser) -> None:
@@ -110,7 +111,7 @@ def build_dashboard_parser(
     subparsers, *, cmd_dashboard: Callable, cmd_dashboard_register: Callable) -> None:
     """Attach ``dashboard`` (browser UI) and ``serve`` (headless backend the desktop spawns)."""
     dashboard_parser = subparsers.add_parser(
-        "dashboard", help="Start the web UI dashboard (deprecated)",
+        "dashboard", help="Start the local web UI dashboard",
         description="Launch the hgnull web dashboard for managing config, API keys, and sessions",
         epilog=DASHBOARD_DEPRECATION,
     )

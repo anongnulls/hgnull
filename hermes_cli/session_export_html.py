@@ -30,18 +30,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             --bg-color: #FFFFFF;
             --text-color: #141414;
             --secondary-text: #525252;
+            --muted-text: #737373;
             --user-bg: #FFFFFF;
             --assistant-bg: #F5F5F5;
-            --border-color: rgba(0, 0, 0, 0.12);
             --accent-color: #000000;
             --accent-foreground: #FFFFFF;
             --code-bg: #F5F5F5;
             --code-text: #141414;
             --reasoning-bg: #F5F5F5;
-            --reasoning-border: rgba(0, 0, 0, 0.12);
             --tool-bg: #F5F5F5;
-            --tool-border: rgba(0, 0, 0, 0.12);
-            --sidebar-bg: #FFFFFF;
+            --pill-bg: rgba(0, 0, 0, 0.07);
+            --sidebar-bg: #F5F5F5;
             --sidebar-width: 320px;
         }}
 
@@ -50,18 +49,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 --bg-color: #000000;
                 --text-color: #EBEBEB;
                 --secondary-text: #B0B0B0;
+                --muted-text: #787878;
                 --user-bg: #000000;
                 --assistant-bg: #0D0D0D;
-                --border-color: rgba(255, 255, 255, 0.14);
                 --accent-color: #FFFFFF;
                 --accent-foreground: #000000;
                 --code-bg: #0D0D0D;
                 --code-text: #EBEBEB;
                 --reasoning-bg: #0D0D0D;
-                --reasoning-border: rgba(255, 255, 255, 0.14);
                 --tool-bg: #0D0D0D;
-                --tool-border: rgba(255, 255, 255, 0.14);
-                --sidebar-bg: #000000;
+                --pill-bg: rgba(255, 255, 255, 0.10);
+                --sidebar-bg: #0D0D0D;
             }}
         }}
 
@@ -89,7 +87,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .sidebar {{
             width: var(--sidebar-width);
             background-color: var(--sidebar-bg);
-            border-right: 1px solid var(--border-color);
             display: flex;
             flex-direction: column;
             position: fixed;
@@ -111,18 +108,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }}
 
         .sidebar-header {{
-            padding: 1.5rem;
-            border-bottom: 1px solid var(--border-color);
+            padding: 1.5rem 1.5rem 1rem 1.5rem;
         }}
 
-        .sidebar-brand {{
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
+        .sidebar-title {{
             font-weight: 700;
-            font-size: 1.25rem;
+            font-size: 1rem;
             color: var(--accent-color);
-            margin-bottom: 1rem;
+            margin-bottom: 0.75rem;
         }}
 
         .search-container {{
@@ -132,8 +125,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .search-container input {{
             width: 100%;
             padding: 0.5rem 1rem 0.5rem 2.25rem;
-            border-radius: 0.5rem;
-            border: 1px solid var(--border-color);
+            border-radius: 0.375rem;
+            border: 0;
             background-color: var(--bg-color);
             color: var(--text-color);
             font-size: 0.875rem;
@@ -157,29 +150,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .session-item {{
             display: block;
             padding: 0.75rem 1rem;
-            border-radius: 0.5rem;
+            border-radius: 0.375rem;
             margin-bottom: 0.5rem;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: background-color 0.2s ease;
             text-decoration: none;
             color: inherit;
-            border: 1px solid transparent;
         }}
 
         .session-item:hover {{
-            background-color: rgba(0, 0, 0, 0.05);
-        }}
-
-        @media (prefers-color-scheme: dark) {{
-            .session-item:hover {{
-                background-color: rgba(255, 255, 255, 0.05);
-            }}
+            background-color: var(--pill-bg);
         }}
 
         .session-item.active {{
             background-color: var(--accent-color);
             color: var(--accent-foreground);
-            border-color: var(--accent-color);
+        }}
+
+        .session-item.active .session-item-meta {{
+            color: var(--accent-foreground);
+            opacity: 0.8;
         }}
 
         .session-item-title {{
@@ -253,9 +243,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         /* Messages */
         .message {{
             margin-bottom: 1.5rem;
-            border-radius: 0;
+            border-radius: 0.375rem;
             background-color: var(--user-bg);
-            border: 1px solid var(--border-color);
             overflow: hidden;
         }}
 
@@ -265,18 +254,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         .message-assistant {{
             background-color: var(--assistant-bg);
-            border-left: 3px solid var(--accent-color);
         }}
 
         .message-system {{
-            background-color: var(--bg-color);
-            border-left: 3px solid var(--secondary-text);
+            background-color: var(--assistant-bg);
             opacity: 0.9;
         }}
 
         .message-tool {{
             background-color: var(--tool-bg);
-            border-style: dotted;
         }}
 
         .message-header {{
@@ -326,8 +312,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .message-body {{
             display: none;
             padding: 0 1.5rem 1.5rem 1.5rem;
-            border-top: 1px solid var(--border-color);
-            padding-top: 1.5rem;
+            padding-top: 0.75rem;
         }}
 
         .message.active .message-body {{
@@ -353,8 +338,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             background-color: var(--code-bg);
             color: var(--code-text);
             padding: 1.25rem;
-            border: 1px solid var(--border-color);
-            border-radius: 0;
+            border-radius: 0.375rem;
             overflow-x: auto;
             margin: 1.25rem 0;
             font-size: 0.9rem;
@@ -371,9 +355,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         /* Tool Calls */
         .tool-call {{
             margin: 1rem 0;
-            border-radius: 0.5rem;
+            border-radius: 0.375rem;
             overflow: hidden;
-            border: 1px solid var(--tool-border);
             background-color: var(--tool-bg);
         }}
 
@@ -413,8 +396,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         /* Reasoning */
         .reasoning {{
             margin-top: 1.5rem;
-            border-radius: 0.75rem;
-            border: 1px solid var(--reasoning-border);
+            border-radius: 0.375rem;
             background-color: var(--reasoning-bg);
             overflow: hidden;
         }}
@@ -448,8 +430,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             padding: 0 1rem 1rem 1rem;
             font-size: 0.925rem;
             color: var(--secondary-text);
-            border-top: 1px solid var(--reasoning-border);
-            padding-top: 1rem;
+            padding-top: 0.5rem;
         }}
 
         .reasoning.active .reasoning-content {{
@@ -459,9 +440,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         /* System Prompt Section */
         .system-prompt-section {{
             margin-top: 2rem;
-            border-radius: 0.75rem;
-            border: 1px solid var(--border-color);
-            background-color: var(--user-bg);
+            border-radius: 0.375rem;
+            background-color: var(--assistant-bg);
             overflow: hidden;
             text-align: left;
             max-width: 800px;
@@ -497,8 +477,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             display: none;
             padding: 0 1.25rem 1.25rem 1.25rem;
             font-size: 0.9rem;
-            border-top: 1px solid var(--border-color);
-            padding-top: 1rem;
+            padding-top: 0.5rem;
         }}
 
         .system-prompt-section.active .system-prompt-content {{
@@ -508,10 +487,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         footer {{
             margin-top: 5rem;
             padding-top: 2rem;
-            border-top: 1px solid var(--border-color);
             text-align: center;
             font-size: 0.875rem;
-            color: var(--secondary-text);
+            color: var(--muted-text);
         }}
 
         /* Animation */
@@ -536,7 +514,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             {sessions_html}
             
             <footer>
-                Exported by hgnull • Generated on {generated_at}
+                Session export • {generated_at}
             </footer>
         </div>
     </div>
@@ -724,9 +702,7 @@ def _sidebar_html(sessions: list[dict[str, Any]]) -> str:
     return f"""
         <aside class="sidebar">
             <div class="sidebar-header">
-                <div class="sidebar-brand">
-                    {ICON_HERMES} hgnull sessions
-                </div>
+                <div class="sidebar-title">Sessions</div>
                 <div class="search-container">
                     {ICON_SEARCH}
                     <input type="text" id="session-search" placeholder="Search sessions...">
@@ -749,7 +725,7 @@ def _session_view_html(s: dict[str, Any], is_multi: bool) -> str:
     return f"""
         <div class="{"session-view" if is_multi else "session-view active"}" id="view-{escaped_sid}">
             <header class="fade-in">
-                <h1>{_escape_html(s.get("title") or "hgnull session")}</h1>
+                <h1>{_escape_html(s.get("title") or "Session")}</h1>
                 <div class="meta">
                     <div class="meta-item"><strong>ID:</strong> {escaped_sid}</div>
                     <div class="meta-item"><strong>Model:</strong> {_escape_html(s.get("model") or "Unknown")}</div>
@@ -764,12 +740,28 @@ def _session_view_html(s: dict[str, Any], is_multi: bool) -> str:
         """
 
 
+_EMPTY_EXPORT_HTML = (
+    '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+    '<meta name="color-scheme" content="dark light">'
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+    '<title>Session export</title>'
+    '<style>'
+    ':root{--bg:#FFFFFF;--fg:#141414;--peak:#000000}'
+    '@media(prefers-color-scheme:dark){:root{--bg:#000000;--fg:#EBEBEB;--peak:#FFFFFF}}'
+    'html,body{margin:0;padding:3rem 2rem;background:var(--bg);color:var(--fg);'
+    'font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}'
+    'h1{font-size:1.25rem;font-weight:600;color:var(--peak)}'
+    '</style></head><body><h1>No sessions to export.</h1></body></html>'
+)
+
+
 def generate_multi_session_html_export(sessions: list[dict[str, Any]]) -> str:
     if not sessions:
-        return "<html><body><h1>No sessions to export.</h1></body></html>"
+        return _EMPTY_EXPORT_HTML
     is_multi = len(sessions) > 1
     return HTML_TEMPLATE.format(
-        page_title="hgnull session export" if is_multi else _escape_html(sessions[0].get("title") or "hgnull session"),
+        page_title="Session export" if is_multi else _escape_html(sessions[0].get("title") or "Session"),
         sidebar_html=_sidebar_html(sessions) if is_multi else "",
         sessions_html="\n".join(_session_view_html(s, is_multi) for s in sessions),
         main_margin="var(--sidebar-width)" if is_multi else "0",

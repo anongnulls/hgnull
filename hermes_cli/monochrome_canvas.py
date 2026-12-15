@@ -390,11 +390,53 @@ def _rewrite_sgr_params(params: str, pal: CanvasPalette, bg_ansi: str, fg_ansi: 
     return result
 
 
+_MONO_EMOJI_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("\u2705", "✓"),
+    ("\u274c", "×"),
+    ("\u274e", "×"),
+    ("\u26a0\ufe0f", "!"),
+    ("\u26a0", "!"),
+    ("\u2139\ufe0f", "i"),
+    ("\u2139", "i"),
+    ("\u2757", "!"),
+    ("\u2755", "!"),
+    ("\u2753", "?"),
+    ("\u2754", "?"),
+    ("\u26a1\ufe0f", "!"),
+    ("\u26a1", "!"),
+    ("\u23f3", "..."),
+    ("\u231b", "..."),
+    ("\u2728", "*"),
+    ("\u2b50", "*"),
+    ("\U0001f7e2", "●"),
+    ("\U0001f7e1", "◐"),
+    ("\U0001f7e0", "◐"),
+    ("\U0001f534", "!"),
+    ("\U0001f535", "●"),
+    ("\u26aa", "◌"),
+    ("\u26ab", "●"),
+)
+_MONO_KEEP_GLYPHS = frozenset("✓✔✗✘✕✖×●◐◌○◉▸▾◂▴•─│▎▌")
+_CHROMATIC_EMOJI_RE = re.compile(
+    r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]\ufe0f?|\ufe0f"
+)
+
+
 def sanitize_monochrome_symbols(text: str) -> str:
-    """Replace chromatic warning glyphs with plain monochrome ASCII."""
-    if not text or "\u26a0" not in text:
+    """Replace chromatic Unicode emoji glyphs with plain monochrome symbols."""
+    if not text:
         return text
-    return text.replace("\u26a0\ufe0f", "!").replace("\u26a0", "!")
+    out = text
+    for emoji, replacement in _MONO_EMOJI_REPLACEMENTS:
+        if emoji in out:
+            out = out.replace(emoji, replacement)
+    if "\ufe0f" in out or _CHROMATIC_EMOJI_RE.search(out):
+        def _repl(match: re.Match[str]) -> str:
+            base = match.group(0).replace("\ufe0f", "")
+            return base if base in _MONO_KEEP_GLYPHS else ""
+
+        out = _CHROMATIC_EMOJI_RE.sub(_repl, out)
+    return out
 
 
 def paint_canvas_line(

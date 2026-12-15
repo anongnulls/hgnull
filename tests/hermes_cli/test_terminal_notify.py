@@ -37,7 +37,7 @@ def test_osc9_body_emitted_and_sanitized_only_when_flag_on(monkeypatch):
 def test_program_status_uses_st_and_encodes_safe_message():
     # Controls (C0, DEL, C1) collapse to one space: the spec drops a whole report whose msg holds one.
     seq = terminal_notify.program_status_sequence("blocked", kind="permission", message="Allow\ncommand?\x85 x")
-    assert seq == "\x1b]7501;state=blocked:app=hermes:kind=permission:msg=QWxsb3cgY29tbWFuZD8geA==\x1b\\"
+    assert seq == "\x1b]7501;state=blocked:app=hgnull:kind=permission:msg=QWxsb3cgY29tbWFuZD8geA==\x1b\\"
 
 
 def test_program_status_rejects_invalid_state_and_drops_a_stray_kind():
@@ -45,9 +45,9 @@ def test_program_status_rejects_invalid_state_and_drops_a_stray_kind():
         terminal_notify.program_status_sequence("clear")
     # Same as the TUI encoder: a kind outside `blocked`, or an unknown one, is left out.
     assert terminal_notify.program_status_sequence("working", kind="permission") == (
-        "\x1b]7501;state=working:app=hermes\x1b\\")
+        "\x1b]7501;state=working:app=hgnull\x1b\\")
     assert terminal_notify.program_status_sequence("blocked", kind="bogus") == (
-        "\x1b]7501;state=blocked:app=hermes\x1b\\")
+        "\x1b]7501;state=blocked:app=hgnull\x1b\\")
 
 
 def test_turn_outcome_matches_the_tui():
@@ -74,7 +74,7 @@ def test_program_status_follows_the_screen_through_one_owner(monkeypatch):
     cli.program_status_enabled, cli._agent_running = True, True
 
     def states():
-        out = [s.split(";", 1)[1].removesuffix("\x1b\\").split(":msg=")[0].replace(":app=hermes", "") for s in written]
+        out = [s.split(";", 1)[1].removesuffix("\x1b\\").split(":msg=")[0].replace(":app=hgnull", "") for s in written]
         written.clear()
         return out
 

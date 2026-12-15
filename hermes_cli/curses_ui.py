@@ -1,7 +1,11 @@
 """Curses checklist / radiolist / single-select menus with keyboard navigation and fuzzy ``/``
 search, plus a numbered text fallback for terminals without curses."""
+import os
 import re
+import select
+import shutil
 import sys
+from collections import deque
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from enum import Enum
@@ -113,20 +117,35 @@ def radio_item_plain(item: RadioItem) -> str:
     return item if isinstance(item, str) else "".join(text for text, _style in item)
 
 
+_MONO_RENDER_ACTIVE: ContextVar[bool] = ContextVar("hgnull_curses_mono_render", default=False)
+
+
+def _use_curses_colors(curses) -> bool:
+    """True when ncurses color pairs should be queried (disabled in truecolor monochrome mode)."""
+    if _MONO_RENDER_ACTIVE.get():
+        return False
+    try:
+        return bool(curses.has_colors())
+    except curses.error:
+        return False
+
+
 def _curses_style_attr(curses, style: Optional[str], *, is_cursor: bool):
     """Map a segment style to a curses attribute."""
-    has_colors = curses.has_colors()
+    has_colors = _use_curses_colors(curses)
     if is_cursor:
         return curses.A_BOLD | (curses.color_pair(1) if has_colors else 0)
-    if style == "yellow" and has_colors:
-        return curses.color_pair(2)
-    if style == "green" and has_colors:
-        return curses.color_pair(1)
-    if style == "red" and has_colors:
-        try:
-            return curses.color_pair(4)
-        except curses.error:
-            return curses.A_BOLD
+    if style == "yellow":
+        return curses.color_pair(2) if has_colors else curses.A_BOLD
+    if style == "green":
+        return curses.color_pair(1) if has_colors else curses.A_BOLD
+    if style == "red":
+        if has_colors:
+            try:
+                return curses.color_pair(4)
+            except curses.error:
+                return curses.A_BOLD
+        return curses.A_BOLD
     if style != "dim":
         return curses.A_NORMAL
     attr = curses.A_DIM
@@ -148,9 +167,9 @@ def _addnstr(stdscr, y: int, x: int, text: str, n: int, attr) -> None:
 
 
 def _draw_title_and_hint(stdscr, title: str, hint: str, max_x: int, *, hint_row: int = 1) -> None:
-    """Bold/yellow menu title on row 0, dim key hint on ``hint_row``."""
+    """Bold/peak menu title on row 0, dim key hint on ``hint_row``."""
     import curses
-    hattr = curses.A_BOLD | (curses.color_pair(2) if curses.has_colors() else 0)
+    hattr = curses.A_BOLD | (curses.color_pair(2) if _use_curses_colors(curses) else 0)
     _addnstr(stdscr, 0, 0, title, max_x - 1, hattr)
     _addnstr(stdscr, hint_row, 0, hint, max_x - 1, curses.A_DIM)
 
@@ -168,9 +187,9 @@ def _draw_segments(stdscr, y: int, x: int, segments, max_x: int) -> None:
 
 
 def _draw_description_line(stdscr, y: int, text: str, max_x: int) -> None:
-    """Draw a description line, highlighting ★ in yellow and ``[||||    ]`` gauges by how much is used."""
+    """Draw a description line, highlighting ★ and ``[||||    ]`` gauges."""
     import curses
-    star_attr = curses.color_pair(2) if curses.has_colors() else curses.A_NORMAL
+    star_attr = curses.color_pair(2) if _use_curses_colors(curses) else curses.A_BOLD
     segments = []
     for i, part in enumerate(text.split("★")):
         if i:
@@ -400,7 +419,10 @@ def _decode_escape_sequence(stdscr) -> str:
     if nxt == -1:
         return NAV_CANCEL  # genuine lone ESC
     if nxt == 27:  # two quick Esc presses: this one cancels, the second is its own keypress
-        curses.ungetch(27)
+        if hasattr(stdscr, "ungetch"):
+            stdscr.ungetch(27)
+        else:
+            curses.ungetch(27)
         return NAV_CANCEL
     if nxt not in (ord("["), ord("O")):  # not a CSI / SS3 introducer — swallow
         return NAV_NONE
@@ -465,6 +487,8 @@ _RESOLVING = frozenset({NAV_SELECT, NAV_TOGGLE, NAV_CANCEL, NAV_INTERRUPT, NAV_B
 
 
 def _init_colors(curses, extra_color_pairs: bool) -> None:
+    if _MONO_RENDER_ACTIVE.get():
+        return
     curses.curs_set(0)
     if curses.has_colors():
         curses.start_color()
@@ -477,6 +501,146 @@ def _init_colors(curses, extra_color_pairs: bool) -> None:
             pass  # a terminal with few colour pairs keeps the menu; red gauges just render plain
         if extra_color_pairs:
             curses.init_pair(3, 8 if curses.COLORS > 8 else curses.COLOR_WHITE, -1)
+
+
+def _should_use_monochrome_menu(curses_mod) -> bool:
+    """Use 24-bit truecolor monochrome alt-screen renderer on real POSIX TTYs in default skin."""
+    if os.name == "nt" or getattr(curses_mod, "__file__", None) is None:
+        return False
+    try:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return False
+    except Exception:
+        return False
+    try:
+        from hermes_cli.skin_engine import is_monochrome_skin
+        return bool(is_monochrome_skin())
+    except Exception:
+        return True
+
+
+class _MonoScreen:
+    """Pure 24-bit truecolor monochrome alt-screen backing ``_run_curses_menu``."""
+
+    def __init__(self, curses_mod) -> None:
+        from hermes_cli.monochrome_canvas import get_canvas_palette
+        self._curses = curses_mod
+        self._pal = get_canvas_palette()
+        self._rows: dict[int, list[tuple[int, str, int]]] = {}
+        self._timeout_ms: int = -1
+        self._buf: deque[int] = deque()
+        self._stdin_fd = sys.stdin.fileno()
+        self._stdout_fd = sys.stdout.fileno()
+
+    def clear(self) -> None:
+        self._rows.clear()
+
+    def getmaxyx(self) -> tuple[int, int]:
+        size = shutil.get_terminal_size(fallback=(80, 24))
+        return max(4, size.lines), max(20, size.columns)
+
+    def addnstr(self, y: int, x: int, text: str, n: int, attr: int = 0) -> None:
+        if n <= 0 or y < 0 or x < 0:
+            return
+        from hermes_cli.monochrome_canvas import sanitize_monochrome_symbols
+        clean = sanitize_monochrome_symbols(text)[:n]
+        if not clean:
+            return
+        self._rows.setdefault(y, []).append((x, clean, int(attr)))
+
+    def timeout(self, ms: int) -> None:
+        self._timeout_ms = ms
+
+    def ungetch(self, ch: int) -> None:
+        self._buf.appendleft(ch)
+
+    def _sgr_for_attr(self, attr: int) -> str:
+        from hermes_cli.monochrome_canvas import _rgb_sgr
+        bg = _rgb_sgr(48, self._pal.bg)
+        if attr & self._curses.A_DIM:
+            return f"\x1b[22m{bg}{_rgb_sgr(38, self._pal.fg_muted)}"
+        if attr & self._curses.A_BOLD:
+            return f"\x1b[1m{bg}{_rgb_sgr(38, self._pal.peak)}"
+        return f"\x1b[22m{bg}{_rgb_sgr(38, self._pal.fg)}"
+
+    def refresh(self) -> None:
+        from hermes_cli.monochrome_canvas import _rgb_sgr
+        max_y, max_x = self.getmaxyx()
+        bg_sgr = _rgb_sgr(48, self._pal.bg)
+        fg_sgr = _rgb_sgr(38, self._pal.fg)
+        base = f"\x1b[22m{bg_sgr}{fg_sgr}"
+        chunks: list[str] = ["\x1b[H", base]
+        for row in range(max_y):
+            segs = sorted(self._rows.get(row, ()), key=lambda item: item[0])
+            line_parts: list[str] = [f"\x1b[{row + 1};1H", base]
+            col = 0
+            for x, text, attr in segs:
+                if x >= max_x:
+                    break
+                if x > col:
+                    line_parts.append(" " * (x - col))
+                    col = x
+                room = max_x - col
+                if room <= 0:
+                    break
+                piece = text[:room]
+                line_parts.append(self._sgr_for_attr(attr))
+                line_parts.append(piece)
+                line_parts.append(base)
+                col += len(piece)
+            if col < max_x:
+                line_parts.append(" " * (max_x - col))
+            chunks.append("".join(line_parts))
+        os.write(self._stdout_fd, "".join(chunks).encode("utf-8", errors="replace"))
+
+    def getch(self) -> int:
+        if self._buf:
+            return self._buf.popleft()
+        timeout = None if self._timeout_ms < 0 else max(0.0, self._timeout_ms / 1000.0)
+        try:
+            ready, _, _ = select.select([self._stdin_fd], [], [], timeout)
+        except (OSError, ValueError):
+            return -1
+        if not ready:
+            return -1
+        try:
+            data = os.read(self._stdin_fd, 64)
+        except OSError:
+            return -1
+        if not data:
+            return 4  # EOF -> Ctrl+D cancel
+        for byte in data:
+            self._buf.append(byte)
+        return self._buf.popleft() if self._buf else -1
+
+
+def _run_monochrome_menu(curses_mod, draw_fn) -> None:
+    """Run ``draw_fn`` inside an alt-screen truecolor monochrome canvas with OSC 10/11/12."""
+    import termios
+    import tty
+    from hermes_cli.monochrome_canvas import enter_canvas, exit_canvas
+
+    stdin_fd = sys.stdin.fileno()
+    stdout_fd = sys.stdout.fileno()
+    saved_termios = termios.tcgetattr(stdin_fd)
+    token = _MONO_RENDER_ACTIVE.set(True)
+    try:
+        os.write(stdout_fd, b"\x1b[?1049h\x1b[?25l")
+        enter_canvas(clear_screen=False)
+        tty.setraw(stdin_fd)
+        screen = _MonoScreen(curses_mod)
+        draw_fn(screen)
+    finally:
+        try:
+            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved_termios)
+        except Exception:
+            pass
+        exit_canvas()
+        try:
+            os.write(stdout_fd, b"\x1b[?25h\x1b[?1049l")
+        except OSError:
+            pass
+        _MONO_RENDER_ACTIVE.reset(token)
 
 
 def _route_key(curses, stdscr, key: int, search: _SearchState, use_search: bool):
@@ -608,7 +772,10 @@ def _run_curses_menu(
                     result_holder[0] = outcome
                     return
 
-        curses.wrapper(_draw)
+        if _should_use_monochrome_menu(curses):
+            _run_monochrome_menu(curses, _draw)
+        else:
+            curses.wrapper(_draw)
         flush_stdin()
         return result_holder[0] if result_holder[0] is not _KEEP else cancel_value
     except KeyboardInterrupt:
@@ -639,7 +806,7 @@ def curses_checklist(
         status_text = status_fn(chosen)
         if status_text:  # right-aligned on the bottom row
             sx = max(0, max_x - len(status_text) - 1)
-            sattr = curses.A_DIM | (curses.color_pair(3) if curses.has_colors() else 0)
+            sattr = curses.A_DIM | (curses.color_pair(3) if _use_curses_colors(curses) else 0)
             _addnstr(stdscr, max_y - 1, sx, status_text, max_x - sx - 1, sattr)
 
     def _on_action(action, cursor):

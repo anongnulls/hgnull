@@ -86,7 +86,7 @@ hermes webhook subscribe todoist-hermes \
   --deliver telegram --deliver-chat-id "12345"
 ```
 
-Full filter syntax: https://hermesagent.com/docs/user-guide/messaging/webhooks#payload-filters
+See `hgnull webhook --help` for payload filter options.
 
 ### List subscriptions
 ```bash

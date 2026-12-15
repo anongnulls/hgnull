@@ -39,7 +39,7 @@ LOGIN_NOT_ALLOWED = "Only an operator of this hgnull can sign it in."
 # the next message gets through.
 FREE_TIER_RATE_LIMIT_CARD = (
     "You've used up the free allowance for chatting without an account. "
-    "Sign in or sign up for Nous Portal to keep going, or connect a different provider.")
+    "Sign in or sign up for Custom Portal to keep going, or connect a different provider.")
 
 
 def free_tier_provider_door() -> str:

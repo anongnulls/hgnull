@@ -206,6 +206,7 @@ export default defineConfig({
     alias: {
       "@": path.resolve(configDir, "./src"),
       "@hermes/shared": path.resolve(configDir, "../apps/shared/src"),
+      gsap: path.resolve(configDir, "./src/lib/gsap-shim.ts"),
     },
     // When @nous-research/ui is symlinked via `file:../../design-language`,
     // Node's module resolution would pick up shared deps from

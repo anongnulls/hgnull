@@ -583,12 +583,12 @@ def _banner_left_lines(model: str, cwd: str, session_id, context_length, provide
         lines.append(f"[{accent}]MoA: {_short_label(model)}[/]{agg_str}{ctx_str}{nous_str}")
     elif not (model or "").strip() or (model or "").strip().lower() == "unknown":
         # Unconfigured install: the clearest place to say what is wrong and how to fix it.
-        lines.append(f"[bold #FFFFFF]no model configured[/] [dim {dim}]— run /model or hgnull setup[/]")
+        lines.append(f"[bold {accent}]no model configured[/] [dim {dim}]— run /model or hgnull setup[/]")
     else:
         model_short = model.split("/")[-1].removesuffix(".gguf")
         lines.append(f"[{accent}]{_short_label(model_short)}[/]{ctx_str}{nous_str}")
     if os.getenv("HGNULL_YOLO_MODE"):
-        lines.append(f"[bold #FFFFFF]! YOLO mode[/] [dim {dim}]— all approval prompts bypassed[/]")
+        lines.append(f"[bold {accent}]! YOLO mode[/] [dim {dim}]— all approval prompts bypassed[/]")
     lines.append(f"[dim {dim}]{cwd}[/]")
     if session_id:
         lines.append(f"[dim {_skin_color('session_border', '#787878')}]Session: {session_id}[/]")

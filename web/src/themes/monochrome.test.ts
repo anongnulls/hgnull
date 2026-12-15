@@ -46,6 +46,33 @@ it("keeps decorative strokes and opacity overrides scoped to monochrome", () => 
   expect(getComputedStyle(panel).backgroundColor).toBe("rgb(32, 32, 32)");
 });
 
+it("defines neutral series tokens and light white-compositing overrides strictly in monochrome", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "../index.css"), "utf8");
+  const sheet = document.createElement("style");
+  sheet.textContent = `
+    .bg-background\\/20, .bg-background\\/85, .bg-background-base\\/95 { background-color: rgb(32, 32, 32); }
+    ${css.replace(/^@import.*$/gm, "")}
+  `;
+  document.head.append(sheet);
+  document.body.innerHTML = `
+    <div class="bg-background/20"></div>
+    <div class="bg-background/85"></div>
+    <div class="bg-background-base/95"></div>
+  `;
+  const [b20, b85, base95] = document.body.children;
+  const root = document.documentElement;
+  root.dataset.monochrome = "dark";
+  expect(getComputedStyle(root).getPropertyValue("--series-cache-read").trim()).toBe("var(--fg)");
+  expect(getComputedStyle(root).getPropertyValue("--series-reasoning").trim()).toBe("var(--fg-secondary)");
+  root.dataset.monochrome = "light";
+  expect(getComputedStyle(b20).backgroundColor).toBe("rgba(255, 255, 255, 0.2)");
+  expect(getComputedStyle(b85).backgroundColor).toBe("rgba(255, 255, 255, 0.85)");
+  expect(getComputedStyle(base95).backgroundColor).toBe("rgba(255, 255, 255, 0.95)");
+  delete root.dataset.monochrome;
+  expect(getComputedStyle(root).getPropertyValue("--series-cache-read").trim()).toBe("");
+  expect(getComputedStyle(b20).backgroundColor).toBe("rgb(32, 32, 32)");
+});
+
 it("keeps form hints readable on raised controls in each default mode", () => {
   const css = readFileSync(resolve(import.meta.dirname, "../index.css"), "utf8");
   const sheet = document.createElement("style");

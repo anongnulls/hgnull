@@ -952,7 +952,7 @@ async def update_learning_node(body: LearningNodeEdit, profile: Optional[str] = 
         body.profile or profile, lambda: edit_node(body.id, body.content), 400, "edit failed")
 
 
-# Portal — Nous Portal auth + Tool Gateway routing status (read-only).
+# Portal — Custom Portal auth + Tool Gateway routing status (read-only).
 
 
 @router.get("/api/portal")

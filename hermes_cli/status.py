@@ -335,7 +335,8 @@ def _render_deep(ctx):
     if not ctx.deep:
         return
     _section("Deep Checks")
-    openrouter_key = os.getenv("OPENROUTER_API_KEY", "")
+    from hermes_cli.config import get_env_value
+    openrouter_key = get_env_value("OPENROUTER_API_KEY") or ""
     if openrouter_key:
         try:
             import httpx

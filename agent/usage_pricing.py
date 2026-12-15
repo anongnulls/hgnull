@@ -768,7 +768,7 @@ def normalize_usage(
 
 # Anthropic bills a 1-hour cache write at 2x base input; the table's cache_write rate is the 5-minute
 # tier (1.25x). Pricing every write at the 5m rate under-reports a 1h session's spend by ~37%. A live
-# catalog prices the 1h tier itself: its ``input_cache_write_1h`` (Claude on Nous Portal / OpenRouter:
+# catalog prices the 1h tier itself: its ``input_cache_write_1h`` (Claude on Custom Portal / OpenRouter:
 # 2x) or, absent one, its single write rate (Qwen on Nous bills a 1h write at 1.25x).
 _ONE_HOUR_WRITE_MULTIPLIER = Decimal(2)
 _WRITE_NOTE = ("cache-write pricing unavailable for route",)

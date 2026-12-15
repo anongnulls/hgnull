@@ -1707,7 +1707,7 @@ def _native_desktop(args: argparse.Namespace, root: Path) -> None:
     from hermes_constants import get_hermes_home
 
     if sys.platform != "darwin":
-        print("The native app requires macOS. Run 'hgnull dashboard' for the web interface.", file=sys.stderr)
+        print("The native app requires macOS. Run 'hgnull dashboard' or 'hgnull webapp' for the browser interface.", file=sys.stderr)
         raise SystemExit(1)
 
     build_only = getattr(args, "build_only", False)

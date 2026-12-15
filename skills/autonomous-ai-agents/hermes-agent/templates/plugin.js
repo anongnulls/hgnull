@@ -1,5 +1,5 @@
 /**
- * Hermes desktop plugin template. Save as:
+ * hgnull desktop plugin template. Save as:
  *   <hermes home>/desktop-plugins/<id>/plugin.js   (folder name == id)
  * where <hermes home> is ~/.hgnull by default, or ~/.hgnull/profiles/<name>
  * when running a named profile (`hgnull -p <name>`). Run `hgnull doctor` (or

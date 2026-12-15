@@ -1,4 +1,4 @@
-"""Normalized Nous Portal account entitlement helpers."""
+"""Normalized Custom Portal account entitlement helpers."""
 
 from __future__ import annotations
 
@@ -257,29 +257,29 @@ def format_nous_portal_entitlement_message(
                 return None
             if account_info.tool_gateway_entitled:
                 return (
-                    f"{capability} isn't included with your current Nous Portal access. "
+                    f"{capability} isn't included with your current Custom Portal access. "
                     f"Add credits or a subscription to enable it at {billing_url}."
                 )
         elif account_info.tool_gateway_entitled:
             return None
     if account_info is None:
         return (
-            f"hgnull could not verify your Nous Portal entitlement, so {capability} is unavailable. "
+            f"hgnull could not verify your Custom Portal entitlement, so {capability} is unavailable. "
             f"Run `hgnull model` to refresh your login, or check billing at {billing_url}."
         )
     if not account_info.logged_in:
         if account_info.inference_credential_present:
             return (
-                f"Nous inference credentials are configured, but hgnull cannot verify your Nous Portal "
+                f"Nous inference credentials are configured, but hgnull cannot verify your Custom Portal "
                 f"paid access for {capability}. Log in with `hgnull model` to enable Portal-managed "
                 f"features. Billing and credits are managed at {billing_url}."
             )
         return (
-            f"Log in to Nous Portal to use {capability}: run `hgnull model`. "
+            f"Log in to Custom Portal to use {capability}: run `hgnull model`. "
             f"Billing and credits are managed at {billing_url}."
         )
     if account_info.paid_service_access is None:
-        detail = f"hgnull could not verify your Nous Portal paid access, so {capability} is unavailable."
+        detail = f"hgnull could not verify your Custom Portal paid access, so {capability} is unavailable."
         if account_info.error:
             detail += f" Account lookup failed: {account_info.error}."
         if include_refresh_hint:
@@ -289,7 +289,7 @@ def format_nous_portal_entitlement_message(
     reason = access.reason if access else None
     if reason == "account_missing":
         return (
-            f"hgnull could not find a Nous Portal account or organisation for this login, so {capability} "
+            f"hgnull could not find a Custom Portal account or organisation for this login, so {capability} "
             f"is unavailable. Run `hgnull model` to authenticate again; if the problem persists, contact Nous support."
         )
     if reason == "no_usable_credits" or account_info.paid_service_access is False:
@@ -298,7 +298,7 @@ def format_nous_portal_entitlement_message(
             message += " If you recently bought credits, run `hgnull model` to refresh hgnull."
         return message
     return (
-        f"Your Nous Portal account does not currently have paid service access, "
+        f"Your Custom Portal account does not currently have paid service access, "
         f"so {capability} is unavailable. Add credits or update billing at {billing_url}."
     )
 
@@ -325,27 +325,27 @@ def _no_paid_access_message(
         elif cap is not None:
             cap_detail = f" Your organisation's per-member spend cap is ${cap:.2f}."
         return (
-            f"Your Nous Portal access is paused because you've exceeded the per-member spend cap set by "
+            f"Your Custom Portal access is paused because you've exceeded the per-member spend cap set by "
             f"your organisation.{cap_detail}{credit_detail} Ask your organisation admin to raise the "
             f"member spend cap at {billing_url}, then run `hgnull model` to refresh."
         )
     if active and paid:
         return (
-            f"Your Nous Portal credits are exhausted{credit_detail}, so {capability} is unavailable. "
+            f"Your Custom Portal credits are exhausted{credit_detail}, so {capability} is unavailable. "
             f"Top up or renew credits at {billing_url}."
         )
     if active and paid is False:
         return (
-            f"Your current Nous Portal plan does not include paid service access, "
+            f"Your current Custom Portal plan does not include paid service access, "
             f"so {capability} is unavailable. Upgrade or add credits at {billing_url}."
         )
     if active is False:
         return (
-            f"Your Nous Portal account has no active subscription or usable credits{credit_detail}, "
+            f"Your Custom Portal account has no active subscription or usable credits{credit_detail}, "
             f"so {capability} is unavailable. Subscribe or add credits at {billing_url}."
         )
     return (
-        f"Your Nous Portal account has no usable paid credits{credit_detail}, so "
+        f"Your Custom Portal account has no usable paid credits{credit_detail}, so "
         f"{capability} is unavailable. Add credits or update billing at {billing_url}."
     )
 
@@ -358,7 +358,7 @@ def reset_nous_portal_account_info_cache() -> None:
 
 
 def get_nous_portal_account_info(*, force_fresh: bool = False, min_jwt_ttl_seconds: int = 60) -> NousPortalAccountInfo:
-    """Normalized Nous Portal account entitlement.
+    """Normalized Custom Portal account entitlement.
 
     A valid unexpired OAuth JWT serves as a local snapshot (UX gating only; the server stays
     authoritative). ``force_fresh=True`` always calls ``/api/oauth/account`` and bypasses the cache.

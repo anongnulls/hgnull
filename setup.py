@@ -34,15 +34,15 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 _IN_NIX_BUILD = os.environ.get("HGNULL_NIX_BUILD") == "1"
 
 _BLOCK_MESSAGE = (
-    "Building wheels or sdists for hermes-agent is not supported.\n"
-    "Hermes is distributed via the shell installer, Docker image, or Nix.\n"
-    "See: https://github.com/tenignull/hgnull"
+    "Building standalone wheels or sdists for hgnull is not supported.\n"
+    "hgnull is distributed strictly from source (use `just install` or Nix).\n"
+    "See: https://github.com/tenignull/hgnull\n"
     "\n"
     "If you are developing, use an editable install instead:\n"
-    "  source ./activate  # PowerShell: . .\\activate.ps1\n"
+    "  uv sync --locked --no-dev\n"
     "\n"
     "If you are building with Nix (uv2nix), this error should not fire —\n"
-    "the Hermes Nix derivation sets HGNULL_NIX_BUILD=1. If it does, file a bug."
+    "the hgnull Nix derivation sets HGNULL_NIX_BUILD=1."
 )
 
 

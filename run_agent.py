@@ -221,8 +221,8 @@ class AIAgent(
     """AI Agent with tool calling capabilities."""
 
     _TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER = (
-        "[hermes-agent: tool call arguments were corrupted in this session and "
-        "have been dropped to keep the conversation alive. See issue #15236.]"
+        "[hgnull: tool call arguments were corrupted in this session and "
+        "have been dropped to keep the conversation alive.]"
     )
 
     @property
@@ -645,9 +645,8 @@ class AIAgent(
             "This is a known backend-side pattern that has affected ChatGPT "
             "Plus accounts intermittently. "
             "gpt-5.5 is also retired from Codex with ChatGPT sign-in: switch to `gpt-6.1-sol` "
-            "(`gpt-6-luna` on Free/Go plans) with `hermes model`, "
-            "or to a different model/provider in your fallback chain. "
-            "See hermes-agent#21444 for symptom history."
+            "(`gpt-6-luna` on Free/Go plans) with `hgnull model`, "
+            "or to a different model/provider in your fallback chain."
         )
 
     def _is_openrouter_url(self) -> bool:

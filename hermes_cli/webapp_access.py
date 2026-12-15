@@ -209,12 +209,12 @@ def _register_nous_sign_in(
     except AuthError as exc:
         if getattr(exc, "relogin_required", False):
             raise WebappAccessError(
-                "You're not logged into Nous Portal.\n"
+                "You're not logged into Custom Portal.\n"
                 "  Run `hgnull setup` (or `hgnull auth add nous`) first, then retry."
             ) from exc
-        raise WebappAccessError(f"Could not resolve a Nous Portal access token: {exc}") from exc
+        raise WebappAccessError(f"Could not resolve a Custom Portal access token: {exc}") from exc
     except Exception as exc:
-        raise WebappAccessError(f"Could not resolve a Nous Portal access token: {exc}") from exc
+        raise WebappAccessError(f"Could not resolve a Custom Portal access token: {exc}") from exc
     effective_name = explicit_name or (None if existing else f"webapp_{_generate_dashboard_name()}")
     try:
         result = _register_self_hosted_client(
@@ -672,7 +672,7 @@ def _plan_cli_register(target: Path, args) -> tuple[str, dict[str, Any], list[st
 
 
 def _validate_cli_config_plan(target: Path, updates: dict[str, Any], clears: list[str]) -> Optional[str]:
-    """Pre-flight config checks before contacting Nous Portal so a managed pin or invalid config
+    """Pre-flight config checks before contacting Custom Portal so a managed pin or invalid config
     refuses cleanly without creating/mutating a Portal client."""
     import copy
 
@@ -787,7 +787,7 @@ def _target_home_scope(target: Path):
 
 
 def cmd_webapp_register(args) -> int:
-    """``hermes webapp register``: register the gateway Webapp with Nous Portal."""
+    """``hermes webapp register``: register the gateway Webapp with Custom Portal."""
     import sys
 
     from hermes_cli.config import is_managed
