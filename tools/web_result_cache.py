@@ -1,6 +1,6 @@
 """Result caching for web_search / web_extract; both caches TTL-bounded (default 20 min,
 ``web.cache_ttl_minutes``; disable with ``web.cache_enabled: false``), only successful responses cache.
-* **Search memo** — in-memory, per-process, single-flighted: concurrent identical queries share one
+* **Search memo** — in-memory, per-profile, single-flighted: concurrent identical queries share one
   paid request. Limits bucket to 10/20/50/100 so near-identical requests share an entry.
 * **Extract cache** — disk-backed under ``cache/web`` (cross-process) with a JSON sidecar index:
   URL digest → (file, fetched_at, title). Hits re-run the normal truncate pipeline.
@@ -40,7 +40,14 @@ def _web_config() -> dict:
 
 
 def cache_enabled() -> bool:
-    """Both caches honor ``web.cache_enabled`` (default: on)."""
+    """Do not reuse launch-profile entries for an unknown or mismatched scope."""
+    from agent.secret_scope import current_secret_scope, current_secret_scope_home, is_multiplex_active
+    from hermes_constants import hermes_home_key
+
+    if current_secret_scope() is not None or is_multiplex_active():
+        stamp = current_secret_scope_home()
+        if not stamp or hermes_home_key(stamp) != hermes_home_key():
+            return False
     return True if (val := _web_config().get("cache_enabled")) is None else bool(val)
 
 
@@ -90,7 +97,11 @@ class SearchMemo:
 
     @staticmethod
     def _key(provider: str, query: str, limit: int) -> tuple:
-        return (provider, normalize_query(query), bucket_limit(limit))
+        from hermes_constants import hermes_home_key
+
+        # No credentials or raw query text in the process-wide lock table.
+        query_id = hashlib.sha256(normalize_query(query).encode("utf-8")).digest()
+        return (hermes_home_key(), provider, query_id, bucket_limit(limit))
 
     def lookup(self, provider: str, query: str, limit: int) -> Optional[dict]:
         if not cache_enabled():
@@ -101,7 +112,7 @@ class SearchMemo:
             if hit is None or hermes_time.deadline_clock() >= hit[0]:
                 self._store.pop(key, None)
                 return None
-        logger.info("web_search cache hit: %r via %s", query, provider)
+        logger.info("web_search cache hit via %s", provider)
         return _deep_copy(hit[1])
 
     def store(self, provider: str, query: str, limit: int, response: dict) -> None:
@@ -282,7 +293,7 @@ def extract_cache_get(url: str, format: Optional[str] = None, provider: str = ""
     # ``final_url``) was recorded for. Entries from before the digest carry no ``final_url`` either.
     if ("content_sha256" in entry or "final_url" in entry) and entry.get("content_sha256") != _content_sha(content):
         return None
-    logger.info("web_extract cache hit: %s", url)
+    logger.info("web_extract cache hit")
     return {"url": url, "title": entry.get("title", ""), "content": content, "error": None, "cached": True,
             "final_url": entry.get("final_url") or url}
 
@@ -301,6 +312,8 @@ def extract_cache_record_final_url(
     SSRF gates against the page it actually serves (a blocklist added after caching must still bite).
     Compare-and-set on *content*: when another fetch of the same key wrote its body in between (or this
     write was skipped), the entry is left alone rather than pairing that body with this final URL."""
+    if not _cacheable(url):
+        return
     with _index_lock:
         index = _load_index()
         entry = index.get(_url_digest(url, format, provider))

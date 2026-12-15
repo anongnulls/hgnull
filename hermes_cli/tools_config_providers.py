@@ -338,11 +338,7 @@ def _configure_tool_category(ts_key: str, cat: dict, config: dict, *, force_fres
 
 
 def _web_tier_matches(provider: dict, config: dict) -> bool:
-    """True when a web picker row's tier matches the configured tier (``web.provider_tier.<backend>``).
-    Tiered rows (Exa/Parallel Free vs Paid) share one ``web_backend`` and differ only in ``web_tier``.
-    No ``web_tier`` on the row → matches; configured tier set → must equal the row's tier; unset →
-    "auto": paid when the row's key is present, free otherwise (highlight the row the runtime would
-    actually use)."""
+    """An explicit tier wins. Auto uses the paid row's declared credentials."""
     row_tier = provider.get("web_tier")
     if not row_tier:
         return True
@@ -351,14 +347,12 @@ def _web_tier_matches(provider: dict, config: dict) -> bool:
     configured = str(tiers.get(provider["web_backend"], "") or "").lower().strip()
     if configured in ("free", "paid"):
         return configured == row_tier
-    # Auto: mirror plugins.web.keyless_mcp.use_keyless — key present → paid.
-    try:
-        from agent.web_search_provider import get_provider_env
+    # The plugin schema declares the keys, including for newly added providers.
+    # An empty env_vars list must not count as a configured paid account.
+    from agent.web_search_provider import get_provider_env
 
-        key_var = {"exa": "EXA_API_KEY", "parallel": "PARALLEL_API_KEY"}.get(provider["web_backend"])
-        has_key = bool(get_provider_env(key_var)) if key_var else False
-    except Exception:
-        has_key = False
+    fields = provider.get("env_vars") or []
+    has_key = bool(fields) and all(get_provider_env(field["key"]) for field in fields)
     return row_tier == ("paid" if has_key else "free")
 
 
@@ -370,14 +364,9 @@ def _web_serving_backends(config: dict) -> set:
     raw_web_cfg = config.get("web")
     web_cfg = raw_web_cfg if isinstance(raw_web_cfg, dict) else {}
 
-    def _name(key: str) -> str:
-        value = web_cfg.get(key)
-        return value.lower().strip() if isinstance(value, str) else ""
+    from tools.tool_backend_helpers import web_capability_selection
 
-    shared = NOUS_MANAGED_PROVIDER if is_truthy_value(web_cfg.get("use_gateway"), default=False) else _name("backend")
-    serving = {_name(key) or shared for key in ("search_backend", "extract_backend")}
-    serving.discard("")
-    return serving
+    return {name for cap in ("search", "extract") if (name := web_capability_selection(web_cfg, cap))}
 
 
 def _web_backend_active(provider: dict, config: dict) -> bool:
@@ -388,16 +377,12 @@ def _web_backend_active(provider: dict, config: dict) -> bool:
     backend = provider.get("web_backend")
     if not (backend and backend in _web_serving_backends(config) and _web_tier_matches(provider, config)):
         return False
-    # Rows sharing one backend name (cloud "Firecrawl" vs the "Firecrawl Self-Hosted" setup row) differ only in
-    # the env var they configure, and the one whose var is set is what serves the call. A setup row needs its
-    # var; the registry row also stays active keyless (explicit ``firecrawl`` with no key = anonymous cloud)
-    # unless a sibling setup row's var is set instead.
-    from hermes_cli.tools_config import TOOL_CATEGORIES, _provider_env_ready
-    if not provider.get("env_vars") or _provider_env_ready(provider):
-        return True
-    return bool(provider.get("web_search_plugin_name")) and not any(
-        row.get("web_backend") == backend and row.get("env_vars") and _provider_env_ready(row)
-        for row in TOOL_CATEGORIES["web"]["providers"])
+    from agent.web_search_provider import allows_keyed_web_access
+    from hermes_cli.tools_config import _provider_env_ready
+
+    if not allows_keyed_web_access(backend, config.get("web", {})):
+        return False
+    return not provider.get("env_vars") or _provider_env_ready(provider)
 
 
 # Managed-row marker -> (config section, key) the pick writes, in check order.
@@ -433,9 +418,7 @@ def _managed_provider_active(provider: dict, config: dict, managed_feature: str,
                 return False
         return feature.managed_by_nous
     if _has_marker(provider, "web_backend"):
-        # Search and extract pick their route separately: the managed row serves whichever one
-        # resolves to the gateway (a ``nous`` override, or the shared ``nous`` selection).
-        return feature.managed_by_nous and NOUS_MANAGED_PROVIDER in _web_serving_backends(config)
+        return False  # The legacy managed web gateway is disabled.
     for marker, section, key in _MANAGED_SELECTION_KEYS:
         if _has_marker(provider, marker):
             current = cfg_get(config, section, key)

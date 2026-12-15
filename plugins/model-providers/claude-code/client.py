@@ -107,7 +107,6 @@ class ClaudeCodeClient(ACPClient):
         env = build_isolated_harness_env(
             "claude",
             extra_env={
-                "CLAUDE_CONFIG_DIR": str(layout.root),
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 "DISABLE_TELEMETRY": "1",
                 "DISABLE_ERROR_REPORTING": "1",

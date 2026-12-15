@@ -26,9 +26,7 @@ export interface StatusResponse {
    * cookies). Absent / missing ``"native_pkce"`` ⇒ an older gateway ⇒ the
    * desktop falls back to the embedded-webview flow. */
   auth_flows?: string[];
-  /** False when the dashboard is running in a hosted/managed layout where
-   * updates are handled by the outer launcher instead of ``hermes update``. */
-  can_update_hermes?: boolean;
+  display_version?: string;
   /** Set only on a Hermes Cloud agent's dashboard (never a local one), which is moving to the
    * Hermes web app: `ready` serving, `starting` coming up, `down` stopped or failing,
    * `not_available` not turned on for this agent. */

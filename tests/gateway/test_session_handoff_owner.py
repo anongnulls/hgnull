@@ -15,7 +15,7 @@ def _telegram_home(tmp_path, monkeypatch, home_channel=True):
         monkeypatch.delenv(key, raising=False)
     home = "    home_channel:\n      platform: telegram\n      chat_id: '4242'\n      name: Phone\n" if home_channel else ''
     (tmp_path / 'config.yaml').write_text(  # single-profile owner: dispatch reads the ambient home
-        "platforms:\n  telegram:\n    enabled: true\n    token: '123456789:AAFakeTokenForTestsOnly_abcdefghij'\n" + home,
+        "platforms:\n  telegram:\n    enabled: true\n    token: 'local-handoff-fixture'\n" + home,
         encoding='utf-8')
 
 

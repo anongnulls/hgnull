@@ -30,6 +30,7 @@ function dependency(root, workspace, name) {
   symlinkSync(target, link, 'junction')
 }
 function webSource(source) {
+  for (const name of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) put(source, name, readFileSync(path.join(repo, name)))
   put(source, 'package.json', '{"private":true,"type":"module"}')
   put(source, 'web/package.json', '{"type":"module"}')
   put(source, 'web/index.html', '<html><head><link rel="icon" href="/favicon.ico"></head><body><script type="module" src="/src/main.ts"></script></body></html>')
@@ -183,6 +184,7 @@ test('web rejects missing icons and compiler failures without publishing stale s
 }, 30_000)
 
 function tuiSource(source) {
+  for (const name of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) put(source, name, readFileSync(path.join(repo, name)))
   put(source, 'package.json', '{"private":true}')
   put(source, 'ui-tui/package.json', '{"type":"module"}')
   put(source, 'ui-tui/src/entry.tsx', '#!/usr/bin/env node\nimport { answer } from "@hgnull/ink"; console.log(answer);')
@@ -274,7 +276,7 @@ test('built web freshness follows shared sources and build inputs, not mtimes or
   expect(productCurrent({ source, product: 'web', out })).toBe(false)
   await buildWeb({ source, icons, out })
   expect(readFileSync(path.join(out, 'favicon.ico'), 'utf8')).toBe('changed prepared icon')
-  for (const input of ['apps/shared/src/client.ts', 'scripts/build/web.mjs', 'assets/icon.svg', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
+  for (const input of ['NOTICE', 'apps/shared/src/client.ts', 'scripts/build/web.mjs', 'assets/icon.svg', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
     put(source, input, 'changed input')
     expect(productCurrent({ source, product: 'web', out }), input).toBe(false)
     await buildWeb({ source, icons, out })
@@ -352,6 +354,7 @@ test('TUI freshness invalidates source, configuration and compiler inputs and da
     'ui-tui/package.json', 'ui-tui/packages/hgnull-ink/package.json', 'apps/shared/package.json',
     'tsconfig.json', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'pm/lock.json',
     'scripts/build/tui.mjs', 'scripts/build/frontend-common.mjs', 'scripts/build/freshness.mjs',
+    'scripts/build/notices.mjs', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt',
   ]) {
     const file = path.join(source, name)
     const previous = existsSync(file) ? readFileSync(file) : null

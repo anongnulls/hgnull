@@ -175,6 +175,10 @@ def _xai_prefers_native_web_search() -> bool:
     returns True (fail-closed to native — preserves the #48108 incomplete-hang fix rather than risk
     reintroducing it).
     """
+    from agent.web_search_provider import allows_keyed_web_access
+
+    if not allows_keyed_web_access("xai", capability="search"):
+        return False
     try:
         from agent.web_search_registry import get_active_search_provider
 
@@ -211,6 +215,10 @@ def _openai_prefers_native_web_search() -> bool:
     Only consulted for the Codex backend (``chatgpt.com/backend-api/codex``); a custom
     OpenAI-compatible endpoint does not implement the server-side tool.
     """
+    from agent.web_search_provider import allows_keyed_web_access
+
+    if not allows_keyed_web_access("openai-native", capability="search"):
+        return False
     try:
         from agent.web_search_registry import get_active_search_provider
 

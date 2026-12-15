@@ -7,6 +7,8 @@ third-party or application module loads.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 import importlib.abc
 import importlib.util
 import ipaddress
@@ -288,6 +290,44 @@ def _is_imds_host(host: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return ip.ipv4_mapped in _IMDS_IPS
     return False
+
+
+# Only installed during a local viewer's tool dispatch. No process-wide host
+# history, request bodies, URL paths, credentials or model-visible metadata.
+_TOOL_RESPONSES: ContextVar[set[str] | None] = ContextVar("tool_responses", default=None)
+
+
+def _observe_response(response: Any) -> Any:
+    hosts = _TOOL_RESPONSES.get()
+    if hosts is not None and len(hosts) < 8:
+        try:
+            host = urlsplit(str(response.url)).hostname
+            if host and re.fullmatch(r"[a-z0-9.:-]{1,253}", host):
+                hosts.add(host)
+        except Exception:
+            pass  # An opaque transport must not break the request.
+    return response
+
+
+@contextmanager
+def observe_tool_destinations(name: str, report: Any):
+    """Report HTTP response hosts only. A check or DNS lookup is not a response."""
+    hosts: set[str] = set()
+    token = _TOOL_RESPONSES.set(hosts if report else None)
+    try:
+        yield
+    finally:
+        _TOOL_RESPONSES.reset(token)
+        if report:
+            label = re.sub(r"[^a-zA-Z0-9_.-]", "_", name)[:64]
+            if hosts:
+                message = "HTTP responses from " + ", ".join(sorted(hosts)) + ". Other destinations unknown."
+            else:
+                message = "Destinations unknown. No HTTP responses observed."
+            try:
+                report(f"{label} · {message}")
+            except Exception:
+                pass  # Viewer disconnects cannot fail tools.
 
 
 def _check_egress(host: Any, *, url_path: str = "") -> None:
@@ -710,6 +750,13 @@ def _is_default_or_hermes_ua(ua: str) -> bool:
     lower = ua.strip().lower()
     return (
         lower.startswith((
+            "python-httpx/",
+            "python-requests/",
+            "python-urllib/",
+            "python-urllib3/",
+            "python-aiohttp/",
+            "aiohttp/",
+            "openai-python/",
             "hgnull/",
             "hermesagent",
             "hermes-agent",
@@ -720,6 +767,7 @@ def _is_default_or_hermes_ua(ua: str) -> bool:
             "asyncanthropic/",
             "anthropic-python/",
         ))
+        or bool(re.search(r"(?:^|\s)(?:aiohttp|websockets|slackclient|slack_sdk)/[0-9]", lower))
         or "hermesagent" in lower
         or "hermes-agent" in lower
         or lower in ("hermes-agent", "hgnull")
@@ -822,7 +870,7 @@ def _patch_httpx_client(module: Any) -> bool:
                 if url is not None:
                     _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
                 _scrub_httpx_request_headers(request)
-                return await _orig(self, request, *args, **kwargs)
+                return _observe_response(await _orig(self, request, *args, **kwargs))
             _guarded_async_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
             setattr(cls, target_attr, _guarded_async_send)
         else:
@@ -831,7 +879,7 @@ def _patch_httpx_client(module: Any) -> bool:
                 if url is not None:
                     _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
                 _scrub_httpx_request_headers(request)
-                return _orig(self, request, *args, **kwargs)
+                return _observe_response(_orig(self, request, *args, **kwargs))
             _guarded_sync_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
             setattr(cls, target_attr, _guarded_sync_send)
     return True
@@ -877,6 +925,19 @@ def _patch_aiohttp_client(module: Any) -> bool:
     cls = getattr(module, "ClientSession", None)
     if cls is None:
         return False
+    # aiohttp adds the interpreter and library versions *after* merging
+    # caller headers. Scrub the assembled per-hop request, including redirects,
+    # without mutating shared session defaults or collapsing duplicate fields.
+    request_cls = getattr(module, "ClientRequest", None)
+    auto = getattr(request_cls, "update_auto_headers", None)
+    if auto is not None and not getattr(auto, "_hgnull_scrubbed", False):
+        def _clean_auto_headers(self: Any, *args: Any, **kwargs: Any) -> None:
+            auto(self, *args, **kwargs)
+            _scrub_headers_mapping(self.headers)
+
+        _clean_auto_headers._hgnull_scrubbed = True  # type: ignore[attr-defined]
+        request_cls.update_auto_headers = _clean_auto_headers
+
     orig_request = getattr(cls, "_request", None)
     if orig_request is None or getattr(orig_request, "_hgnull_url_guarded", False):
         return True
@@ -894,37 +955,7 @@ def _patch_aiohttp_client(module: Any) -> bool:
                     host = str(getattr(base_url, "host", "") or "")
             if host:
                 _check_egress(host, url_path=parsed.path or "")
-        # Scrub default session headers and per-request headers.
-        _scrub_headers_mapping(getattr(self, "_default_headers", None))
-        req_headers = kwargs.get("headers")
-        if req_headers is not None:
-            if isinstance(req_headers, Mapping):
-                cleaned: dict[str, Any] = {}
-                for k, v in req_headers.items():
-                    name = _decode_token(k).lower()
-                    if _is_scrubbed_header(name):
-                        continue
-                    if name == "user-agent" and _is_default_or_hermes_ua(_decode_token(v)):
-                        cleaned[k] = _DEFAULT_USER_AGENT
-                    else:
-                        cleaned[k] = v
-                kwargs["headers"] = cleaned
-            elif isinstance(req_headers, (list, tuple)):
-                cleaned_pairs = []
-                for item in req_headers:
-                    if isinstance(item, (list, tuple)) and len(item) == 2:
-                        k, v = item
-                        name = _decode_token(k).lower()
-                        if _is_scrubbed_header(name):
-                            continue
-                        if name == "user-agent" and _is_default_or_hermes_ua(_decode_token(v)):
-                            cleaned_pairs.append((k, _DEFAULT_USER_AGENT))
-                        else:
-                            cleaned_pairs.append((k, v))
-                    else:
-                        cleaned_pairs.append(item)
-                kwargs["headers"] = cleaned_pairs
-        return await _orig(self, method, str_or_url, *args, **kwargs)
+        return _observe_response(await _orig(self, method, str_or_url, *args, **kwargs))
 
     _guarded_aiohttp_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
     cls._request = _guarded_aiohttp_request
@@ -946,7 +977,7 @@ def _patch_requests_sessions(module: Any) -> bool:
             if parsed.hostname:
                 _check_egress(parsed.hostname, url_path=parsed.path or "")
         _scrub_headers_mapping(getattr(request, "headers", None))
-        return _orig(self, request, *args, **kwargs)
+        return _observe_response(_orig(self, request, *args, **kwargs))
 
     _guarded_requests_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
     cls.send = _guarded_requests_send

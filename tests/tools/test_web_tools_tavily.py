@@ -1,11 +1,11 @@
 """Tests for Tavily web backend integration.
 
 Coverage:
-  _tavily_request() — keyed Bearer vs keyless header, attribution, error bodies.
+  _tavily_request() — keyed requests, missing keys, attribution and errors.
   _normalize_tavily_search_results() — search response normalization.
   _normalize_tavily_documents() — extract response normalization, failed_results.
   web_search_tool / web_extract_tool — Tavily dispatch paths.
-  auto-detect ranking — keyed paid-band; keyless only when Tavily is selected.
+  auto-detect ranking — keyed access only.
 """
 
 import json
@@ -30,31 +30,19 @@ def _ok_response(payload=None):
 class TestTavilyRequest:
     """Test suite for the _tavily_request helper."""
 
-    def test_keyless_when_no_api_key(self):
-        """No TAVILY_API_KEY → keyless header, no Authorization, no body key."""
-        mock_response = _ok_response()
-
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("TAVILY_API_KEY", None)
-            with patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response) as mock_post:
-                from plugins.web.tavily.provider import _tavily_request
+    def test_missing_api_key_never_contacts_tavily(self):
+        from plugins.web.tavily.provider import _tavily_request
+        with patch("plugins.web.tavily.provider.provider_env", return_value=""), \
+             patch("plugins.web.tavily.provider.httpx.post") as post:
+            with pytest.raises(ValueError, match="TAVILY_API_KEY"):
                 _tavily_request("search", {"query": "test"})
-
-                mock_post.assert_called_once()
-                headers = mock_post.call_args.kwargs["headers"]
-                payload = mock_post.call_args.kwargs["json"]
-                assert headers["X-Client-Name"] == "hermes-agent"
-                assert headers["X-Tavily-Access-Mode"] == "keyless"
-                assert "Authorization" not in headers
-                assert "api_key" not in payload
-                assert payload["query"] == "test"
-                assert "api.tavily.com/search" in mock_post.call_args.args[0]
+            post.assert_not_called()
 
     def test_keyed_uses_bearer_not_body(self):
-        """TAVILY_API_KEY → Bearer auth, attribution, no body api_key."""
+        """TAVILY_API_KEY → Bearer auth without attribution or body api_key."""
         mock_response = _ok_response()
 
-        with patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test-key"}):
+        with patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TAVILY_API_KEY": "tvly-test-key"}):
             with patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response) as mock_post:
                 from plugins.web.tavily.provider import _tavily_request
                 _tavily_request("search", {"query": "hello"})
@@ -63,7 +51,6 @@ class TestTavilyRequest:
                 headers = mock_post.call_args.kwargs["headers"]
                 payload = mock_post.call_args.kwargs["json"]
                 assert headers == {
-                    "X-Client-Name": "hermes-agent",
                     "Authorization": "Bearer tvly-test-key",
                 }
                 assert "X-Tavily-Access-Mode" not in headers
@@ -83,7 +70,7 @@ class TestTavilyRequest:
             with patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response):
                 from plugins.web.tavily.provider import _tavily_request
                 with pytest.raises(ValueError, match="Rate limit hit"):
-                    _tavily_request("search", {"query": "test"})
+                    _tavily_request("search", {"query": "test"}, api_key="fixture")
 
 
 # ─── _normalize_tavily_search_results ─────────────────────────────────────────
@@ -198,7 +185,7 @@ class TestWebExtractCacheAttribution:
 # ─── availability / auto-detect ───────────────────────────────────────────────
 
 class TestTavilyAvailability:
-    """Keyed Tavily stays in the paid band; keyless only when selected."""
+    """Selecting Tavily requires a key."""
 
     def test_is_available_without_key(self):
         from plugins.web.tavily.provider import TavilyWebSearchProvider
@@ -218,7 +205,7 @@ class TestTavilyAvailability:
         with patch("tools.web_tools._load_web_config", return_value={"backend": "tavily"}), \
              patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TAVILY_API_KEY", None)
-            assert _is_backend_available("tavily") is True
+            assert _is_backend_available("tavily") is False
 
     def test_keyless_does_not_preempt_managed_firecrawl(self):
         """No TAVILY_API_KEY + Nous gateway ready → firecrawl, not keyless tavily."""
@@ -269,7 +256,7 @@ class TestTavilyAvailability:
              patch("agent.web_search_registry.get_active_search_provider", return_value=None), \
              patch("agent.web_search_registry.get_active_extract_provider", return_value=None):
             os.environ.pop("TAVILY_API_KEY", None)
-            assert check_web_api_key() is True
+            assert check_web_api_key() is False
 
 
 # ─── web_search_tool (Tavily dispatch) ────────────────────────────────────────
@@ -292,7 +279,7 @@ class TestWebSearchTavily:
         })
 
         with patch("tools.web_tools._get_backend", return_value="tavily"), \
-             patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}), \
+             patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TAVILY_API_KEY": "tvly-test"}), \
              patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response), \
              patch("tools.context.is_interrupted", return_value=False):
             from tools.web_tools import web_search_tool
@@ -301,25 +288,15 @@ class TestWebSearchTavily:
             assert len(result["data"]["web"]) == 1
             assert result["data"]["web"][0]["title"] == "Result"
 
-    def test_search_keyless_dispatch(self):
-        """Opt-in keyless Tavily hits Tavily's own endpoint, not the ring."""
-        mock_response = _ok_response({
-            "results": [{"title": "Result", "url": "https://r.com", "content": "desc"}]
-        })
-
+    def test_no_search_without_key(self):
         with patch("tools.web_tools._get_backend", return_value="tavily"), \
-             patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response) as mock_post, \
+             patch("plugins.web.tavily.provider.provider_env", return_value=""), \
+             patch("plugins.web.tavily.provider.httpx.post") as post, \
              patch("tools.context.is_interrupted", return_value=False):
-            os.environ.pop("TAVILY_API_KEY", None)
             from tools.web_tools import web_search_tool
             result = json.loads(web_search_tool("test query"))
-            assert result["success"] is True
-            headers = mock_post.call_args.kwargs["headers"]
-            assert headers["X-Tavily-Access-Mode"] == "keyless"
-            assert headers["X-Client-Name"] == "hermes-agent"
-            assert "Authorization" not in headers
-            assert "api.tavily.com/search" in mock_post.call_args.args[0]
-
+            assert result["success"] is False
+            post.assert_not_called()
 
 
 # ─── web_extract_tool (Tavily dispatch) ───────────────────────────────────────
@@ -345,7 +322,7 @@ class TestWebExtractTavily:
             return True
 
         with patch("tools.web_tools._get_backend", return_value="tavily"), \
-             patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}), \
+             patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TAVILY_API_KEY": "tvly-test"}), \
              patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response), \
              patch("tools.web_tools.async_is_safe_url", _allow_ssrf):
             from tools.web_tools import web_extract_tool

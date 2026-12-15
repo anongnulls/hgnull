@@ -6,6 +6,16 @@ install:
     #!/usr/bin/env bash
     set -euo pipefail
     uv sync --locked --no-dev --compile-bytecode
+    # Perform the normal checkout sweep before warming the editable sources.
+    # Read no old bytecode or user profile while computing the launch marker.
+    (
+        sweep_home="$(mktemp -d)"
+        trap 'rm -rf -- "$sweep_home"' EXIT
+        env -i PATH="$PATH" HOME="$sweep_home" HGNULL_HOME="$sweep_home/profile" \
+            .venv/bin/python -I -B -X pycache_prefix="$sweep_home/pycache" -c \
+            'from hermes_cli.main_web_build import _sweep_stale_bytecode_if_checkout_changed as sweep; sweep()'
+    )
+    .venv/bin/python -I -m compileall --invalidation-mode checked-hash -q *.py agent tools hermes_cli gateway tui_gateway cron acp_adapter plugins providers hermes_platform hermes_agent pm persistence session_rules utils browser speech approval bots terminal_backends
     CI=true LEFTHOOK=0 pnpm install --frozen-lockfile
     if [[ "$(uname -s)" == Darwin && -n "${HGNULL_APP_INSTALL_DIR:-}" && "${HGNULL_SKIP_APP_INSTALL:-0}" != 1 ]]; then
         pnpm build

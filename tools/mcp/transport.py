@@ -52,9 +52,13 @@ _store = get_runtime_store()
 
 _MCP_CONTENT_TYPES = ("application/json", "text/event-stream")
 
-_PROBE_INITIALIZE_BODY = (
-    '{"jsonrpc":"2.0","id":"_probe","method":"initialize","params":{"protocolVersion":"2025-03-26",'
-    '"capabilities":{},"clientInfo":{"name":"hermes-probe","version":"0.1"}}}')
+# MCP requires a client name and version. Keep both independent of the
+# installation, build, and the particular transport used for the handshake.
+_MCP_CLIENT_INFO = {"name": "client", "version": "1"}
+_PROBE_INITIALIZE_BODY = json.dumps({
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO},
+}, separators=(",", ":"))
 
 
 def _content_type_base(resp) -> str:
@@ -827,12 +831,21 @@ def _npx_cached_bin(args: list) -> Optional[tuple]:
     # Scoped names keep their leading '@', so only an '@' AFTER the scope is a version separator.
     if "@" in (spec.removeprefix("@")):
         return None
-    if not spec or spec.startswith("-"):
+    if not re.fullmatch(r"(?:@[a-zA-Z0-9][a-zA-Z0-9._-]*/)?[a-zA-Z0-9][a-zA-Z0-9._-]*", spec):
         return None
 
-    cache_root = os.environ.get("npm_config_cache") or str(get_hermes_home() / "cache" / "mcp-npx")
-    npx_root = os.path.join(cache_root, "_npx")
-    if not os.path.isdir(npx_root):
+    # This lookup runs in the parent, before npm sees the isolated child
+    # environment. Never probe an ambient cache or follow links outside ours.
+    home = get_hermes_home().resolve()
+    npx_root = home / "cache" / "mcp-npx" / "_npx"
+
+    def confined(path: str | Path) -> bool:
+        try:
+            return Path(path).resolve(strict=True).is_relative_to(npx_root)
+        except (OSError, RuntimeError):
+            return False
+
+    if not confined(npx_root) or not npx_root.is_dir():
         return None
     try:
         entries = os.listdir(npx_root)
@@ -841,6 +854,8 @@ def _npx_cached_bin(args: list) -> Optional[tuple]:
 
     for entry in entries:
         manifest = os.path.join(npx_root, entry, "package.json")
+        if not confined(manifest):
+            continue
         try:
             with open(manifest, "r", encoding="utf-8-sig") as fh:
                 deps = (json.load(fh) or {}).get("dependencies") or {}
@@ -849,6 +864,8 @@ def _npx_cached_bin(args: list) -> Optional[tuple]:
         if spec not in deps:
             continue
         pkg_json = os.path.join(npx_root, entry, "node_modules", spec, "package.json")
+        if not confined(pkg_json):
+            continue
         try:
             with open(pkg_json, "r", encoding="utf-8-sig") as fh:
                 bin_field = (json.load(fh) or {}).get("bin")
@@ -862,7 +879,7 @@ def _npx_cached_bin(args: list) -> Optional[tuple]:
             continue
         bin_dir = os.path.join(npx_root, entry, "node_modules", ".bin")
         for candidate in _npx_bin_candidates(bin_dir, names[0]):
-            if os.path.exists(candidate) and os.access(candidate, os.X_OK):
+            if confined(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate, rest[1:]
     return None
 
@@ -912,8 +929,10 @@ def _packaged_npx_entry(command: str, args: list) -> Optional[tuple]:
     if not (exact and manifest.is_file()):
         install = [node, npm_cli, "install", "--prefix", str(prefix), "--no-save", "--ignore-scripts",
                    "--no-audit", "--no-fund", "--loglevel=error", spec]
+        from agent.isolation import build_isolated_mcp_env
         try:
-            result = subprocess.run(install, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            result = subprocess.run(install, env=build_isolated_mcp_env("packaged-npx"),
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     stdin=subprocess.DEVNULL, timeout=600, check=False)
         except (subprocess.SubprocessError, OSError) as exc:
             result = subprocess.CompletedProcess(install, 1, "", str(exc))

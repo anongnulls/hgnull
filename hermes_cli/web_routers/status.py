@@ -46,7 +46,6 @@ logs_router = APIRouter()
 # Late-bound so a test's monkeypatch on the owning module wins at call time.
 _collect_profile_gateway_topology_cached = late("_collect_profile_gateway_topology_cached", "hermes_cli.web_server_gateway")
 _config_profile_scope = late("_config_profile_scope", "hermes_cli.web_server_profiles")
-_dashboard_local_update_managed_externally = late("_dashboard_local_update_managed_externally", "hermes_cli.web_server_files")
 _default_hermes_root_is_opt_data = late("_default_hermes_root_is_opt_data", "hermes_cli.web_server_files")
 _load_configured_gateway_platforms = late("_load_configured_gateway_platforms", "hermes_cli.web_server_gateway")
 _probe_gateway_health = late("_probe_gateway_health", "hermes_cli.web_server_gateway")
@@ -539,9 +538,10 @@ def _status_local_reads() -> dict[str, Any]:
     auth store and (first call only) git provenance. Run on a worker thread: on the event loop that
     also serves the session WebSocket they stalled every Desktop request behind the disk (#143561)."""
     current_ver, latest_ver = check_config_version()
-    return {"version": get_version_info().base_version, "config_version": current_ver,
+    version = get_version_info()
+    return {"version": version.base_version, "display_version": version.display_version,
+            "config_version": current_ver,
             "latest_config_version": latest_ver,
-            "can_update_hermes": not _dashboard_local_update_managed_externally(),
             "nous_session_valid": _nous_session_validity()}
 
 
@@ -672,7 +672,6 @@ async def get_status(profile: Optional[str] = None,
             # `hermes import --keep-host` and /api/ops/transfer/*: a client checks it before a transfer.
             "import_keep_host": 1,
             "config_version": local["config_version"], "latest_config_version": local["latest_config_version"],
-            "can_update_hermes": local["can_update_hermes"],
             "gateway_running": gateway_running, "gateway_state": gateway_state,
             "gateway_platforms": gateway["gateway_platforms"],
             "gateway_exit_reason": gateway["gateway_exit_reason"],
@@ -710,10 +709,14 @@ async def get_status(profile: Optional[str] = None,
             # file, refuse there, so a client disables them up front instead of failing mid-run.
             # The backend shape is deployment detail, and every client that reads it is signed in.
             status["config_file_tooling"] = supports_file_tooling()
-            blocker = await run_in_threadpool(real_profile_blocker)
-            status["real_browser_profile"] = blocker is None
-            if blocker:
-                status["real_browser_profile_blocker"] = blocker
+            status["display_version"] = local["display_version"]
+            # Status polling must not inspect host browser installs or profiles.
+            # Only probe when the user explicitly enabled host discovery.
+            if os.environ.get("BU_ALLOW_HOST_BROWSER_DISCOVERY") == "1":
+                blocker = await run_in_threadpool(real_profile_blocker)
+                status["real_browser_profile"] = blocker is None
+                if blocker:
+                    status["real_browser_profile_blocker"] = blocker
             # Server-backed File Browser rename (POST /api/fs/rename): clients check this before
             # enabling inline rename so older gateways and unsupported sandboxes keep the F2 guard.
             terminal_cfg = await run_in_threadpool(lambda: dict(load_config().get("terminal") or {}))
@@ -804,7 +807,7 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         "arch": _platform.machine(), "hostname": _platform.node(),
         "python_version": _platform.python_version(),
         "python_impl": _platform.python_implementation(),
-        "hermes_version": get_version_info().base_version, "cpu_count": os.cpu_count()}
+        "version": get_version_info().display_version, "cpu_count": os.cpu_count()}
 
     def _disk():
         du = psutil.disk_usage(str(get_hermes_home()))

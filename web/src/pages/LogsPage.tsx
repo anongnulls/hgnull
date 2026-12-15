@@ -21,7 +21,7 @@ import { PluginSlot } from "@/plugins";
 // Level classification is unit-tested in @/lib/log-classify; it prefers the
 // structured level token and falls back to word-boundary matching so payload
 // text like "parse_errors=0" can't render an INFO line red.
-import { classifyLine } from "@/lib/log-classify";
+import { classifyLine, displayLogLine } from "@/lib/log-classify";
 import { errorMessage } from "@/lib/api-error";
 
 const FILES = ["agent", "errors", "gateway"] as const;
@@ -65,6 +65,7 @@ export default function LogsPage() {
     useState<(typeof COMPONENTS)[number]>("all");
   const [lineCount, setLineCount] = useState<(typeof LINE_COUNTS)[number]>(100);
   const [autoRefresh, setAutoRefresh] = useState(false);
+  const [raw, setRaw] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,6 +213,10 @@ export default function LogsPage() {
           <CardTitle className="text-sm flex items-center gap-2">
             <FileText className="h-4 w-4" />
             {file}.log
+            <Label htmlFor="logs-raw" className="ml-auto cursor-pointer text-xs">
+              Raw
+            </Label>
+            <Switch id="logs-raw" checked={raw} onCheckedChange={setRaw} />
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
@@ -237,7 +242,7 @@ export default function LogsPage() {
                   key={i}
                   className={`${LINE_COLORS[cls]} hover:bg-secondary/20 px-1 -mx-1`}
                 >
-                  {line}
+                  {raw ? line : displayLogLine(line)}
                 </div>
               );
             })}

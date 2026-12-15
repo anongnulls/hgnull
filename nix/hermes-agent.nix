@@ -155,7 +155,7 @@ let
 
   # Tools come from pm/lock.json, the same builds `hermes pm install`
   # provisions elsewhere. git and openssh are nixpkgs': the lock pins them for
-  # win32 only. hermesNpmLib.nodejs is the pinned node with the pinned npm.
+  # win32 only. hermesNpmLib.nodejs provides the pinned Node runtime.
   runtimeDeps = [
     hermesNpmLib.nodejs
     pmPackages.ripgrep
@@ -417,7 +417,7 @@ stdenv.mkDerivation (finalAttrs: {
     homepage = "https://github.com/tenignull/hgnull";
     mainProgram = "hgnull";
     # hgnull source is MIT; runtime dependencies include weak-copyleft
-    # libraries (e.g. pillow-heif LGPL-3.0-or-later, certifi/pathspec MPL-2.0)
+    # libraries (e.g. pi-heif LGPL-3.0-or-later, certifi/pathspec MPL-2.0)
     # disclosed in THIRD_PARTY_LICENSES.txt.
     license = [ licenses.mit licenses.lgpl3Plus licenses.mpl20 ];
     platforms = platforms.unix;

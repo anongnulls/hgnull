@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Any, Dict, List
 
 from plugins.web._common import (
     SEARCH_LIMIT_CAP, BaseWebSearchProvider, cached_sdk_client, document, keyless_extract, keyless_search,
-    keyless_variant_schema, provider_env, run_extract_async, run_search, search_ok, use_keyless, vendor_error_entry, web_hit,
+    keyed_provider_schema, provider_env, run_extract_async, run_search, search_ok, use_keyless, vendor_error_entry, web_hit,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,7 +39,7 @@ def _get_async_client() -> Any:
 
 
 def _resolve_search_mode() -> str:
-    mode = os.getenv("PARALLEL_SEARCH_MODE", "agentic").lower().strip()
+    mode = provider_env("PARALLEL_SEARCH_MODE").lower().strip()
     return mode if mode in {"fast", "one-shot", "agentic"} else "agentic"
 
 
@@ -55,7 +54,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
         def _body() -> dict[str, Any]:
-            if use_keyless("parallel", provider_env("PARALLEL_API_KEY")):
+            if use_keyless("parallel", provider_env("PARALLEL_API_KEY"), "search"):
                 return keyless_search("Parallel", "parallel", query, limit, logger)
             mode = _resolve_search_mode()
             logger.info("Parallel search: '%s' (mode=%s, limit=%d)", query, mode, limit)
@@ -69,7 +68,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
 
     async def extract(self, urls: list[str], **kwargs: Any) -> list[dict[str, Any]]:
         async def _body() -> list[dict[str, Any]]:
-            if use_keyless("parallel", provider_env("PARALLEL_API_KEY")):
+            if use_keyless("parallel", provider_env("PARALLEL_API_KEY"), "extract"):
                 # Keyless ring is blocking HTTP — hop off the event loop.
                 return await asyncio.to_thread(keyless_extract, "Parallel", "parallel", urls, logger)
             logger.info("Parallel extract: %d URL(s)", len(urls))
@@ -83,8 +82,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
         return await run_extract_async("Parallel", logger, urls, _body, sdk=True)
 
     def get_setup_schema(self) -> dict[str, Any]:
-        return keyless_variant_schema(
+        return keyed_provider_schema(
             "Parallel", "PARALLEL_API_KEY", "https://parallel.ai",
-            free_tag="Objective-tuned search + page extraction on Parallel's anonymous free tier. Rate-limited under burst load.",
-            paid_tag="Objective-tuned search + parallel page extraction via the Parallel SDK. Unthrottled, guaranteed service.",
+            tag="Web search and page extraction.",
         )

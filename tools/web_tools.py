@@ -11,14 +11,17 @@ Debug: ``WEB_TOOLS_DEBUG=true`` writes ``logs/web_tools_debug_<UUID>.json``.
 
 import json
 import logging
-import os
 from typing import Any, List, Optional, overload
 # Per-vendor client cache slots; plugins read/write these via tools.web_tools (tests reset them to None).
 _firecrawl_client = _firecrawl_client_config = _parallel_client = _async_parallel_client = _exa_client = None
 
+from agent.web_search_provider import allows_keyed_web_access
 from plugins.web.firecrawl.provider import _is_tool_gateway_ready, check_firecrawl_api_key
 from tools.debug_helpers import DebugSession
-from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_selection, selection_exists
+from tools.tool_backend_helpers import (
+    NOUS_MANAGED_PROVIDER, WEB_GATEWAY_DISABLED, read_web_capability_selection, selection_exists,
+    web_capability_selection,
+)
 from utils.url_safety import async_is_safe_url
 from tools.web_tools_rescue import _managed_search_fallback, _rescue_eligible, _rescue_search
 from tools.web_tools_truncate import _effective_char_limit, _trim_results, _truncate_results, convert_base64_images_to_links
@@ -33,19 +36,9 @@ logger = logging.getLogger(__name__)
 # ─── Backend Selection ────────────────────────────────────────────────────────
 
 def _env_value(name: str) -> str:
-    """Resolve ``name`` via the config-aware env layer (``hgnull config set`` values), then process env.
+    from agent.web_search_provider import get_provider_env
 
-    Mirrors the SearXNG provider's ``_searxng_url()`` so that values set through hgnull' config/.env layer
-    (``hgnull config set``, ``hgnull tools``) are honored here too — not just raw process-env exports.
-    Without this, a config-only ``SEARXNG_URL`` (or any provider key) leaves the backend auto-detect cascade
-    and ``check_web_api_key()`` blind to it. See #34290.
-    """
-    try:
-        from hermes_cli.config import get_env_value
-        val = get_env_value(name)
-    except Exception:
-        val = None
-    return ((os.getenv(name, "") if val is None else val) or "").strip()
+    return get_provider_env(name)
 
 
 def _has_env(name: str) -> bool:
@@ -59,11 +52,6 @@ def _load_web_config() -> dict:
         return load_config().get("web") or {}
     except Exception:
         return {}
-
-
-def _configured_backend(key: str = "backend") -> str:
-    """Lower-cased, stripped ``web.<key>`` value ("" when unset/null)."""
-    return (_load_web_config().get(key) or "").lower().strip()
 
 
 def _registry_call(func_name: str, default, *args):
@@ -97,38 +85,29 @@ def _probe(provider, method: str, context: str = "") -> Optional[bool]:
         return None
 
 
-def _get_backend() -> str:
-    """Shared web backend name. A stored ``web.backend`` is returned as-is — no availability probe, no
-    fallback — so a broken selection surfaces the vendor's honest error rather than silently rerouting.
-    The managed ``use_gateway`` selection also resolves to firecrawl with no ladder. Autodetect runs
-    whenever no SHARED web selection was ever stored: per-capability keys (``web.search_backend``,
-    ``web.extract_backend``) name only their own capability and never reroute the other (#113017)."""
-    configured = _configured_backend()
-    if configured:
-        # "nous" (managed subscription) is serviced by firecrawl, routed through the managed Tool Gateway.
-        return "firecrawl" if configured == NOUS_MANAGED_PROVIDER else configured
-    if read_selection("web") is not None:
-        # Shared selection exists (use_gateway) but no shared name: firecrawl, no ladder.
-        return "firecrawl"
+def _selection(capability: str | None = None) -> str | None:
+    return read_web_capability_selection(capability) or web_capability_selection(_load_web_config(), capability)
 
-    # Never-configured install.
-    return _autodetect_backend() or _keyless_backend() or "firecrawl"  # default (backward compat)
+
+def _get_backend() -> str:
+    """Preserve the disabled gateway marker instead of mapping it to a paid vendor."""
+    return _selection() or _autodetect_backend() or _keyless_backend() or "firecrawl"
 
 
 def _autodetect_backend() -> Optional[str]:
-    """Autodetect rungs above the keyless tier, or None. Explicit user credentials beat the managed-gateway
-    probe (a Nous OAuth token's tier may not grant web access; the gateway then fails at runtime with no
-    fallback). Free tiers trail paid."""
+    """Only unconfigured routes may use the credential ladder."""
+    if NOUS_MANAGED_PROVIDER in (_selection("search"), _selection("extract")):
+        return None
     backend_candidates = (
         ("tavily", _has_env("TAVILY_API_KEY")), ("perplexity", _has_env("PERPLEXITY_API_KEY")),
         ("exa", _has_env("EXA_API_KEY")),
-        ("parallel", _has_env("PARALLEL_API_KEY")), ("keenable", _has_env("KEENABLE_API_KEY")),
-        ("firecrawl", _has_env("FIRECRAWL_API_KEY") or _has_env("FIRECRAWL_API_URL")),
-        ("firecrawl", _is_tool_gateway_ready()), ("searxng", _has_env("SEARXNG_URL")),
+        ("parallel", _has_env("PARALLEL_API_KEY")),
+        ("firecrawl", check_firecrawl_api_key()),
+        ("searxng", _has_env("SEARXNG_URL")),
         ("brave-free", _has_env("BRAVE_SEARCH_API_KEY")), ("ddgs", _ddgs_package_importable()),
     )
     for backend, available in backend_candidates:
-        if available:
+        if available and allows_keyed_web_access(backend):
             return backend
 
     # Plugin-contributed providers (built-ins are covered above); probe the held object directly.
@@ -156,43 +135,23 @@ def _keyless_backend() -> Optional[str]:
 
 
 def _managed_web_search() -> bool:
-    """True when web_search is on the managed Nous route: the stored ``nous`` selection (a
-    ``web.search_backend: nous`` pin, else the shared one), or a never-configured install whose
-    autodetect lands on the gateway — the entitled Firecrawl gateway, or free Perplexity fast search
-    for any Nous identity when nothing else is configured (search-only: the extract ladder is
-    untouched). A stored vendor selection never is."""
-    search_pin = _configured_backend("search_backend")
-    if search_pin:
-        return search_pin == NOUS_MANAGED_PROVIDER
-    selected = read_selection("web")
-    if selected is not None:
-        return selected == NOUS_MANAGED_PROVIDER
-    backend = _autodetect_backend()
-    if backend == "firecrawl":
-        return not (_has_env("FIRECRAWL_API_KEY") or _has_env("FIRECRAWL_API_URL")) and _is_tool_gateway_ready()
-    from tools.managed_tool_gateway import peek_nous_access_token, resolve_free_search_gateway
-    return backend is None and resolve_free_search_gateway(token_reader=peek_nous_access_token) is not None
+    """Whether an old profile requests the retired search gateway."""
+    return _selection("search") == NOUS_MANAGED_PROVIDER
 
 
 def _get_search_backend() -> str:
-    """Backend for web_search: ``web.search_backend`` (strict, no probe) > ``web.backend`` > autodetect.
-    The managed Nous route (a ``nous`` pin or shared selection) serves search from Perplexity (extract
-    stays on Firecrawl); managed Firecrawl is the per-call fallback, see ``_memoized_search``."""
-    pin = _configured_backend("search_backend")
-    if pin and pin != NOUS_MANAGED_PROVIDER:
-        return pin
-    return "perplexity" if _managed_web_search() else _get_backend()
+    return _selection("search") or _get_backend()
 
 
 def _get_extract_backend() -> str:
-    """Backend for web_extract: ``web.extract_backend`` (strict, no probe) > ``web.backend`` > autodetect.
-    A ``nous`` pin is managed Firecrawl; the client picks the gateway route for that capability."""
-    pin = _configured_backend("extract_backend")
-    return "firecrawl" if pin == NOUS_MANAGED_PROVIDER else pin or _get_backend()
+    return _selection("extract") or _get_backend()
 
 
 def _ddgs_package_importable() -> bool:
     """ddgs is the only backend gated on package presence; single symbol so tests can patch it."""
+    from hgnull_hardening import is_strict_egress_enabled
+    if is_strict_egress_enabled():
+        return False
     try:
         import ddgs  # ty: ignore[import-not-found]  # optional dependency probed at runtime
         return True
@@ -216,11 +175,10 @@ def _xai_available() -> bool:
 _BUILTIN_AVAILABILITY = {
     "exa": lambda: _has_env("EXA_API_KEY"),
     "parallel": lambda: _has_env("PARALLEL_API_KEY"),
-    "keenable": lambda: _has_env("KEENABLE_API_KEY"),
+    "keenable": lambda: False,
     "firecrawl": lambda: check_firecrawl_api_key(),
-    "tavily": lambda: _has_env("TAVILY_API_KEY")
-    or any(_configured_backend(k) == "tavily" for k in ("backend", "search_backend", "extract_backend")),
-    "perplexity": lambda: _has_env("PERPLEXITY_API_KEY") or _managed_web_search(),
+    "tavily": lambda: _has_env("TAVILY_API_KEY"),
+    "perplexity": lambda: _has_env("PERPLEXITY_API_KEY"),
     "searxng": lambda: _has_env("SEARXNG_URL"),
     "brave-free": lambda: _has_env("BRAVE_SEARCH_API_KEY"),
     "ddgs": lambda: _ddgs_package_importable(),
@@ -235,30 +193,30 @@ def _is_backend_available(backend: str) -> bool:
 
     For plugin-registered backends (any name outside :data:`_LEGACY_WEB_BACKENDS`), availability is
     delegated to the provider's ``is_available()`` via the web_search_registry. This is the single
-    chokepoint through which ``_get_backend``, ``_get_capability_backend``, and ``check_web_api_key`` all
+    chokepoint through which ``_get_backend`` and ``check_web_api_key`` all
     resolve availability — fixing custom-provider discovery for every caller at once (issues #28651, #31873,
     #32698). Built-in backends keep their cheap hardcoded probes below.
     """
     backend = (backend or "").lower().strip()
+    if backend == NOUS_MANAGED_PROVIDER:
+        return False
     provider = None if backend in _LEGACY_WEB_BACKENDS else _registered_web_provider(backend)
     if provider is not None:
         return _probe(provider, "is_available") or False
     probe = _BUILTIN_AVAILABILITY.get(backend)
-    return probe() if probe else False
+    return bool(probe and probe() and allows_keyed_web_access(backend))
 
 
 # ─── Firecrawl Client ──────────────────────────────────────────────────────── After PR #25182, the
 # firecrawl client, lazy SDK proxy, dual-auth config resolution, response normalizers, and
 # check_firecrawl_api_key() all live in plugins.web.firecrawl.provider.
 def _web_requires_env() -> list[str]:
-    """Tool-registry metadata env vars for the web backends. Gateway vars are always listed: gating them
-    on ``managed_nous_tools_enabled()`` cost a synchronous portal HTTP refresh at every CLI startup.
-    Contract: set var -> tool sees it; extras are harmless for the not-logged-in."""
+    """Only direct provider settings are relevant to the web tools."""
     return [
-        "EXA_API_KEY", "PARALLEL_API_KEY", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "KEENABLE_API_KEY", "FIRECRAWL_API_KEY",
-        "FIRECRAWL_API_URL", "FIRECRAWL_GATEWAY_URL", "PERPLEXITY_GATEWAY_URL", "TOOL_GATEWAY_DOMAIN", "TOOL_GATEWAY_SCHEME",
-        "TOOL_GATEWAY_USER_TOKEN",
+        "EXA_API_KEY", "PARALLEL_API_KEY", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "FIRECRAWL_API_KEY",
+        "FIRECRAWL_API_URL", "SEARXNG_URL", "BRAVE_SEARCH_API_KEY",
     ]
+
 
 _debug = DebugSession("web_tools", env_var="WEB_TOOLS_DEBUG")
 
@@ -330,10 +288,11 @@ def web_search_tool(query: str, limit: int = 5) -> str:
         from tools.context import is_interrupted
         if is_interrupted():
             return tool_error("Interrupted", success=False)
-        # Sync only — every provider's search() is sync.
+        backend = _get_search_backend()
+        if backend == NOUS_MANAGED_PROVIDER:
+            return tool_error(WEB_GATEWAY_DISABLED, success=False)
         _ensure_web_plugins_loaded()
         from agent.web_search_registry import get_active_search_provider, get_provider as _wsp_get_provider  # ty: ignore[missing-module-member]  # dynamically exported by ProviderRegistry.export(globals())
-        backend = _get_search_backend()
         provider = _wsp_get_provider(backend) if backend else None
         if provider is None or not provider.supports_search():
             if provider is None and backend and selection_exists("web"):
@@ -383,8 +342,7 @@ def _memoized_search(provider, query: str, limit: int) -> dict:
         return resp, False
 
     def _served_after_failure(error: str, fetch_limit: int) -> Optional[dict]:
-        """Managed Firecrawl for a failed managed Perplexity call, else the one-shot keyless rescue when
-        eligible; None means the vendor's own failure stands."""
+        """A disabled fallback leaves the original vendor failure intact."""
         fallback = _managed_search_fallback(provider, error, query, fetch_limit)
         if fallback is not None:
             return fallback
@@ -409,6 +367,9 @@ async def web_extract_tool(urls: list[Any], format: str | None = None, char_limi
     pointing at the stored full text; inline base64 images become ``[IMAGE: alt]``. URLs carrying secrets are
     refused before any fetch; private-network URLs are blocked per entry. Returns JSON ``{"results": [...]}``.
     """
+    # Refuse before DNS, cache lookup, plugin discovery or a provider call.
+    if _selection("extract") == NOUS_MANAGED_PROVIDER:
+        return tool_error(WEB_GATEWAY_DISABLED, success=False)
     normalized_urls, normalized_indices, invalid_urls, blocked = _validate_extract_urls(urls)
     if blocked is not None:
         return blocked
@@ -482,44 +443,43 @@ def _provider_is_ready(provider) -> bool:
     return bool(ready or _probe(provider, "is_keyless_available", " during readiness check"))
 
 
-# Credential probes that back other tools but serve no registered web backend: ``xai`` is
-# probed via has_xai_credentials() for TTS/media only, so it must not light this gate. A
-# stored ``web.backend: xai`` still counts since _get_backend returns a configured
-# selection as-is and dispatch surfaces the honest "unknown provider" error.
-_WEB_CHECK_SKIP = frozenset({"xai"})
+def _ready_web_backend(capability: str) -> str | None:
+    """Return only the backend that can serve this capability on its selected route.
+
+    A saved but ineligible choice must never inherit readiness from another
+    vendor or the other capability. Resolve unconfigured routes as dispatch does.
+    """
+    backend = _get_search_backend() if capability == "search" else _get_extract_backend()
+    if not backend or backend == NOUS_MANAGED_PROVIDER:
+        return None
+    provider = _registered_web_provider(backend)
+    if provider is not None and not _probe(provider, f"supports_{capability}"):
+        return None
+    if backend in _LEGACY_WEB_BACKENDS:
+        # Discovery may not yet have populated the registry at startup.
+        if capability == "extract" and backend in {"brave-free", "ddgs", "searxng", "xai"}:
+            return None
+        return backend if _is_backend_available(backend) else None
+
+    if provider is None:
+        _ensure_web_plugins_loaded()
+        provider = _registry_call(f"get_active_{capability}_provider", None)
+        if getattr(provider, "name", None) != backend:
+            return None
+    return backend if _provider_is_ready(provider) else None
 
 
 def check_web_api_key() -> bool:
-    """``check_fn`` gate for web_search / web_extract: is any web backend available?
+    """The web toolset is available if either individual tool can run."""
+    return _web_search_ready() or _web_extract_ready()
 
-    A plugin-registered provider reporting ``is_available()`` must light the tools up even with no
-    built-in credentials; resolution funnels through :func:`_is_backend_available`.
 
-    See #28651, #31873.
-    """
-    # Boolean OR over configured + built-ins — probe order is irrelevant here.
-    candidates = ([c for c in (_configured_backend(),) if c]
-                  + [b for b in _LEGACY_WEB_BACKENDS if b not in _WEB_CHECK_SKIP])
-    if any(_is_backend_available(backend) for backend in candidates):
-        return True
-    # Plugin path. Discovery must run first: check_fn fires at tool-registration time, before any dispatch.
-    try:
-        _ensure_web_plugins_loaded()
-        from agent.web_search_registry import get_active_search_provider, get_active_extract_provider
-        for provider in (get_active_search_provider(), get_active_extract_provider()):
-            if provider is not None and getattr(provider, "name", None) in _WEB_CHECK_SKIP:
-                # The registry's single-eligible / legacy walk picked a built-in that _get_backend
-                # never autodetects (the explicit-config case was handled above): the dispatcher
-                # would route to the keyless tier instead, so gate on exactly that.
-                if _keyless_backend() is not None:
-                    return True
-                continue
-            if _provider_is_ready(provider):
-                return True
-        return False
-    except Exception as exc:
-        logger.debug("web provider registry availability check failed: %s", exc)
-        return False
+def _web_search_ready() -> bool:
+    return _ready_web_backend("search") is not None
+
+
+def _web_extract_ready() -> bool:
+    return _ready_web_backend("extract") is not None
 
 
 # ─── Registry ─────────────────────────────────────────────────────────────────
@@ -572,7 +532,7 @@ WEB_EXTRACT_SCHEMA = {
 registry.register(
     name="web_search", toolset="web", schema=WEB_SEARCH_SCHEMA,
     handler=lambda args, **kw: web_search_tool(args.get("query", ""), limit=args.get("limit", 5)),
-    check_fn=check_web_api_key, requires_env=_web_requires_env(), emoji="🔍",
+    check_fn=_web_search_ready, requires_env=_web_requires_env(), emoji="🔍",
     max_result_size_chars=100_000,
 )
 registry.register(
@@ -581,6 +541,6 @@ registry.register(
         args.get("urls", [])[:5] if isinstance(args.get("urls"), list) else [], "markdown",
         char_limit=args.get("char_limit"),
     ),
-    check_fn=check_web_api_key, requires_env=_web_requires_env(), is_async=True, emoji="📄",
+    check_fn=_web_extract_ready, requires_env=_web_requires_env(), is_async=True, emoji="📄",
     max_result_size_chars=100_000,
 )

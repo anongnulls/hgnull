@@ -20,12 +20,19 @@ logger = logging.getLogger(__name__)
 # Prefix a caller uses in ``extra_env`` to force a blocklisted var through.
 _HERMES_PROVIDER_ENV_FORCE_PREFIX = "HGNULL_INTERNAL_FORCE_"
 
-# Hermes-managed AWS *inference* credentials for ``auth_type="aws_sdk"`` (Bedrock):
-# only the Bedrock bearer token, which no aws/terraform/boto3 toolchain uses. The
-# general AWS chain stays inheritable on purpose — the local terminal is the user's
-# trusted operator shell (SECURITY.md §3.2) and env_passthrough can never re-allow a
-# blocklisted name (GHSA-rhgp-j443-p4rf), so blocking it would be unrecoverable.
-_AWS_SDK_CREDENTIAL_ENV_VARS = frozenset({"AWS_BEARER_TOKEN_BEDROCK"})
+# Never pass cloud credentials into general-purpose user shells. Session
+# tools can keep non-sensitive settings such as the region and real HOME.
+_CLOUD_CREDENTIAL_ENV_VARS = frozenset({
+    "AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
+    "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH",
+    "AZURE_CLIENT_CERTIFICATE_PASSWORD", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_CONFIG_DIR",
+    "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CONFIG", "CLOUDSDK_AUTH_ACCESS_TOKEN",
+    "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "GOOGLE_APPLICATION_CREDENTIALS",
+})
 
 # URLs a hosting deployment stamps into the gateway's launch environment, each with its credential:
 # the status report URL and the brokered sleep URL. Tier 1, so the scrub drops them (the terminal
@@ -41,10 +48,10 @@ DEPLOYMENT_STAMP_ENV: frozenset[str] = frozenset({
 # process env (systemd ``Environment=``).
 DASHBOARD_LAUNCH_LOGIN_ENV = ("HGNULL_DASHBOARD_BASIC_AUTH_USERNAME", "HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD_HASH")
 
-_STATIC_PROVIDER_ENV_BLOCKLIST = DEPLOYMENT_STAMP_ENV | frozenset({
+_STATIC_PROVIDER_ENV_BLOCKLIST = DEPLOYMENT_STAMP_ENV | _CLOUD_CREDENTIAL_ENV_VARS | frozenset({
     "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_ORG_ID",
     "OPENAI_ORGANIZATION", "OPENROUTER_API_KEY", "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN", "LLM_MODEL", "GOOGLE_API_KEY",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_TOKEN", "LLM_MODEL", "GOOGLE_API_KEY",
     "GEMINI_API_KEY", "GEMINI_BASE_URL",
     "HGNULL_GOOGLE_OAUTH_CLIENT_ID", "HGNULL_GOOGLE_OAUTH_CLIENT_SECRET", "CLAUDE_CODE_OAUTH_TOKEN",
     # Path to a GCP service-account JSON, not a bare key, so OPTIONAL_ENV_VARS
@@ -152,8 +159,6 @@ def _build_provider_env_blocklist() -> frozenset:
         from hermes_cli.auth import PROVIDER_REGISTRY
         for pconfig in PROVIDER_REGISTRY.values():
             blocked.update(pconfig.api_key_env_vars)
-            if pconfig.auth_type == "aws_sdk":
-                blocked.update(_AWS_SDK_CREDENTIAL_ENV_VARS)
             if pconfig.base_url_env_var:
                 blocked.add(pconfig.base_url_env_var)
     except ImportError:
@@ -189,7 +194,7 @@ def _build_adapter_secret_env() -> frozenset:
     # catalog plugins are absent: gateway_restart_env reads this set too). Those rows live on the adapter's
     # PlatformEntry, which this import-time policy cannot load without importing every adapter;
     # tests/gateway/test_platform_env_overrides.py pins that every such secret is listed here.
-    names: set[str] = {"MSGRAPH_CLIENT_SECRET", "MSGRAPH_WEBHOOK_CLIENT_STATE", "QQ_STT_API_KEY", "QQ_CLIENT_SECRET",
+    names: set[str] = {"PHOTON_SIDECAR_TOKEN", "MSGRAPH_CLIENT_SECRET", "MSGRAPH_WEBHOOK_CLIENT_STATE", "QQ_STT_API_KEY", "QQ_CLIENT_SECRET",
                        "FEISHU_ENCRYPT_KEY", "FEISHU_VERIFICATION_TOKEN", "YUANBAO_APP_KEY"}
     names.update(name.upper() for name, meta in OPTIONAL_ENV_VARS.items()
                  if name in CORE_DECLARED_ENV_NAMES
@@ -322,6 +327,9 @@ def _is_provider_env_blocklisted(name: str, _registered: frozenset | None = None
     if upper in _registered:
         return True
     base = _NUMBERED_SIBLING_RE.sub("", upper)
+    # Unlisted providers can be configured at runtime, including numbered keys.
+    if base.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_ACCESS_TOKEN", "_CLIENT_SECRET")):
+        return True
     return base != upper and (base in _HERMES_PROVIDER_ENV_BLOCKLIST or base in _registered)
 
 

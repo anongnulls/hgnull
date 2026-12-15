@@ -56,7 +56,7 @@ PERSONAL_CHECK_ALLOWLIST_FILES: frozenset[str] = frozenset(
     }
 )
 
-BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".wav", ".ogg", ".tflite"}
+BINARY_SUFFIXES = {".heic", ".heif", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".wav", ".ogg", ".tflite"}
 JS_WORKSPACES = (".", "apps/shared", "ui-tui", "ui-tui/packages/hgnull-ink", "web")
 
 
@@ -190,6 +190,8 @@ def audit_manifests(strip_manifest: dict, stubs_manifest: dict, findings: list[F
         if not rel:
             continue
         name = Path(rel).name
+        if re.match(r"^(?:skills/sync-[^/]+(?:/|$)|[^/]*_sync\.md$)", rel.casefold()):
+            findings.append(Finding(rule="forbidden-path", file=rel, detail="Unexpected sync instructions"))
         if rel != "AGENTS.md" and name in ("AGENTS.md", "CLAUDE.md"):
             findings.append(
                 Finding(
@@ -667,7 +669,7 @@ def audit_compiled_dist(
                             "Compiled JS bundle contains an unresolved module import error ('Could not resolve \"...\"')",
                         )
                     )
-            is_legal_notice = full.name in {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"} or full.name.endswith("-OFL.txt")
+            is_legal_notice = full.name in {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt", "JAVASCRIPT_LICENSES.txt"} or full.name.endswith("-OFL.txt")
             if not is_legal_notice:
                 _audit_branding(rel, content, findings, frontend=True)
                 lower = content.lower()
@@ -940,6 +942,7 @@ PROVENANCE_BAN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 PROVENANCE_SCAN_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".css", ".html"}
 PINNED_BINARY_EXTS = {
+    ".heic", ".heif",
     ".wasm", ".node", ".so", ".dylib", ".dll", ".exe", ".pdf",
     ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".wav", ".mp4",
     ".ogg", ".tflite",
@@ -953,11 +956,6 @@ FORBIDDEN_TAINTED_PATHS: tuple[str, ...] = (
     "skills/index-cache/lobehub_index.json",
     "speech/synthesis/neutts_samples",
 )
-UPSTREAM_TRADEMARKED_SCOPES = (
-    "@nous-research/",
-    "@hermes/",
-)
-UPSTREAM_TRADEMARKED_BARE_NAMES = frozenset({"hermes", "hermes-agent"})
 TIER3_PACKAGE_LICENSE_RE = re.compile(r"\b(?:AGPL|GPL|SSPL|BUSL|BSL-1\.1|PolyForm|CC-BY-NC|UNLICENSED)\b", re.IGNORECASE)
 OAUTH_PLACEHOLDER_VALUES = frozenset({"", "disabled"})
 OAUTH_JS_DIRECT_ASSIGN_RE = re.compile(
@@ -1048,7 +1046,7 @@ def audit_license_and_provenance(
         if not has_lic:
             findings.append(Finding("missing-vendor-license", vdir, f"Vendored directory missing LICENSE/COPYING file: {vdir}"))
 
-    # Enforce private: true on all workspace package.json files using upstream scopes/names & reject Tier-3 licenses.
+    # Enforce private: true on every package.json & reject Tier-3 licenses.
     for rel in tracked_files:
         if Path(rel).name != "package.json":
             continue
@@ -1061,10 +1059,7 @@ def audit_license_and_provenance(
             findings.append(Finding("invalid-package", rel, f"Invalid JSON in package.json: {exc}"))
             continue
         pkg_name = str(pkg_obj.get("name") or "")
-        if (
-            pkg_name.startswith(UPSTREAM_TRADEMARKED_SCOPES)
-            or pkg_name.lower() in UPSTREAM_TRADEMARKED_BARE_NAMES
-        ) and pkg_obj.get("private") is not True:
+        if pkg_obj.get("private") is not True:
             findings.append(
                 Finding(
                     "non-private-upstream-package",
@@ -1119,17 +1114,42 @@ def audit_license_and_provenance(
         if "JetBrains Mono" in css_txt and "Apache-2.0" in css_txt:
             findings.append(Finding("font-license-mismatch", "web/src/index.css", "JetBrains Mono is SIL OFL 1.1, not Apache-2.0"))
 
+    runtime_table = REPO_ROOT / "pm/termux_runtime_libs.json"
+    if runtime_table.is_file():
+        table = json.loads(runtime_table.read_text(encoding="utf-8"))
+        if table.get("libs") != {} or table.get("licenses") is not None:
+            findings.append(Finding("banned-tool-pin", "pm/termux_runtime_libs.json",
+                                    "Android runtime packages must be supplied separately"))
     pm_lock = REPO_ROOT / "pm/lock.json"
     if pm_lock.is_file():
         pm_txt = pm_lock.read_text(encoding="utf-8")
-        if re.search(r"-gpl-\d|ffmpeg\.martin-riedl\.de|PortableGit|bitwarden/sdk-sm|cudart-|electron-builder-binaries", pm_txt):
+        packages = json.loads(pm_txt)["packages"]
+        if re.search(
+            r"-gpl-\d|ffmpeg\.martin-riedl\.de|PortableGit|bitwarden/sdk-sm|cudart-|electron-builder-binaries"
+            r"|Microsoft\.VC[^/\s]*\.Redist\.|libgomp1[_-]|\.(?:deb|rpm|vsix)(?:[?#\"\s]|$)",
+            json.dumps(packages), re.IGNORECASE,
+        ):
             findings.append(
                 Finding(
                     "banned-tool-pin",
                     "pm/lock.json",
-                    "pm/lock.json must not pin GPL FFmpeg, PortableGit, bitwarden/sdk-sm, cudart-, or electron-builder-binaries",
+                    "Unsupported tool archive in pm/lock.json. Check the removed dependencies list.",
                 )
             )
+        if "termux-docker" in packages:
+            builder = packages["termux-docker"]
+            digest = builder.get("version")
+            image = "termux/termux-docker"
+            expected = {"linux-arm64-bionic": {"url": f"docker://{image}@{digest}"}}
+            if (not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                    or builder.get("artifacts") != expected):
+                findings.append(Finding("builder-pin", "pm/lock.json", "Inconsistent Termux base image pin"))
+            else:
+                for doc in ("NOTICE", "THIRD_PARTY_LICENSES.txt"):
+                    path = REPO_ROOT / doc
+                    body = path.read_text(encoding="utf-8") if path.is_file() else ""
+                    if image not in body or digest not in body:
+                        findings.append(Finding("builder-notice", doc, "Missing Termux build image or current digest"))
 
     allowed_oauth_ids = set(strip_manifest.get("allowedOAuthClientIds", []))
     for rel in tracked_files:

@@ -16,7 +16,6 @@ _EXPORTS: dict[str, str] = {
     "_SDK_CLASSES": "tools.mcp.auth.storage",
     "_assigned_cimd_ports": "tools.mcp.auth.flows",
     "_USER_SKIPPED_SENTINEL": "tools.mcp.auth.flows",
-    "_FIGMA_DCR_CLIENT_NAME": "tools.mcp.auth.flows",
     "_FIGMA_DEFAULT_SCOPE": "tools.mcp.auth.flows",
     "_TOKEN_DIR_NAME": "tools.mcp.auth.storage",
     "_get_token_dir": "tools.mcp.auth.storage",

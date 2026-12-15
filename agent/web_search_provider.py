@@ -15,50 +15,63 @@ Response shapes (legacy contract, the tool wrapper does not translate)::
 from __future__ import annotations
 
 import abc
-import os
 from typing import Any, Dict, List
 
 from agent.provider_base import ProviderBase
 
 
-def get_provider_env(name: str) -> str:
-    """Config-aware env lookup (``os.environ`` first, then ``~/.hgnull/.env``) so
-    credentials set through the config layer are visible in gateway sessions /
-    delegate children / subprocess runs. Stripped value, or ``""`` when unset.
+def allows_keyed_web_access(name: str, web: dict | None = None, *, capability: str | None = None) -> bool:
+    """Never infer direct billing permission from a managed or free-only choice."""
+    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, web_capability_selection
 
-    Falls back to a bare ``os.getenv`` when the config module is unavailable (stripped installs, early
-    import contexts). See #40190. Never when a profile secret scope is bound: a scoped miss means the
-    served profile has no key, and ``os.environ`` holds the LAUNCH profile's — a routed profile without
-    an Exa/Parallel key must be refused, not search on another profile's key.
-    """
-    try:
-        from hermes_cli.config import get_env_value
-
-        val = get_env_value(name)
-    except Exception as exc:
+    if web is None:
         try:
-            from agent.secret_scope import UnscopedSecretError
-        except ImportError:
-            UnscopedSecretError = ()  # type: ignore[assignment,misc]
-        if isinstance(exc, UnscopedSecretError):
-            raise
-        val = None
-    scope_bound, multiplex_active = _secret_scope_state()
-    if val is None and multiplex_active and not scope_bound:
-        from agent.secret_scope import UnscopedSecretError
+            from hermes_cli.config import load_config
 
-        raise UnscopedSecretError(name, f"get_provider_env({name!r}) called with no active profile scope")
-    if val is None and not scope_bound:
-        val = os.getenv(name, "")
-    return (val or "").strip()
+            web = load_config().get("web", {})
+        except Exception:
+            return False
+    if not isinstance(web, dict):
+        return False
+    routes = {cap: web_capability_selection(web, cap) for cap in ("search", "extract")}
+    if NOUS_MANAGED_PROVIDER in routes.values():
+        # A provider can be available for its direct capability only. Recheck
+        # the individual capability at dispatch, even if a client is cached.
+        if capability is None:
+            if name not in routes.values():
+                return False
+        elif routes.get(capability) != name:
+            return False
+    if name in {"ddgs", "searxng"}:
+        return True
+    tiers = web.get("provider_tier", {})
+    if not isinstance(tiers, dict):
+        return False
+    return str(tiers.get(name, "")).strip().lower() in {"", "auto", "paid"}
 
 
-def _secret_scope_state() -> tuple[bool, bool]:
-    try:
-        from agent.secret_scope import current_secret_scope, is_multiplex_active
-    except Exception:
-        return False, False
-    return current_secret_scope() is not None, is_multiplex_active()
+def require_keyed_web_access(name: str, capability: str | None = None) -> None:
+    if not allows_keyed_web_access(name, capability=capability):
+        from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, WEB_GATEWAY_DISABLED, read_web_capability_selection
+
+        if read_web_capability_selection(capability) == NOUS_MANAGED_PROVIDER:
+            raise ValueError(WEB_GATEWAY_DISABLED)
+        raise ValueError(f"Keyed requests disabled for {name}. Check web.provider_tier.{name} in your profile.")
+
+
+def get_provider_env(name: str) -> str:
+    """Resolve keys and endpoint overrides through the same profile policy.
+
+    A bound scope owns even an empty value. Never retry a denied lookup in
+    the launch environment or the launch profile's file.
+    """
+    from agent.secret_scope import current_secret_scope, get_secret_str, is_multiplex_active
+
+    if current_secret_scope() is not None or is_multiplex_active():
+        return get_secret_str(name).strip()
+    from hermes_cli.config import get_env_value
+
+    return (get_env_value(name) or "").strip()
 
 
 class WebSearchProvider(ProviderBase):

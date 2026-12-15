@@ -60,18 +60,25 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.14"
+          version: "0.13.15"
           enable-cache: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.26.0
+          version: 12.29.0
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.15.0"
+
+      - name: Audit locked workspace and packaging dependencies
+        run: |
+          pnpm audit --audit-level=low
+          (cd nix/node-gyp && npm audit --package-lock-only --audit-level=low)
+          uv audit --locked
+          (cd pm && uv audit --locked)
 
       - name: Install from locked sources
         env:
@@ -80,6 +87,7 @@ jobs:
         run: |
           just install
           test -x "$HGNULL_BIN_DIR/hgnull"
+          HGNULL_HOME="$(mktemp -d)" "$HGNULL_BIN_DIR/hgnull" --version
           test -x "$HGNULL_BIN_DIR/hgnull-acp"
 
       - name: Compile verification scripts
@@ -100,6 +108,17 @@ jobs:
 
       - name: Test repository checks and merge handling
         run: |
-          node --test scripts/audit-repository.test.mjs
+          node --test scripts/audit-repository.test.mjs scripts/build-notices.test.mjs
           .venv/bin/python tests/test_privacy_audit.py
           .venv/bin/python tests/test_sync_upstream.py
+
+      - name: Verify the managed Node runtime and optional npm tool
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/pm-tests
+          HGNULL_HOME: ${{ runner.temp }}/pm-test-home
+        run: |
+          uv run --locked --group dev python -m pytest -q \
+            tests/pm/test_npm_self_install.py \
+            tests/pm/test_pm_core.py::test_runtime_roots_include_node_but_leave_npm_opt_in \
+            tests/pm/test_pm_core.py::test_store_path_dirs_include_node_npm_when_installed \
+            tests/pm/test_lock_artifact_shape.py tests/pm/test_pnpm_package.py

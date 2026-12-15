@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { frontendArgs, isMain, productOutput, publishDirectory, repoRoot, withProduct, workspaceTool } from './frontend-common.mjs'
+import { writeNotices } from './notices.mjs'
 import { recordProduct, buildInputs } from './freshness.mjs'
 
 // `react-devtools-core` is only imported when DEV=true at runtime (Ink dev
@@ -71,12 +72,14 @@ const syncYogaLayout = {
 
 export async function buildTui(options) {
   const { source, out: destination } = productOutput(options.source, options.out, ['ui-tui', 'apps/shared', 'node_modules'])
-  const { build } = await import(pathToFileURL(workspaceTool(source, 'ui-tui', 'esbuild')).href)
+  const esbuild = workspaceTool(source, 'ui-tui', 'esbuild')
+  const { build } = await import(pathToFileURL(esbuild).href)
   const root = join(source, 'ui-tui')
   const inputs = buildInputs(source, 'tui')
   await withProduct(destination, async product => {
     const out = join(product, 'dist/entry.js')
-    await build({
+    const { metafile } = await build({
+      metafile: true,
       absWorkingDir: root,
       entryPoints: [resolve(root, 'src/entry.tsx')],
       bundle: true,
@@ -113,9 +116,8 @@ export async function buildTui(options) {
     for (const name of ['gateway_bootstrap.py', 'clipboard_image.py']) {
       cpSync(join(root, 'scripts', name), join(helpers, name))
     }
-    for (const notice of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) {
-      cpSync(join(source, notice), join(product, 'dist', notice))
-    }
+    const modules = Object.values(metafile.outputs).flatMap(output => Object.keys(output.inputs))
+    writeNotices(source, join(product, 'dist'), root, [esbuild, ...modules])
     writeFileSync(join(product, 'package.json'), JSON.stringify({ type: 'module' }) + '\n')
     recordProduct({ source, product: 'tui', out: join(product, 'dist'), inputs })
   })

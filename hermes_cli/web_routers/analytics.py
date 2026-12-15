@@ -335,5 +335,16 @@ async def get_models_analytics(
     profile: Optional[str] = None,
 ):
     """Return model analytics without blocking the serving event loop."""
-    with corrupt_store_as_status(_session_db_path_for_profile(profile)):
+    path = _session_db_path_for_profile(profile)
+    # A fresh profile has no usage yet. Do not initialize a store on browse,
+    # and keep unreadable, empty or corrupt existing files on the error path.
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return {"models": [], "period_days": days, "totals": {
+            "distinct_models": 0, "total_input": 0, "total_output": 0,
+            "total_cache_read": 0, "total_reasoning": 0, "total_estimated_cost": 0,
+            "total_actual_cost": 0, "total_sessions": 0, "total_api_calls": 0,
+        }}
+    with corrupt_store_as_status(path):
         return await asyncio.to_thread(_get_models_analytics, days, profile)

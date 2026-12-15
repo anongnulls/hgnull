@@ -1,20 +1,17 @@
-"""Firecrawl web search + extract provider (direct SDK, keyless cloud, or Nous tool-gateway).
-
-Config: ``web.backend`` / ``web.search_backend`` / ``web.extract_backend: firecrawl``.
-Env: FIRECRAWL_API_KEY, FIRECRAWL_API_URL (self-hosted), FIRECRAWL_GATEWAY_URL / TOOL_GATEWAY_*.
-"""
+"""Firecrawl web search and extraction via a keyed SDK or explicit self-hosted instance."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
-from plugins.web._common import BaseWebSearchProvider, keyless_extract, keyless_search, search_fail, search_ok, setup_schema, with_origin_status
+from agent.web_search_provider import allows_keyed_web_access, require_keyed_web_access
+from plugins.web._common import BaseWebSearchProvider, client_cache_tag, search_fail, search_ok, setup_schema, with_origin_status
 from tools import managed_tool_gateway as _gateway
-from tools import tool_backend_helpers as _backend_helpers
 from utils.url_safety import is_safe_url
 # Module-level (cheap import) so tests can monkeypatch the policy gate on this module.
 from tools.website_policy import check_website_access
@@ -69,51 +66,49 @@ def _wt():
 
 
 def _env(name: str) -> str:
-    from hermes_cli.config import get_env_value
-    return (get_env_value(name) or "").strip()
+    from agent.web_search_provider import get_provider_env
+    return get_provider_env(name)
+
+
+def _self_hosted_url(value: str) -> bool:
+    """An empty or public cloud URL must never authorize anonymous access."""
+    try:
+        split = urlsplit(value)
+        host = (split.hostname or "").rstrip(".")
+        return bool(
+            split.scheme in {"http", "https"} and host and not split.username
+            and not split.password and not split.query and not split.fragment
+            and host != "firecrawl.dev" and not host.endswith(".firecrawl.dev")
+        )
+    except ValueError:
+        return False
 
 
 def _get_direct_firecrawl_config() -> Optional[tuple]:
-    """Direct Firecrawl ``(mode, kwargs, cache_key)`` or None. ``mode`` is ``"sdk"`` (keyed / self-hosted) or
-    ``"keyless"`` (explicit selection + no credentials → anonymous public cloud; the explicit selection is
-    required so an unconfigured install never silently routes to it)."""
+    """Pin the endpoint explicitly so the SDK cannot infer it from the shell."""
+    if not allows_keyed_web_access("firecrawl"):
+        return None
     api_key = _env("FIRECRAWL_API_KEY")
     api_url = _env("FIRECRAWL_API_URL").rstrip("/")
-    if api_key or api_url:
-        return "sdk", {k: v for k, v in (("api_key", api_key), ("api_url", api_url)) if v}, ("direct", api_url or None, api_key or None)
-    if _is_explicit_firecrawl_selection():
-        return "keyless", {"api_url": _FIRECRAWL_CLOUD_API_URL}, ("direct-keyless", _FIRECRAWL_CLOUD_API_URL, None)
+    if api_key:
+        origin = api_url or _FIRECRAWL_CLOUD_API_URL
+        return "sdk", {"api_key": api_key, "api_url": origin}, client_cache_tag("direct", origin, api_key)
+    if _self_hosted_url(api_url):
+        return "self-hosted", {"api_url": api_url}, client_cache_tag("self-hosted", api_url)
     return None
 
 
-def _is_explicit_firecrawl_selection() -> bool:
-    from plugins.web.keyless_mcp import _web_config_selects
-    return _web_config_selects("firecrawl")
-
-
 def _use_keyless_ring(capability: Optional[str] = None) -> bool:
-    """Route via the keyless ring only with no direct credentials, when the managed Nous
-    gateway isn't the selected path for *capability*, and the keyless tier isn't disabled or pinned paid."""
-    if _env("FIRECRAWL_API_KEY") or _env("FIRECRAWL_API_URL"):
-        return False
-    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
-    from plugins.web.keyless_mcp import use_keyless
-    # Both probes are optional layers: a failing probe never blocks the ring.
-    for probe in (lambda: read_web_capability_selection(capability) == NOUS_MANAGED_PROVIDER,
-                  lambda: _is_tool_gateway_ready() and not _is_explicit_firecrawl_selection()):
-        try:
-            if probe():
-                return False
-        except Exception:
-            pass
-    return use_keyless("firecrawl", "")
+    """Compatibility probe for the disabled anonymous fallback pool."""
+    return False
 
 
 class _KeylessFirecrawlClient:
-    """Minimal REST client for Firecrawl's keyless cloud mode; duck-types the SDK's
-    ``search`` / ``scrape`` and never sends an Authorization header."""
+    """REST transport for an explicitly configured, unauthenticated self-hosted instance."""
 
-    def __init__(self, api_url: str = _FIRECRAWL_CLOUD_API_URL):
+    def __init__(self, api_url: str):
+        if not _self_hosted_url(api_url):
+            raise ValueError("Set FIRECRAWL_API_URL to your self-hosted Firecrawl instance.")
         self.api_url = api_url.rstrip("/")
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -144,81 +139,35 @@ def _is_tool_gateway_ready() -> bool:
 
 
 def check_firecrawl_api_key() -> bool:
-    """True when the route selected via ``hermes tools`` (or, on a never-configured
-    install, either route) is usable."""
-    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
-
-    def _usable(selected) -> bool:
-        if selected == NOUS_MANAGED_PROVIDER:
-            return _is_tool_gateway_ready()
-        return _get_direct_firecrawl_config() is not None or (selected is None and _is_tool_gateway_ready())
-
-    # Search and extract can each pick their route (own key vs gateway); usable if either one is.
-    return any(_usable(read_web_capability_selection(cap)) for cap in ("search", "extract"))
+    """Only direct cloud credentials or an explicit self-hosted endpoint work."""
+    return _get_direct_firecrawl_config() is not None
 
 
 def is_managed_route(capability: Optional[str] = None) -> bool:
-    """True when Firecrawl calls for *capability* go through the Nous Tool Gateway rather than the user's
-    own key / instance — the same decision :func:`_get_firecrawl_client` makes, without building a client."""
-    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
-    selected = read_web_capability_selection(capability)
-    if selected is not None or _is_explicit_firecrawl_selection():
-        return selected == NOUS_MANAGED_PROVIDER
-    return _get_direct_firecrawl_config() is None and _is_tool_gateway_ready()
-
-
-def _firecrawl_backend_help_suffix() -> str:
-    return ", or use the Nous Tool Gateway via your subscription (FIRECRAWL_GATEWAY_URL or TOOL_GATEWAY_DOMAIN)" if _backend_helpers.managed_nous_tools_enabled() else ""
+    """The managed gateway is disabled, including for previously saved profiles."""
+    return False
 
 
 def _get_firecrawl_client(capability: Optional[str] = None) -> Any:
-    """Get or create the cached Firecrawl client. Strict selection semantics on the stored selection for
-    *capability* (``web.<capability>_backend``, else the shared ``web`` selection): ``"nous"`` → managed Tool
-    Gateway ONLY; any other stored backend → direct Firecrawl ONLY (never a silent managed fallback billed to
-    Nous); never-configured → direct when present, else managed. Raises ValueError when the resolved path is
-    unusable."""
-    wt = _wt()
-    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection, selection_error
-    selected = read_web_capability_selection(capability)
-    direct_config = _get_direct_firecrawl_config()
+    """Never reinterpret a legacy managed choice as a direct, billable request."""
+    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
 
-    def _managed():
-        gw = _gateway.resolve_managed_tool_gateway("firecrawl", token_reader=_gateway.read_nous_access_token)
-        if gw is None:
-            return None
-        return "sdk", {"api_key": gw.nous_user_token, "api_url": gw.gateway_origin}, ("tool-gateway", gw.gateway_origin, gw.nous_user_token)
-
-    def _unconfigured_message() -> str:
-        message = "Web tools are not configured. Set FIRECRAWL_API_KEY for cloud Firecrawl or set FIRECRAWL_API_URL for a self-hosted Firecrawl instance."
-        if _backend_helpers.managed_nous_tools_enabled():
-            return message + " With your Nous subscription you can also use the Tool Gateway. run `hermes tools` and select Nous Subscription as the web provider."
-        return message + " " + _backend_helpers.nous_tool_gateway_unavailable_message("managed Firecrawl web tools")
-
-    # (resolved config, log detail, error message) per selection state; the message is built lazily.
-    if selected == NOUS_MANAGED_PROVIDER:
-        resolved, log, message = _managed(), "the Nous Subscription web selection is stored but the tool gateway is unavailable.", lambda: selection_error(
-            "web", NOUS_MANAGED_PROVIDER, "the Nous Tool Gateway is not available (not entitled or unreachable)")
-    elif selected is not None or _is_explicit_firecrawl_selection():
-        # Stored vendor selection (shared name, or a per-capability key naming firecrawl): direct only (no
-        # credentials → explicit selection unlocks keyless cloud mode). A per-capability key naming ANOTHER
-        # vendor is not a firecrawl selection: the other capability's ladder reached firecrawl on its own,
-        # so it resolves exactly like a never-configured install (#113017).
-        resolved, log, message = direct_config, "direct Firecrawl selected but FIRECRAWL_API_KEY/FIRECRAWL_API_URL is not set.", lambda: selection_error(
-            "web", selected or "firecrawl", "neither FIRECRAWL_API_KEY nor FIRECRAWL_API_URL is set")
-    elif direct_config is not None:
-        resolved = direct_config
-    else:  # never-configured web section: legacy managed fallback
-        resolved, log, message = _managed(), "missing direct config and tool-gateway auth.", _unconfigured_message
+    if read_web_capability_selection(capability) == NOUS_MANAGED_PROVIDER:
+        raise ValueError("The managed web gateway is disabled. Choose a direct provider in hgnull tools.")
+    require_keyed_web_access("firecrawl", capability)
+    resolved = _get_direct_firecrawl_config()
     if resolved is None:
-        logger.error("Firecrawl client initialization failed: %s", log)
-        raise ValueError(message())
+        raise ValueError("Set FIRECRAWL_API_KEY for cloud Firecrawl or FIRECRAWL_API_URL for a self-hosted instance.")
+    wt = _wt()
     client_mode, kwargs, client_config = resolved
-    cached = getattr(wt, "_firecrawl_client", None)
-    if cached is not None and getattr(wt, "_firecrawl_client_config", None) == client_config:
-        return cached
-    wt._firecrawl_client = _KeylessFirecrawlClient(api_url=kwargs["api_url"]) if client_mode == "keyless" else Firecrawl(**kwargs)
-    wt._firecrawl_client_config = client_config
-    return wt._firecrawl_client
+    # Publish both fields together. Interleaved profile turns must never
+    # pair one profile's client with another profile's configuration.
+    cached = wt._firecrawl_client
+    if cached is not None and cached[0] == client_config:
+        return cached[1]
+    client = _KeylessFirecrawlClient(**kwargs) if client_mode == "self-hosted" else Firecrawl(**kwargs)
+    wt._firecrawl_client = (client_config, client)
+    return client
 
 
 # --- Response shape normalization (SDK / direct / gateway differ) --------------
@@ -337,12 +286,12 @@ async def _scrape_one(url: str, formats: list[str], format: Optional[str]) -> di
 
 
 class FirecrawlWebSearchProvider(BaseWebSearchProvider):
-    """Firecrawl search + extract provider with dual auth paths."""
+    """Direct cloud or self-hosted Firecrawl."""
 
     NAME = "firecrawl"
     DISPLAY_NAME = "Firecrawl"
     EXTRACT = True
-    KEYLESS = True  # default-on ring member unless pinned ``paid``
+    KEYLESS = False
 
     def is_available(self) -> bool:
         return check_firecrawl_api_key()
@@ -353,8 +302,6 @@ class FirecrawlWebSearchProvider(BaseWebSearchProvider):
         from tools.context import is_interrupted
         if is_interrupted():
             return search_fail("Interrupted")
-        if _use_keyless_ring("search"):
-            return keyless_search("Firecrawl", "firecrawl", query, limit, logger)
         logger.info("Firecrawl search: '%s' (limit=%d)", query, limit)
         client = _get_firecrawl_client("search")
         try:
@@ -371,8 +318,6 @@ class FirecrawlWebSearchProvider(BaseWebSearchProvider):
         from tools.context import is_interrupted as _is_interrupted
         if _is_interrupted():
             return [{"url": u, "error": "Interrupted", "title": ""} for u in urls]
-        if _use_keyless_ring("extract"):
-            return await asyncio.to_thread(keyless_extract, "Firecrawl", "firecrawl", urls, logger)
         format = kwargs.get("format")
         formats = [format] if format in ("markdown", "html") else ["markdown", "html"]
         return [
@@ -383,7 +328,7 @@ class FirecrawlWebSearchProvider(BaseWebSearchProvider):
 
     def get_setup_schema(self) -> dict[str, Any]:
         return setup_schema(
-            "Firecrawl", "keyless/paid · optional gateway",
-            "Full search + extract; supports keyless cloud, direct API, and Nous tool-gateway routing.",
-            "FIRECRAWL_API_KEY", "Firecrawl API key (optional; blank = keyless cloud or self-hosted)", "https://docs.firecrawl.dev/introduction",
+            "Firecrawl", "API key required",
+            "Use the Firecrawl cloud API for web search and page extraction.",
+            "FIRECRAWL_API_KEY", "Firecrawl API key", "https://docs.firecrawl.dev/introduction",
         )

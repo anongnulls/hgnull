@@ -181,8 +181,10 @@ class TestShouldProbeOllamaVision:
     must not be fingerprint-probed (with or without an api_key).
     """
 
-    def test_ollama_provider_always_probes(self):
-        # provider="ollama" → probe regardless of base_url
+    def test_ollama_provider_requires_opt_in(self, monkeypatch):
+        monkeypatch.delenv("HGNULL_MODEL_METADATA_PROBES", raising=False)
+        assert _should_probe_ollama_vision("ollama", "") is False
+        monkeypatch.setenv("HGNULL_MODEL_METADATA_PROBES", "1")
         assert _should_probe_ollama_vision("ollama", "") is True
 
     def test_empty_base_url_returns_false(self):
@@ -209,7 +211,8 @@ class TestShouldProbeOllamaVision:
             "custom", "https://inference.example.com/v1", api_key="sk-xxxx"
         ) is False
 
-    def test_local_endpoint_with_key_passes_key(self):
+    def test_local_endpoint_with_key_passes_key(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_MODEL_METADATA_PROBES", "1")
         # A local endpoint is still probed; the api_key must be forwarded so
         # keyed local servers don't 401.
         with patch(
@@ -224,7 +227,8 @@ class TestShouldProbeOllamaVision:
             "http://localhost:11434/v1", api_key="sk-local"
         )
 
-    def test_local_endpoint_without_key(self):
+    def test_local_endpoint_without_key(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_MODEL_METADATA_PROBES", "1")
         # Legacy call: no api_key → forwarded as "" (existing behaviour).
         with patch(
             "agent.model_metadata.detect_local_server_type",
@@ -634,16 +638,17 @@ class TestProbeApiKeyForwarding:
         assert _resolve_inference_api_key(None, "custom") == ""
 
 
-    def test_lookup_passes_resolved_key_to_probe(self):
+    def test_lookup_passes_resolved_key_to_probe(self, monkeypatch):
         """The full lookup path resolves the key from cfg and hands it to the
         probe — the exact chain that sprayed 401s in #89863."""
+        monkeypatch.setenv("HGNULL_MODEL_METADATA_PROBES", "1")
         key = _fake_key("lookup")
         import agent.models_dev
         with patch(
             "agent.models_dev.get_model_capabilities", return_value=None
         ), patch(
             "agent.image_routing._resolve_inference_base_url",
-            return_value="https://remote/v1",
+            return_value="http://127.0.0.1:11434/v1",
         ), patch(
             "agent.model_metadata.detect_local_server_type", return_value=None
         ) as detect:
@@ -688,8 +693,6 @@ class TestClaudeOpusImageRoutingVariants:
             ("anthropic", "claude-opus-4.8"),
             ("anthropic", "claude-opus-4-20250514"),
             ("claude", "claude-opus-4-8"),
-            ("claude-oauth", "claude-opus-4-8"),
-            ("claude-code", "claude-opus-4-8"),
             ("Anthropic", "claude-opus-4-8"),
             ("bedrock", "us.anthropic.claude-opus-4-8"),
             ("aws-bedrock", "us.anthropic.claude-opus-4-6-v1"),
@@ -704,6 +707,12 @@ class TestClaudeOpusImageRoutingVariants:
     def test_opus_routes_natively_even_with_cold_models_dev(self, provider, model):
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
             assert decide_image_input_mode(provider, model, {}) == "native"
+
+    @pytest.mark.parametrize("provider", ["claude-code", "claude-oauth"])
+    def test_text_client_and_unknown_alias_do_not_receive_native_images(self, provider):
+        # The local print client accepts only text, and the retired OAuth alias
+        # has no registered model capabilities.
+        assert decide_image_input_mode(provider, "claude-opus-4-8", {}) == "text"
 
     @pytest.mark.parametrize("alias", ["nous", "nous-portal", "nousresearch"])
     def test_nous_aliases_consult_portal_catalog(self, alias):
@@ -727,7 +736,7 @@ class TestClaudeOpusImageRoutingVariants:
     def test_explicit_supports_vision_false_still_forces_text_for_opus(self):
         cfg = {"model": {"supports_vision": False}}
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
-            assert decide_image_input_mode("claude-oauth", "claude-opus-4-8", cfg) == "text"
+            assert decide_image_input_mode("claude", "claude-opus-4-8", cfg) == "text"
 
     def test_openai_is_not_redirected_to_openrouter_during_vision_lookup(self):
         """Regression: direct models.dev providers like ``openai`` must look up ``openai``, not
@@ -770,32 +779,32 @@ class TestClaudeOpusImageRoutingVariants:
             assert decide_image_input_mode("Anthropic", "claude-opus-4-8", cfg) == "text"
 
     def test_raw_alias_model_overrides_stay_authoritative(self, tmp_path, monkeypatch):
-        """A3: ``model_overrides`` keyed by a raw provider alias (e.g. ``claude-oauth``) must
+        """A3: ``model_overrides`` keyed by a raw provider alias (e.g. ``claude``) must
         remain authoritative instead of being bypassed after canonicalization to ``anthropic``."""
         import hermes_yaml as yaml
 
         (tmp_path / "config.yaml").write_text(yaml.safe_dump({
-            "model_overrides": {"claude-oauth": {"claude-opus-4-8": {"supports_vision": False}}},
+            "model_overrides": {"claude": {"claude-opus-4-8": {"supports_vision": False}}},
         }), encoding="utf-8")
         monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
-            assert decide_image_input_mode("claude-oauth", "claude-opus-4-8", {}) == "text"
+            assert decide_image_input_mode("claude", "claude-opus-4-8", {}) == "text"
 
         # Per-alias _default override also wins over the Claude fill-gap on a catalog miss,
         # even when a global _default sets another field (A3).
         (tmp_path / "config.yaml").write_text(yaml.safe_dump({
             "model_overrides": {
                 "_default": {"context_window": 500000},
-                "claude-oauth": {"_default": {"supports_vision": False}},
+                "claude": {"_default": {"supports_vision": False}},
             },
         }), encoding="utf-8")
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
-            assert decide_image_input_mode("claude-oauth", "claude-opus-4-8-fast", {}) == "text"
+            assert decide_image_input_mode("claude", "claude-opus-4-8-fast", {}) == "text"
 
         # A6: suffix-keyed (:cloud) text-only catalog hit counts as a catalog hit, so a per-alias
         # _default.supports_vision: true must NOT override it.
         (tmp_path / "config.yaml").write_text(yaml.safe_dump({
-            "model_overrides": {"claude-oauth": {"_default": {"supports_vision": True}}},
+            "model_overrides": {"claude": {"_default": {"supports_vision": True}}},
         }), encoding="utf-8")
         cloud_registry = {
             "anthropic": {
@@ -809,22 +818,22 @@ class TestClaudeOpusImageRoutingVariants:
             },
         }
         with patch("agent.models_dev.fetch_models_dev", return_value=cloud_registry):
-            assert decide_image_input_mode("claude-oauth", "claude-text-only", {}) == "text"
+            assert decide_image_input_mode("claude", "claude-text-only", {}) == "text"
 
         # A3 (inline cfg): model_overrides passed via cfg must apply even with empty on-disk config.
         (tmp_path / "config.yaml").write_text("{}\n", encoding="utf-8")
         inline_cfg = {
-            "model_overrides": {"claude-oauth": {"claude-opus-4-8": {"supports_vision": False}}},
+            "model_overrides": {"claude": {"claude-opus-4-8": {"supports_vision": False}}},
         }
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
-            assert decide_image_input_mode("claude-oauth", "claude-opus-4-8", inline_cfg) == "text"
+            assert decide_image_input_mode("claude", "claude-opus-4-8", inline_cfg) == "text"
 
         # A8: partial raw-alias model entry preserves canonical explicit fields (supports_vision: false).
         merged_cfg = {
             "model_overrides": {
-                "claude-oauth": {"claude-opus-4-8": {"context_window": 300000}},
+                "claude": {"claude-opus-4-8": {"context_window": 300000}},
                 "anthropic": {"claude-opus-4-8": {"supports_vision": False}},
             },
         }
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
-            assert decide_image_input_mode("claude-oauth", "claude-opus-4-8", merged_cfg) == "text"
+            assert decide_image_input_mode("claude", "claude-opus-4-8", merged_cfg) == "text"

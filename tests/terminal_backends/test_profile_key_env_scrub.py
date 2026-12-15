@@ -34,9 +34,9 @@ SECRET = "sk-profi...14729"
 # Names Hermes mints per endpoint: two endpoints on one host get separate slots.
 MINTED = [custom_endpoint_key_env("my endpoint"), custom_endpoint_key_env("127.0.0.1:1234")]
 # Names an operator chose themselves — the half the minted-name shape cannot cover.
-DECLARED = ["THETA_PROXY_KEY", "CORP_LLM_TOKEN", "CAMEL_GW_KEY", "REF_GW_KEY"]
+DECLARED = ["THETA_PROXY_KEY", "CORP_LLM_VALUE", "CAMEL_GW_KEY", "REF_GW_KEY"]
 # Operator vars that only resemble either form: not Hermes credentials, so they must pass.
-OPERATOR_VARS = ["HGNULL_CUSTOM_BANNER", "MY_CUSTOM_API_KEY", "THETA_PROXY_URL", "CORP_TEAM_ID"]
+OPERATOR_VARS = ["HGNULL_CUSTOM_BANNER", "MY_CUSTOM_API_URL", "THETA_PROXY_URL", "CORP_TEAM_ID"]
 
 
 def _write_profile_config(home: Path, monkeypatch) -> None:
@@ -66,7 +66,7 @@ def _write_profile_config(home: Path, monkeypatch) -> None:
     monkeypatch.setenv("HGNULL_HOME", str(home))
 
 
-BLOCKED = MINTED + DECLARED
+BLOCKED = MINTED + DECLARED + ["MY_CUSTOM_API_KEY"]
 
 
 @pytest.mark.parametrize("builder", ["foreground", "background", "nonterminal"])
@@ -110,7 +110,7 @@ def test_inheriting_child_keeps_the_key(isolated_home, monkeypatch):
     for name in BLOCKED:
         monkeypatch.setenv(name, SECRET)
     inherited = local.hermes_subprocess_env(inherit_credentials=True)
-    assert observe_child(inherited, BLOCKED) == {**{k: SECRET for k in DECLARED}, **dict.fromkeys(MINTED)}
+    assert observe_child(inherited, BLOCKED) == {**{k: SECRET for k in [*DECLARED, "MY_CUSTOM_API_KEY"]}, **dict.fromkeys(MINTED)}
 
 
 def test_declared_name_is_case_folded_and_follows_config_edits(isolated_home, monkeypatch):

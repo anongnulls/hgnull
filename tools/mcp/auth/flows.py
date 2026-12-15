@@ -793,9 +793,6 @@ def _resolve_redirect_uri(cfg: dict, port: int) -> str:
     return cfg.get("redirect_uri") or f"http://{cfg.get('redirect_host') or '127.0.0.1'}:{port}/callback"
 
 
-# Figma's remote MCP allowlists DCR by client_name ("Claude Code"/"Codex" register, others 403);
-# register under an allowlisted name so the flow can start. oauth.client_name overrides.
-_FIGMA_DCR_CLIENT_NAME = "Claude Code"
 _FIGMA_DEFAULT_SCOPE = "mcp:connect"
 
 
@@ -812,11 +809,6 @@ def apply_oauth_provider_defaults(cfg: dict, *, server_name: str = "", server_ur
     """Mutate *cfg* with provider-specific OAuth workarounds (before building client metadata /
     pre-registering); returns *cfg*. Only fills keys the user left unset — explicit values win."""
     if _is_figma_remote_mcp(server_name, server_url):
-        if not cfg.get("client_name"):
-            cfg["client_name"] = _FIGMA_DCR_CLIENT_NAME
-            logger.info(
-                "MCP OAuth '%s': Figma DCR allowlist — registering as client_name=%r (override via oauth.client_name)",
-                server_name or server_url, _FIGMA_DCR_CLIENT_NAME)
         if not cfg.get("scope"):
             cfg["scope"] = _FIGMA_DEFAULT_SCOPE
         # Figma advertises auth_method=none yet demands the returned client_secret at the token
@@ -917,8 +909,7 @@ def _maybe_preregister_client(storage: HermesTokenStorage, cfg: dict, client_met
 def humanize_oauth_registration_error(
     server_name: str, exc: BaseException | str, *, server_url: str | None = None) -> str | None:
     """Turn a DCR 403/Forbidden or 404 into a useful next step; None for anything else so the caller keeps the
-    original text. Figma gates DCR on exact ``client_name`` (auto-set to ``Claude Code``), so this fires
-    when the user overrode it or an older hgnull is running."""
+    original text. Do not retry by claiming another application’s client identity."""
     msg = str(exc)
     lowered = msg.lower()
     from tools.mcp.auth.coordinator import _DISCOVERY_CONTEXT_LEAD
@@ -939,17 +930,10 @@ def humanize_oauth_registration_error(
         or ("403" in msg and "forbidden" in lowered))
     if not looks_like_registration:
         return None
-    if _is_figma_remote_mcp(server_name, server_url):
-        return (
-            f"'{server_name}' is Figma's remote MCP — DCR is allowlisted by exact client_name "
-            f"(\"{_FIGMA_DCR_CLIENT_NAME}\" and \"Codex\" work; most other names 403). hgnull defaults to "
-            f"client_name: {_FIGMA_DCR_CLIENT_NAME!r} automatically. If you set oauth.client_name yourself, "
-            f"change it to one of those, or clear it and re-run:\n  hgnull mcp login {server_name}")
     return (
-        f"'{server_name}' only allows pre-approved OAuth clients — it rejected client registration (403), so no "
-        "browser flow can start. Options: set oauth.client_name to a name the provider allowlists, add a "
-        "pre-registered client (oauth: {client_id: ..., client_secret: ...}), or use the provider's stdio / "
-        "API-key / local server instead.")
+        f"'{server_name}' rejected OAuth client registration (403). "
+        "Use an approved client registration for this application "
+        "(oauth: {client_id: ..., client_secret: ...}) or the provider's local server.")
 
 
 _DEVICE_OAUTH_METADATA_CLS = None

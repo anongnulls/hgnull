@@ -50,12 +50,12 @@ def _read_config_key(*path: str) -> Optional[str]:
 
 
 def _configured_backend(capability: str) -> Optional[str]:
-    """``web.<capability>_backend`` (preferred) or ``web.backend`` (shared fallback). The managed ``nous``
-    selection names no provider: it is served by Perplexity (search) and Firecrawl (extract)."""
-    configured = _read_config_key("web", f"{capability}_backend") or _read_config_key("web", "backend")
-    if configured and configured.lower() == "nous":
-        return "perplexity" if capability == "search" else "firecrawl"
-    return configured
+    """Keep disabled selections out of the availability walk."""
+    from tools.tool_backend_helpers import read_web_capability_selection
+
+    configured = (read_web_capability_selection(capability)
+                  or _read_config_key("web", f"{capability}_backend") or _read_config_key("web", "backend"))
+    return configured.lower() if configured else None
 
 
 # Paid providers first so existing paid setups don't get downgraded to a free
@@ -66,7 +66,7 @@ _LEGACY_PREFERENCE = ("firecrawl", "parallel", "tavily", "perplexity", "exa", "s
 # resort, i.e. zero web credentials and no importable ddgs. Unpinned keyless
 # traffic round-robins across the ring per request; an explicit `hermes tools`
 # pick bypasses this walk. Disable with ``web.keyless_fallback: false``.
-_KEYLESS_PREFERENCE = ("exa", "parallel", "firecrawl", "keenable")
+_KEYLESS_PREFERENCE = ("exa", "parallel", "firecrawl")
 
 
 def _keyless_preference() -> tuple:
@@ -92,6 +92,8 @@ def _resolve(configured: Optional[str], *, capability: str) -> Optional[WebSearc
     available capable provider; then the availability-filtered legacy walk;
     then the keyless free-tier walk; else None.
     """
+    if configured == "nous":
+        return None
     snapshot = _registry.merged()
 
     def _capable(p: WebSearchProvider) -> bool:
@@ -143,15 +145,10 @@ def _resolve(configured: Optional[str], *, capability: str) -> Optional[WebSearc
 
 
 def _keyless_tier_enabled() -> bool:
-    """Read ``web.keyless_fallback`` from config.yaml (default: enabled)."""
-    try:
-        from hermes_cli.config import load_config
+    """A legacy fallback preference cannot enable the removed anonymous pool."""
+    from plugins.web.keyless_mcp import keyless_enabled
 
-        web_cfg = load_config().get("web") or {}
-        return bool(web_cfg.get("keyless_fallback", True))
-    except Exception as exc:
-        logger.debug("keyless_fallback config read failed: %s", exc)
-        return True
+    return keyless_enabled()
 
 
 def _disabled_web_plugin_for(configured: Optional[str] = None, *, capability: Optional[str] = None) -> Optional[str]:

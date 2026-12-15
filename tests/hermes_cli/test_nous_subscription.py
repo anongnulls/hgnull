@@ -59,50 +59,29 @@ def test_get_nous_subscription_features_recognizes_direct_exa_backend(monkeypatc
     assert features.web.current_provider == "exa"
 
 
-def test_get_nous_subscription_features_recognizes_keyless_tavily_backend(monkeypatch):
-    """Selecting Tavily in setup/tools counts as available with no API key.
-
-    Mirrors tools.web_tools._is_backend_available('tavily'): keyless is
-    opt-in via web.backend / search_backend / extract_backend, not a
-    silent empty-install default. The setup summary previously required
-    TAVILY_API_KEY and printed a false 'missing' after a skipped key prompt.
-    """
-    monkeypatch.setattr(ns, "get_env_value", lambda name: "")
-    monkeypatch.setattr(
-        ns, "get_nous_portal_account_info", lambda: _account(logged_in=False)
-    )
-    monkeypatch.setattr(ns, "_toolset_enabled", lambda config, key: key == "web")
+@pytest.mark.parametrize("selection", ["backend", "search_backend", "extract_backend"])
+@pytest.mark.parametrize(("key", "tier", "ready"), [
+    ("", "", False),
+    ("  ", "paid", False),
+    ("fixture", "free", False),
+    ("fixture", "paid", True),
+    ("fixture", "", True),
+])
+def test_tavily_setup_tracks_key_and_tier(monkeypatch, selection, key, tier, ready):
+    monkeypatch.setattr(ns, "get_env_value", lambda name: key if name == "TAVILY_API_KEY" else "")
+    monkeypatch.setattr(ns, "get_nous_portal_account_info", lambda: _account(logged_in=False))
+    monkeypatch.setattr(ns, "_toolset_enabled", lambda config, name: name == "web")
     monkeypatch.setattr(ns, "_has_browser_harness", lambda: False)
     monkeypatch.setattr(ns, "resolve_openai_audio_api_key", lambda: "")
     monkeypatch.setattr(ns, "has_direct_modal_credentials", lambda: False)
 
-    features = ns.get_nous_subscription_features({"web": {"backend": "tavily"}})
-
-    assert features.web.available is True
-    assert features.web.active is True
-    assert features.web.managed_by_nous is False
-    assert features.web.direct_override is True
-    assert features.web.current_provider == "tavily"
-    assert features.web.explicit_configured is True
-
-
-def test_keyless_tavily_search_backend_without_shared_backend(monkeypatch):
-    monkeypatch.setattr(ns, "get_env_value", lambda name: "")
-    monkeypatch.setattr(
-        ns, "get_nous_portal_account_info", lambda: _account(logged_in=False)
-    )
-    monkeypatch.setattr(ns, "_toolset_enabled", lambda config, key: key == "web")
-    monkeypatch.setattr(ns, "_has_browser_harness", lambda: False)
-    monkeypatch.setattr(ns, "resolve_openai_audio_api_key", lambda: "")
-    monkeypatch.setattr(ns, "has_direct_modal_credentials", lambda: False)
-
-    features = ns.get_nous_subscription_features(
-        {"web": {"search_backend": "tavily"}}
-    )
-
-    assert features.web.available is True
-    assert features.web.active is True
-    assert features.web.current_provider == "tavily"
+    cfg = {selection: "tavily", "provider_tier": {"tavily": tier}}
+    web = ns.get_nous_subscription_features({"web": cfg}).web
+    assert web.available is ready
+    assert web.active is ready
+    assert web.managed_by_nous is False
+    assert web.direct_override is ready
+    assert web.current_provider == "tavily"
 
 
 def test_unconfigured_web_without_keys_is_unavailable(monkeypatch):
@@ -215,7 +194,7 @@ def test_logged_in_entitled_account_yields_a_state_for_every_feature(monkeypatch
     [
         ({"provider": "nous", "model": "krea-2-medium"}, "Krea"),
         ({"model": FAL_DEFAULT_MODEL}, "FAL"),
-        ({"provider": "nous", "model": "openai/gpt-image-2"}, "Nous Portal"),
+        ({"provider": "nous", "model": "openai/gpt-image-2"}, "Custom Portal"),
         ({"model": "openai/gpt-image-2"}, "FAL"),
         ({"use_gateway": True, "model": "openai/gpt-image-2"}, "FAL"),  # managed-model routing ignores legacy use_gateway
         ({"provider": "openai", "model": "gpt-image-2"}, None),
@@ -229,7 +208,7 @@ def test_managed_image_partner_follows_the_stored_model(image_cfg, partner):
 
 
 def test_prompt_enable_tool_gateway_pool_offers_covered_tools_only(monkeypatch):
-    """Pool user's checklist lists web/image/tts/browser and never video."""
+    """The retired web route is never offered, even with pool entitlement."""
     monkeypatch.setattr(ns, "get_nous_portal_account_info", lambda **kw: _pool_account())
     monkeypatch.setattr(
         ns,
@@ -242,7 +221,10 @@ def test_prompt_enable_tool_gateway_pool_offers_covered_tools_only(monkeypatch):
     ns.prompt_enable_tool_gateway(config)
 
     blob = " ".join(captured["items"]).lower()
-    assert "web search & extract" in blob  # web offered
+    assert "web search & extract" not in blob
+    assert "image generation" in blob
+    assert ns.apply_gateway_defaults(config, ["web"]) == set()
+    assert "web" not in config
     assert "video" not in blob  # video NOT offered to a pool user
 
 
@@ -365,7 +347,8 @@ def test_prompt_enable_tool_gateway_persists_decline(monkeypatch):
     # First offer: everything pre-checked, decline recorded and saved.
     assert captured["pre_selected"] == list(range(len(captured["items"])))
     declined = config.get("tool_gateway_declined_tools")
-    assert isinstance(declined, list) and "web" in declined and "browser" in declined
+    assert isinstance(declined, list) and "image_gen" in declined and "browser" in declined
+    assert "web" not in declined
     assert saved, "decline must be persisted via save_config"
 
     # Second offer with the recorded declines: nothing is pre-checked.
@@ -390,7 +373,7 @@ def test_prompt_enable_tool_gateway_choosing_declined_tool_clears_decline(monkey
 
     config = {
         "model": {"provider": "nous"},
-        "tool_gateway_declined_tools": ["browser", "web"],
+        "tool_gateway_declined_tools": ["browser", "image_gen"],
     }
     ns.prompt_enable_tool_gateway(config)
 

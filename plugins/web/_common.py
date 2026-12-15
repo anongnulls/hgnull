@@ -7,25 +7,28 @@ slots) lazily at call time so monkeypatching the source module keeps working.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import logging
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import httpx
 
-from agent.web_search_provider import WebSearchProvider
+from agent.web_search_provider import WebSearchProvider, allows_keyed_web_access, require_keyed_web_access
 
 SEARCH_LIMIT_CAP = 20  # every vendor here caps max_results at 20 server-side
 
 
 def provider_env(name: str) -> str:
-    """Config-aware env lookup (os.environ, then ~/.hermes/.env)."""
+    """Use the active profile for credentials and endpoint overrides."""
     from agent.web_search_provider import get_provider_env
     return get_provider_env(name)
 
 
-def use_keyless(name: str, api_key: str) -> bool:
+def use_keyless(name: str, api_key: str, capability: str) -> bool:
+    require_keyed_web_access(name, capability)
     from plugins.web.keyless_mcp import use_keyless as _use_keyless
     return _use_keyless(name, api_key)
 
@@ -254,6 +257,19 @@ def lazy_ensure(extra: str) -> None:
         raise ImportError(str(exc))
 
 
+_CLIENT_CACHE_SALT = secrets.token_bytes(32)
+
+
+def client_cache_tag(*settings: str) -> bytes:
+    """Process-local comparison tag. Never store raw credentials alongside the client."""
+    from agent.secret_scope import current_secret_scope_home
+    from hermes_constants import hermes_home_key
+
+    home = hermes_home_key(current_secret_scope_home())
+    data = json.dumps([home, *settings]).encode("utf-8")
+    return hashlib.blake2b(data, key=_CLIENT_CACHE_SALT, digest_size=32).digest()
+
+
 def cached_sdk_client(slot: str, env_var: str, missing_key_error: str, feature: str, factory: Callable[[str], Any]) -> Any:
     """Lazy-build + cache a vendor SDK client on ``tools.web_tools.<slot>`` (so tests that
     reset ``tools.web_tools._<vendor>_client = None`` see fresh state). Raises ValueError
@@ -264,14 +280,15 @@ def cached_sdk_client(slot: str, env_var: str, missing_key_error: str, feature: 
     api_key = provider_env(env_var)
     if not api_key:
         raise ValueError(missing_key_error)
-    # (key, client) as one value so concurrent builds under different keys can never leave one
+    # (tag, client) as one value so concurrent builds under different keys can never leave one
     # key recorded beside another key's client.
+    tag = client_cache_tag(slot, api_key)
     cached = getattr(_wt, slot, None)
-    if cached is not None and cached[0] == api_key:
+    if cached is not None and cached[0] == tag:
         return cached[1]
     lazy_ensure(feature)
     client = factory(api_key)
-    setattr(_wt, slot, (api_key, client))
+    setattr(_wt, slot, (tag, client))
     return client
 
 
@@ -292,7 +309,7 @@ class BaseWebSearchProvider(WebSearchProvider):
     display_name = property(lambda self: self.DISPLAY_NAME)
 
     def is_available(self) -> bool:
-        return bool(provider_env(self.KEY_ENV))
+        return bool(provider_env(self.KEY_ENV)) and allows_keyed_web_access(self.NAME)
 
     def is_keyless_available(self) -> bool:
         from plugins.web.keyless_mcp import keyless_enabled, provider_tier
@@ -311,7 +328,6 @@ def setup_schema(name: str, badge: str, tag: str, key_env: str = "", prompt: str
     return {"name": name, "badge": badge, "tag": tag, "env_vars": env_vars, **extra}
 
 
-def keyless_variant_schema(display: str, key_env: str, key_url: str, *, free_tag: str, paid_tag: str) -> dict[str, Any]:
-    """Picker entry for a keyless-ring vendor with a paid variant."""
-    paid = setup_schema(f"{display} · Paid (API key)", "paid", paid_tag, key_env, f"{display} API key", key_url, web_tier="paid")
-    return setup_schema(f"{display} · Free (keyless)", "free · no key", free_tag, web_tier="free", variants=[paid])
+def keyed_provider_schema(display: str, key_env: str, key_url: str, *, tag: str) -> dict[str, Any]:
+    """Only offer the direct keyed path in this build."""
+    return setup_schema(display, "API key required", tag, key_env, f"{display} API key", key_url, web_tier="paid")

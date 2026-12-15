@@ -291,17 +291,35 @@ def read_selection(section: str) -> str | None:
     return None
 
 
+WEB_GATEWAY_DISABLED = (
+    "The managed web gateway is disabled. Choose a direct web provider in hgnull tools."
+)
+
+
+def web_capability_selection(web: dict, capability: Optional[str] = None) -> str | None:
+    """A managed selection is a refusal, never permission to use a direct key.
+
+    A deliberate capability pin outranks the shared route. The legacy gateway
+    flag supersedes a stale shared vendor. A lone managed capability must not
+    turn on paid autodetection for an unconfigured sibling.
+    """
+    def name(key: str) -> str:
+        return str(web.get(key) or "").strip().lower()
+
+    if capability and (pin := name(f"{capability}_backend")):
+        return pin
+    if is_truthy_value(web.get("use_gateway")):
+        return NOUS_MANAGED_PROVIDER
+    if shared := name("backend"):
+        return shared
+    if NOUS_MANAGED_PROVIDER in (name("search_backend"), name("extract_backend")):
+        return NOUS_MANAGED_PROVIDER
+    return None
+
+
 def read_web_capability_selection(capability: Optional[str] = None) -> str | None:
-    """Stored selection that decides ONE web capability (``"search"`` / ``"extract"``):
-    ``web.<capability>_backend`` when set (``"nous"`` = managed gateway, a vendor name =
-    that vendor direct), else the shared :func:`read_selection`. Lets search and extract
-    each choose between the user's own key and the Nous Tool Gateway."""
-    if capability:
-        raw = _raw_section("web") or {}
-        pin = str(raw.get(f"{capability}_backend") or "").strip().lower()
-        if pin:
-            return pin
-    return read_selection("web")
+    """Read both capability and shared choices from a single profile snapshot."""
+    return web_capability_selection(_raw_section("web") or {}, capability)
 
 
 def selection_exists(section: str) -> bool:

@@ -1045,6 +1045,23 @@ class Nodejs(_BionicDebArm, BinaryPackage, DebPackage):
         # lockfile is written rather than selecting glibc bytes on musl.
         return node_latest_versions()
 
+    def stage(self, store: Store, staged: Path, version: str, target: str) -> None:
+        super().stage(store, staged, version, target)
+        # Keep the Node runtime and headers. npm is a separate, optional
+        # tool and must never leak onto PATH through the Node distribution.
+        if target == "linux-arm64-bionic":
+            return  # The Termux package ships Node separately.
+        win = target.startswith("win32")
+        bindir = staged if win else staged / "bin"
+        for name in ("npm", "npx"):
+            for suffix in ("", ".cmd", ".ps1") if win else ("",):
+                (bindir / (name + suffix)).unlink(missing_ok=True)
+        bundled = (staged if win else staged / "lib") / "node_modules" / "npm"
+        if bundled.is_symlink():
+            bundled.unlink()
+        elif bundled.is_dir():
+            remove_tree(bundled)
+
     def repair_staged_verification(self, entry: Path, target: str, reason: str) -> tuple[str, str]:
         """Repair the host library needed by official Linux Node, then re-probe.
 
@@ -1135,6 +1152,7 @@ def npm_global_root(prefix: Path, target: str) -> Path:
 @register
 class Npm(BinaryPackage):
     name = "npm"
+    optional = True
     deps = ("node",)
     binary_rel = {"win32": "npm.cmd", "posix": "bin/npm"}
     flatten = False
@@ -1142,14 +1160,14 @@ class Npm(BinaryPackage):
     url = "https://registry.npmjs.org/npm/-/npm-{version}.tgz"
 
     def unpack(self, archive: Path, staged: Path, target: str) -> None:
-        """npm installs itself using the node it extends: a plain unpack
-        resolves the cli from dirname(process.execPath) and finds node's
-        bundled npm instead. --offline pins the bytes to the verified
-        tarball; --ignore-scripts + a sanitized env keep user npm/node
-        config out of the staging."""
-        if target == "linux-arm64-bionic":
-            from pm.store import extract
+        """Bootstrap an explicit npm request from its verified archive.
 
+        Use only the requested npm version with the managed Node runtime.
+        The offline self-install creates the correct launchers for each OS.
+        """
+        from pm.store import extract
+
+        if target == "linux-arm64-bionic":
             unpacked = staged / ".unpacked"
             extract(archive, unpacked)
             package = unpacked / "package"
@@ -1183,15 +1201,6 @@ class Npm(BinaryPackage):
         node_bin = node.binary(store.entry(node_fact["entry"]), target)
         if node_bin is None or not node_bin.is_file():
             raise InstallError(self.name, "node's entry is missing its binary")
-        win = target.startswith("win32")
-        bundled_cli = (
-            node_bin.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
-            if win
-            else node_bin.parent.parent / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
-        )
-        if not bundled_cli.is_file():
-            raise InstallError(self.name, "node's entry is missing its bundled npm-cli.js")
-
         staged.mkdir(parents=True, exist_ok=True)
         npm_global_root(staged, target).mkdir(parents=True, exist_ok=True)
         # npm caches the tarball it installs. The archive's directory is the
@@ -1200,9 +1209,14 @@ class Npm(BinaryPackage):
         # while Defender still holds the fresh copy (WinError 145). Cleanup
         # of this throwaway cache must never fail the install.
         with tempfile.TemporaryDirectory(prefix="hermes-npm-cache-", ignore_cleanup_errors=True) as cache:
+            unpacked = Path(cache) / "bootstrap"
+            extract(archive, unpacked)
+            cli = unpacked / "package" / "bin" / "npm-cli.js"
+            if not cli.is_file():
+                raise InstallError(self.name, "the npm archive is missing npm-cli.js")
             proc = subprocess.run(
                 [
-                    native(node_bin), native(bundled_cli), "install", "--global",
+                    native(node_bin), native(cli), "install", "--global",
                     "--prefix", native(staged), "--offline", "--ignore-scripts",
                     "--no-audit", "--no-fund", native(archive),
                 ],

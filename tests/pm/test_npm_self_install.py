@@ -16,16 +16,39 @@ import pm.install
 import pm.packages
 from pm.registry import get_package
 from pm.store import Store, current_target
+from tests.pm._fixtures import make_tar
 
 
 def _fake_node(store: Store, target: str) -> None:
     node_bin = get_package("node").binary(store.entry("node-1"), target)
     node_bin.parent.mkdir(parents=True, exist_ok=True)
     node_bin.write_bytes(b"node")
-    cli_root = node_bin.parent if target.startswith("win32") else node_bin.parent.parent / "lib"
-    cli = cli_root / "node_modules" / "npm" / "bin" / "npm-cli.js"
+
+
+@pytest.mark.parametrize("target", ["win32-x64", "darwin-arm64", "linux-x64"])
+def test_node_staging_excludes_npm(tmp_path, target):
+    package = get_package("node")
+    staged = tmp_path / "node"
+    win = target.startswith("win32")
+    binary = package.binary(staged, target)
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    binary.write_bytes(b"node")
+    cli = (staged if win else staged / "lib") / "node_modules/npm/bin/npm-cli.js"
     cli.parent.mkdir(parents=True)
-    cli.write_text("", encoding="utf-8")
+    cli.write_bytes(b"bundled")
+    for name in ("npm", "npx"):
+        shim = binary.parent / name
+        if win:
+            for suffix in ("", ".cmd", ".ps1"):
+                shim.with_name(name + suffix).write_bytes(b"shim")
+        else:
+            shim.symlink_to(cli)
+
+    package.stage(Store(tmp_path / "store"), staged, "1", target)
+    assert binary.read_bytes() == b"node"
+    assert not cli.exists()
+    assert not list(binary.parent.glob("npm*"))
+    assert not list(binary.parent.glob("npx*"))
 
 
 def test_npm_self_install_leaves_download_entry_holding_only_the_archive(tmp_path, monkeypatch):
@@ -39,6 +62,8 @@ def test_npm_self_install_leaves_download_entry_holding_only_the_archive(tmp_pat
     caches: list[Path] = []
 
     def fake_npm(cmd, **kwargs):
+        assert Path(cmd[1]).read_text() == "verified"
+        assert "--offline" in cmd and "--ignore-scripts" in cmd
         # Stand in for npm: cacache writes the installed tarball into the cache.
         cache = Path(kwargs["env"]["npm_config_cache"])
         content = cache / "_cacache" / "content-v2" / "sha512" / "b8" / "85"
@@ -52,7 +77,7 @@ def test_npm_self_install_leaves_download_entry_holding_only_the_archive(tmp_pat
     entry = store.entry("fetch-" + "a" * 64)
     entry.mkdir(parents=True)
     archive = entry / "npm-1.0.0.tgz"
-    archive.write_bytes(b"archive")
+    make_tar(entry, archive.name, {"package/bin/npm-cli.js": "verified"})
     staged = tmp_path / "scratch" / "tree"
 
     get_package("npm").unpack(archive, staged, target)
@@ -93,7 +118,7 @@ def test_npm_self_install_precreates_the_global_root(tmp_path, monkeypatch, targ
     entry = store.entry("fetch-" + "b" * 64)
     entry.mkdir(parents=True)
     archive = entry / "npm-1.0.0.tgz"
-    archive.write_bytes(b"archive")
+    make_tar(entry, archive.name, {"package/bin/npm-cli.js": "verified"})
     staged = tmp_path / "scratch" / "tree"
 
     get_package("npm").unpack(archive, staged, target)

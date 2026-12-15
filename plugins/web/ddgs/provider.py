@@ -94,20 +94,10 @@ def _spawn_worker(env: dict[str, str]) -> subprocess.Popen:
     script puts ``plugins/web/ddgs/`` on ``sys.path[0]``, breaking ``import plugins...``,
     so the real package location is prepended to PYTHONPATH."""
 
-    # pm store PATH: the worker runs under the STORE python, whose third-party
-    # imports (ddgs/primp) arrive via the launcher-composed PYTHONPATH. The
-    # sanitizer strips Hermes-owned entries (cross-version protection); this
-    # worker is the SAME interpreter, so merge the ambient PYTHONPATH back in.
-    _ambient_pp = os.environ.get("PYTHONPATH")
-    if _ambient_pp:
-        _current = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = (
-            _ambient_pp + os.pathsep + _current if _current else _ambient_pp
-        )
-    child_pythonpath = env.get("PYTHONPATH", "")
-    path_entry = _plugins_path_entry()
-    if path_entry and path_entry not in child_pythonpath.split(os.pathsep):
-        env["PYTHONPATH"] = path_entry + os.pathsep + child_pythonpath if child_pythonpath else path_entry
+    # Resolve bundled modules from this installation only. A host PYTHONPATH
+    # or user site could execute arbitrary startup code before the worker.
+    env["PYTHONPATH"] = _plugins_path_entry()
+    env["PYTHONNOUSERSITE"] = "1"
     worker_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_search_worker.py")
     # Own process group/session. The 30 s cap terminates then kills the worker's pid only, not its group.
     # detached-spawn: ok — awaited under a 30 s cap that kills the worker; an owner killed mid-search leaves it running until that search returns (unbounded if primp hangs)
@@ -116,7 +106,7 @@ def _spawn_worker(env: dict[str, str]) -> subprocess.Popen:
     # (TUI gateway inherits stdin). stderr=DEVNULL: a chatty child would deadlock a stdout-only drain.
     return subprocess.Popen(
         [sys.executable, worker_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        env=env, text=True, encoding="utf-8", errors="replace", **extra_kwargs,
+        env=env, cwd=env["HOME"], text=True, encoding="utf-8", errors="replace", **extra_kwargs,
     )
 
 
@@ -145,10 +135,13 @@ def _run_ddgs_search_bounded(query: str, safe_limit: int) -> list[dict[str, Any]
     communicator thread and, on timeout/interrupt, kills the OS process.
     Raises ``TimeoutError``, ``_SearchInterrupted``, or ``RuntimeError``."""
     from tools.context import is_interrupted  # lazy: keep plugin import light
-    from terminal_backends.local import _sanitize_subprocess_env
+    from agent.isolation import build_isolated_harness_env
+    from hgnull_hardening import is_strict_egress_enabled
     global _last_worker_proc
     request: dict[str, Any] = {"query": query, "safe_limit": safe_limit}
-    env = _sanitize_subprocess_env(dict(os.environ))
+    if is_strict_egress_enabled():
+        raise PermissionError("Strict egress cannot cover the external DuckDuckGo worker.")
+    env = build_isolated_harness_env("ddgs")
     if _test_hook:
         request["test_hook"] = _test_hook
         env["HGNULL_DDGS_ALLOW_TEST_HOOKS"] = "1"
@@ -191,6 +184,9 @@ class DDGSWebSearchProvider(BaseWebSearchProvider):
     def is_available(self) -> bool:
         """True when ``ddgs`` is importable. Must NOT do network I/O — runs at
         tool-registration time and on every ``hermes tools`` paint."""
+        from hgnull_hardening import is_strict_egress_enabled
+        if is_strict_egress_enabled():
+            return False
         try:
             import ddgs
             return True
@@ -203,6 +199,9 @@ class DDGSWebSearchProvider(BaseWebSearchProvider):
 
         See #36776, #68096.
         """
+        from hgnull_hardening import is_strict_egress_enabled
+        if is_strict_egress_enabled():
+            return search_fail("Strict egress cannot cover the external DuckDuckGo worker.")
         if not self.is_available():
             return search_fail("ddgs package is not installed — run `pip install ddgs`")
         try:

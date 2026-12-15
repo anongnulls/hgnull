@@ -4,12 +4,21 @@
 >
 > **100% Source-Only / Zero Prebuilt Binaries / No Official npm, PyPI, crates.io, or Homebrew Packages:** The ONLY canonical source for `hgnull` is `https://github.com/tenignull/hgnull`. Do not install prebuilt installers, DMGs, binaries, or third-party registry packages claiming to be `hgnull`. Always clone directly from Git and verify signed release tags with `git verify-tag` (never trust unsigned `/archive/*.tar.gz` tarballs). Maintainer SSH signing key fingerprint: `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`.
 
+Before building, [verify the baseline tag and current commit](SECURITY.md#verify-a-fresh-clone).
+
 A local-first Python AI agent with a CLI, an Ink terminal UI, a React browser workspace, and a native macOS WKWebView app.
+
+The supported build targets are macOS and Linux. The optional Android
+packaging scripts require a separately prepared Termux payload. This
+checkout omits Android runtime archives and cannot produce that payload
+from the desktop lockfile. The builder lookup falls back to a pinned
+container on a cache miss. Publishing a derived builder requires an
+explicit `--push` and an authenticated Docker client.
 
 ## Quick start (build from source)
 
 Required toolchain on macOS and Linux:
-- Git, Bash, `just` 1.59.0, Python 3.14, `uv` 0.13.14, Node.js 26.15.0, and `pnpm` 12.26.0
+- Git, Bash, `just` 1.59.0, Python 3.14.11, `uv` 0.13.15, Node.js 26.15.0, and `pnpm` 12.29.0
 - **macOS (14+):** Xcode Command Line Tools and `sandbox-exec`
 - **Linux (`just check`):** GCC, `iproute2`, `util-linux`, `strace`, and unprivileged user/network namespaces
 
@@ -45,6 +54,10 @@ The [static provider catalog](hermes_cli/models_catalog_static.py) lists support
 - **Claude subscription:** Sign in with `hgnull auth add claude-code` (check status with `hgnull auth status claude-code` or sign out with `hgnull auth logout claude-code`), then select Claude Code in `hgnull model` or run `.venv/bin/hgnull --provider claude-code --model sonnet`. Set `HGNULL_CLAUDE_CODE_PATH` to target a specific binary. The separate Anthropic API provider bills per API token.
 - **Google AI Ultra:** Provide your own Google-approved OAuth desktop client via `HGNULL_GOOGLE_OAUTH_CLIENT_ID` and `HGNULL_GOOGLE_OAUTH_CLIENT_SECRET`, then run `hgnull auth add google-ai-ultra` and pick it in `hgnull model`. No shared client credentials are bundled.
 - **Optional custom portal:** Configuring [hermes_cli/auth_nous.py](hermes_cli/auth_nous.py) requires explicit `NOUS_PORTAL_BASE_URL`, `NOUS_INFERENCE_BASE_URL`, and `HGNULL_PORTAL_CLIENT_ID` values.
+
+Tavily search and page extraction require `TAVILY_API_KEY`. Anonymous vendor search and extraction through the upstream free pool are disabled. A legacy `web.provider_tier.tavily: free` setting blocks Tavily even with a saved key. Choose keyed access only if you intend to use your provider account and its quota.
+
+The managed web gateway is disabled. A saved `web.backend: nous` or `web.use_gateway: true` blocks direct requests even with saved keys. An explicit `web.search_backend` or `web.extract_backend` overrides that choice only for its own capability. A lone `nous` capability pin also prevents paid autodetection for an unconfigured sibling.
 
 ## Profiles, egress controls, and reporting
 

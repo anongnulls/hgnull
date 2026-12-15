@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Build + push the derived termux builder image (toolchain pre-baked).
+# Look up the derived Termux builder image (toolchain pre-baked).
 #
 # The image tag hashes the full pinned base digest and Dockerfile bytes,
 # so either a lock bump or a toolchain recipe change produces a new image.
-# Pushes to GHCR with the repo's CI identity (GITHUB_TOKEN); idempotent --
-# an existing identical tag is left alone.
+# An existing identical tag is left alone. Publishing requires an explicit
+# --push and a Docker client already authorized for the target registry.
 #
-# Usage: build_builder_image.sh [--no-push]   (uses the published image, else builds + pushes it; with --no-push or TERMUX_BUILDER_NO_PUSH=1 a miss falls back to the digest-pinned base image)
+# Usage: build_builder_image.sh [--no-push | --push]
 set -euo pipefail
 
+PUSH=0
 NO_PUSH="${TERMUX_BUILDER_NO_PUSH:-0}"
 for arg in "$@"; do
     case "$arg" in
+        --push) PUSH=1 ;;
         --no-push) NO_PUSH=1 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
@@ -34,7 +36,7 @@ print(hashlib.sha256(identity).hexdigest()[:12])
 REGISTRY="ghcr.io"
 # macOS still ships Bash 3.2, which predates ${value,,} case conversion.
 OWNER="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-IMAGE="${REGISTRY}/${OWNER}/hermes-termux-builder:${SHORT}"
+IMAGE="${REGISTRY}/${OWNER}/termux-builder:${SHORT}"
 
 if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
     echo "builder image already published: $IMAGE"
@@ -42,7 +44,7 @@ if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
     exit 0
 fi
 
-if [ "$NO_PUSH" = "1" ]; then
+if [ "$PUSH" != "1" ] || [ "$NO_PUSH" != "0" ]; then
     # termux_build.sh pulls the image and reads RepoDigests[0]; a job-local tag
     # has neither. Falling back to the digest-pinned base image works on both
     # current and pre-claim checkouts because termux_build.sh provisions the
@@ -73,7 +75,6 @@ docker run --rm --platform linux/arm64 "$IMAGE" \
         echo "builder image smoke OK"
     ' || { echo "builder image failed its smoke test" >&2; exit 1; }
 
-echo "$GITHUB_TOKEN" | docker login "$REGISTRY" -u "${GITHUB_ACTOR:-x}" --password-stdin
 docker push "$IMAGE" || { echo "builder image push failed" >&2; exit 1; }
 echo "published $IMAGE"
 echo "$IMAGE"

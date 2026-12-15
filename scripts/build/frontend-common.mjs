@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
+export const rootNotices = ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 // Look only in the prepared workspace, not a parent checkout's dependency tree.

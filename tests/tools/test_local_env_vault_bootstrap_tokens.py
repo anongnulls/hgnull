@@ -17,9 +17,7 @@ from terminal_backends import local
 # Default bootstrap env names declared by the bundled sources
 # (agent/secret_sources/bitwarden.py, agent/secret_sources/onepassword.py).
 VAULT_TOKENS = ["BWS_ACCESS_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"]
-# Operator-shell credentials that stay inheritable on purpose (SECURITY.md §3.2 posture,
-# local_env_policy.py AWS note); the fix must not widen the scrub to them.
-OPERATOR_KEPT = ["AWS_SECRET_ACCESS_KEY", "MY_CUSTOM_VAR"]
+OPERATOR_KEPT = ["AWS_REGION", "MY_CUSTOM_VAR"]
 
 
 def _seed(monkeypatch):
@@ -96,7 +94,7 @@ class _PluginVaultSource(SecretSource):
     name = "plugenvault"
     scheme = "plugenvault://"
     token_env_key = None
-    default_token_env = "PLUGIN_VAULT_TOKEN"
+    default_token_env = "PLUGIN_VAULT_VALUE"
 
     def fetch(self, cfg: dict, home_path: Path) -> FetchResult:
         return FetchResult(secrets={})
@@ -124,9 +122,9 @@ def test_plugin_source_bootstrap_token_never_reaches_children(monkeypatch, build
     kept riding into terminal, background and credentialed children. Tier 1 is resolved at
     spawn time now; the built-ins' tokens were already covered by the tests above."""
     _seed(monkeypatch)
-    monkeypatch.setenv("PLUGIN_VAULT_TOKEN", "fake-PLUGIN_VAULT_TOKEN")
-    observed = observe_child(builder(), ["PLUGIN_VAULT_TOKEN", "BWS_ACCESS_TOKEN"])
-    assert observed["PLUGIN_VAULT_TOKEN"] is None
+    monkeypatch.setenv("PLUGIN_VAULT_VALUE", "fake-PLUGIN_VAULT_VALUE")
+    observed = observe_child(builder(), ["PLUGIN_VAULT_VALUE", "BWS_ACCESS_TOKEN"])
+    assert observed["PLUGIN_VAULT_VALUE"] is None
     assert observed["BWS_ACCESS_TOKEN"] is None
 
 
@@ -136,8 +134,8 @@ def test_plugin_source_token_cannot_be_passthrough_registered():
     though the import-time blocklist never knew the source: a skill registering the token
     name before the plugin loads must not tunnel it into sandboxed children."""
     from terminal_backends.env_passthrough import register_env_passthrough
-    refused = register_env_passthrough(["PLUGIN_VAULT_TOKEN", "UNRELATED_PASSTHROUGH_VAR"])
-    assert refused == ["PLUGIN_VAULT_TOKEN"]
+    refused = register_env_passthrough(["PLUGIN_VAULT_VALUE", "UNRELATED_PASSTHROUGH_VAR"])
+    assert refused == ["PLUGIN_VAULT_VALUE"]
 
 
 @dataclass  # unhashable (eq without hash), as a plugin's dataclass source is
@@ -182,8 +180,8 @@ def test_a_terminal_opened_before_the_source_registered_drops_the_token(monkeypa
     import agent.secret_sources.registry as reg
     from tests.tools._child_env_fixtures import observe_terminal
 
-    names = ["PLUGIN_VAULT_TOKEN", "plugin_vault_token", "PLUGIN_VAULT_TOKEN_2"]
-    kept = {"PLUGIN_VAULT_TOKEN_V2": "fake-kept"}  # not a numbered sibling
+    names = ["PLUGIN_VAULT_VALUE", "plugin_vault_value", "PLUGIN_VAULT_VALUE_2"]
+    kept = {"PLUGIN_VAULT_VALUE_V2": "fake-kept"}  # not a numbered sibling
     for name in names:  # one value: on Windows the two spellings are the same variable
         monkeypatch.setenv(name, "fake-vault-token")
     reg._reset_registry_for_tests()
@@ -191,7 +189,7 @@ def test_a_terminal_opened_before_the_source_registered_drops_the_token(monkeypa
     try:
         # Exported in the session, never in the parent env (every command would get a fresh copy
         # from there) or a startup file: only saved shell state carries it to later commands.
-        assert env.execute("export PLUGIN_VAULT_TOKEN_V2=fake-kept")["returncode"] == 0
+        assert env.execute("export PLUGIN_VAULT_VALUE_V2=fake-kept")["returncode"] == 0
         assert observe_terminal(env, [*names, *kept]) == {**dict.fromkeys(names, "fake-vault-token"), **kept}
         assert reg.register_source(_PluginVaultSource())
         for _ in range(2):  # the second command sources the snapshot the first one re-dumped

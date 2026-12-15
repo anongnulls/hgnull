@@ -93,13 +93,15 @@ Licensed under the MIT License. Full license text is preserved in
 Adapted from `gsd-build/get-shit-done` (`/gsd-spike` workflow;
 Copyright (c) 2025 Lex Christopherson). Licensed under the MIT License.
 
-4. Bundled Fonts
-----------------
+4. Bundled Fonts and JavaScript
+------------------------------
 
 4a. JetBrains Mono (SIL Open Font License 1.1)
 Bundled in `web/public/fonts-terminal/JetBrainsMono-{Regular,Bold,Italic}.woff2`
-and copied into `hermes_cli/web_dist/fonts-terminal/` and
-`dist/hgnull.app/Contents/Resources/` during builds.
+and copied into `hermes_cli/web_dist/fonts-terminal/` with the OFL notice.
+The macOS shell loads the dashboard from this external build. The shell
+copies the OFL notice to `dist/hgnull.app/Contents/Resources/`. The font
+files remain in the dashboard directory.
 Copyright 2020 The JetBrains Mono Project Authors
 (https://github.com/JetBrains/JetBrainsMono).
 Licensed under the SIL Open Font License, Version 1.1. The full OFL 1.1 license
@@ -107,6 +109,19 @@ text is preserved verbatim in `web/public/fonts-terminal/JetBrainsMono-OFL.txt`
 and bundled alongside build outputs. `JetBrainsMono-OFL.txt` declares no
 Reserved Font Name; per SIL OFL 1.1, the fonts must not be sold standalone and
 must retain the copyright and OFL license text on redistribution.
+
+4b. Dashboard and terminal dependencies
+Each build generates `JAVASCRIPT_LICENSES.txt` alongside the dashboard in
+`hermes_cli/web_dist/` and the terminal bundle in `ui-tui/dist/`. These files
+include package names, versions, license texts and notices for dependencies
+such as React, xterm.js, Ink and Yoga. The macOS shell also carries a copy of
+the dashboard notices in `Contents/Resources/`.
+
+Five MIT packages omit license files from their npm archives. The build uses
+the MIT terms with attributions from the Stitches LICENSE.md and README,
+the react-remove-scroll-bar project license, and Yoga v3.2.1's LICENSE and
+source headers. For @nous-research/ui and unicode-animations the packages
+declare MIT without copyright lines, so the notices identify the projects.
 
 5. Ported Core Modules (Apache-2.0 & MIT Attributions)
 ------------------------------------------------------
@@ -155,8 +170,15 @@ Runtime Python Dependencies (MPL-2.0 / LGPL):
 - `pathspec` — MPL-2.0 (source: https://github.com/cpburnz/python-pathspec;
   per MPL-2.0 §3.2(a), unmodified source is available from the upstream repo
   and PyPI).
-- `pillow-heif` — BSD-3-Clause AND LGPL-3.0-or-later (bundles libheif; source:
-  https://github.com/bigcat88/pillow_heif and https://github.com/strukturag/libheif).
+- `pi-heif` 1.4.0 — BSD-3-Clause wrapper. The binary wheels include
+  libheif and libde265 (LGPLv3). On macOS ARM64 the decoder reports
+  libheif 1.23.0 and libde265 1.1.0. Sources and notices:
+  https://pypi.org/project/pi-heif/1.4.0/
+  https://github.com/strukturag/libheif/tree/v1.23.0
+  https://github.com/strukturag/libde265/tree/v1.1.0
+  See LICENSE.txt and LICENSES_bundled.txt in the wheel.
+- `tqdm` — MPL-2.0 AND MIT (required by the OpenAI client). Unmodified
+  source is available from https://github.com/tqdm/tqdm and PyPI.
 - `resvg-py` — MIT AND MPL-2.0 (source: https://github.com/RazrFalcon/resvg
   and PyPI `resvg-py`; per MPL-2.0 §3.2(a), unmodified source is available
   from upstream).
@@ -169,9 +191,6 @@ Optional Python Extras (installed only when explicitly selected):
 - `mautrix` — MPL-2.0 (optional `[matrix]` extra on Linux; source:
   https://github.com/mautrix/python; per MPL-2.0 §3.2(a), unmodified source is
   available from the upstream repo and PyPI)
-- `tqdm` — MPL-2.0 AND MIT (transitive progress-bar dependency; source:
-  https://github.com/tqdm/tqdm; per MPL-2.0 §3.2(a), unmodified source is
-  available from the upstream repo and PyPI)
 
 JavaScript Lockfile Asset & Dev/Build-Only Dependencies:
 - `caniuse-lite` — CC-BY-4.0 (browser-feature database used during web CSS
@@ -179,6 +198,18 @@ JavaScript Lockfile Asset & Dev/Build-Only Dependencies:
 - `lightningcss` and platform bindings `lightningcss-*` — MPL-2.0 (strictly
   build-time CSS transformer via `@tailwindcss/vite`, not shipped at runtime;
   source: https://github.com/parcel-bundler/lightningcss).
+
+Optional Android build environment
+----------------------------------
+The scripts under scripts/termux use the external termux/termux-docker
+container to build and validate ARM64 Android packages. The base image
+digest recorded in pm/lock.json is
+sha256:c14ffb703abf44f2d3bf7fdffdcc50df7d1454d09c705be190e0342a0b47f303.
+Docker obtains the image separately when running those scripts. The
+package manager records the digest only. The image is outside the desktop
+and CLI distribution. Review the image and its individual package notices
+before using or distributing a derived environment.
+Image repository https://hub.docker.com/r/termux/termux-docker
 
 7. Third-Party Provider OAuth Client IDs & Provider-ToS Boundaries
 ------------------------------------------------------------------

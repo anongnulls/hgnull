@@ -571,7 +571,7 @@ describe('background-aware adaptation (OSC-11 light terminals)', () => {
     expect(LIGHT_THEME.color.diffRemoved).toBe('#F5F5F5')
     expect(LIGHT_THEME.color.diffRemovedWord).toBe('#525252')
 
-    const nonMono = fromSkin({ banner_accent: '#2266aa' }, {}, { monochrome: false })
+    const nonMono = fromSkin({ banner_accent: '#2266aa' }, {})
     expect(nonMono.color.diffAdded).not.toBe('#0D0D0D')
     expect(nonMono.color.diffAddedWord).not.toBe('#FFFFFF')
 

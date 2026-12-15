@@ -194,18 +194,22 @@ def test_mkdir_creates_a_folder_the_picker_can_list_and_enter(client_fixture, re
     assert client.get("/api/fs/list", params={"path": new_dir}).json() == {"entries": []}
 
 
-def test_download_authenticates_via_query_token(forced_files_client):
+def test_download_accepts_session_cookie_but_refuses_query_token(forced_files_client):
     client, root = forced_files_client
     file_path = _seed_file(client, root, name="out/demo.mp4")
     active_content = _seed_file(client, root, name="out/page.html")
 
-    # Drop the session header so only the ?token= query param authenticates —
-    # mirrors a browser/shell-opened download that can't set the session header.
+    # Browser downloads use the loopback cookie. A persistent session token
+    # in the URL must fail even when the value happens to be correct.
     del client.headers[web_server._SESSION_HEADER_NAME]
+    assert client.get(
+        "/api/files/download", params={"path": str(file_path), "token": web_server._SESSION_TOKEN}
+    ).status_code == 401
+    client.cookies.set(web_server._LOOPBACK_COOKIE_NAME, web_server._SESSION_TOKEN)
 
     ok = client.get(
         "/api/files/download",
-        params={"path": str(file_path), "token": web_server._SESSION_TOKEN},
+        params={"path": str(file_path)},
     )
     assert ok.status_code == 200
     assert ok.content == b"hello"
@@ -213,7 +217,7 @@ def test_download_authenticates_via_query_token(forced_files_client):
 
     playback = client.get(
         "/api/files/download",
-        params={"path": str(file_path), "token": web_server._SESSION_TOKEN},
+        params={"path": str(file_path)},
         headers={"Sec-Fetch-Dest": "video", "Range": "bytes=1-3"},
     )
     assert playback.status_code == 206
@@ -223,11 +227,12 @@ def test_download_authenticates_via_query_token(forced_files_client):
 
     rejected = client.get(
         "/api/files/download",
-        params={"path": str(active_content), "token": web_server._SESSION_TOKEN},
+        params={"path": str(active_content)},
         headers={"Sec-Fetch-Dest": "video"},
     )
     assert rejected.status_code == 415
 
+    client.cookies.clear()
     assert client.get(
         "/api/files/download", params={"path": str(file_path), "token": "nope"}
     ).status_code == 401
@@ -550,8 +555,7 @@ def test_query_token_does_not_authenticate_other_endpoints(forced_files_client):
 
     del client.headers[web_server._SESSION_HEADER_NAME]
 
-    # The query-token escape hatch is scoped to downloads and playback; it must not
-    # unlock the rest of the API surface.
+    # A reusable session token in a URL must not unlock API routes.
     leaked = client.get(
         "/api/files/read",
         params={"path": str(file_path), "token": web_server._SESSION_TOKEN},
@@ -1356,17 +1360,14 @@ def test_files_router_does_not_swallow_missing_file_safety_module(monkeypatch):
 def test_a_pasted_heic_photo_is_stored_as_png(size, expected):
     """An iPhone photo pasted on macOS arrives as HEIC bytes behind an ``image/png`` data URL; it is
     transcoded to PNG instead of 400 "Unsupported image type", and only camera-sized shots shrink."""
-    pillow_heif = pytest.importorskip("pillow_heif")
     from io import BytesIO
 
     from PIL import Image
 
     from hermes_cli.web_models import ChatImageUpload
 
-    pillow_heif.register_heif_opener()
-    heic = BytesIO()
-    Image.new("RGB", size, (120, 90, 40)).save(heic, format="HEIF")
-    data_url = "data:image/png;base64," + base64.b64encode(heic.getvalue()).decode()
+    fixture = Path(__file__).parents[1] / "fixtures" / "heif" / f"solid-{size[0]}x{size[1]}.heic"
+    data_url = "data:image/png;base64," + base64.b64encode(fixture.read_bytes()).decode()
 
     data, mime, ext = _rt_files._decode_chat_image_upload(ChatImageUpload(data_url=data_url))
 
@@ -1376,22 +1377,19 @@ def test_a_pasted_heic_photo_is_stored_as_png(size, expected):
 
 
 def test_a_heic_paste_over_the_pixel_cap_is_refused_before_decoding(monkeypatch):
-    pillow_heif = pytest.importorskip("pillow_heif")
-    from io import BytesIO
+    import pi_heif
 
     from fastapi import HTTPException
     from PIL import Image
 
     from hermes_cli.web_models import ChatImageUpload
 
-    pillow_heif.register_heif_opener()
-    heic = BytesIO()
-    Image.new("RGB", (64, 64)).save(heic, format="HEIF")
-    monkeypatch.setattr(_rt_files, "_HEIF_MAX_DECODE_PIXELS", 64 * 64 - 1)
+    heic = (Path(__file__).parents[1] / "fixtures" / "heif" / "solid-300x200.heic").read_bytes()
+    monkeypatch.setattr(_rt_files, "_HEIF_MAX_DECODE_PIXELS", 300 * 200 - 1)
     load_calls = []
-    monkeypatch.setattr(pillow_heif.HeifImageFile, "load", lambda self: load_calls.append(self.size))
+    monkeypatch.setattr(pi_heif.HeifImageFile, "load", lambda self: load_calls.append(self.size))
     monkeypatch.setattr(Image.Image, "load", lambda self: load_calls.append(self.size))
-    data_url = "data:image/png;base64," + base64.b64encode(heic.getvalue()).decode()
+    data_url = "data:image/png;base64," + base64.b64encode(heic).decode()
 
     with pytest.raises(HTTPException) as refused:
         _rt_files._decode_chat_image_upload(ChatImageUpload(data_url=data_url))

@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """Prepare an ephemeral scrubbed-baseline upstream sync for local review.
 
-Fetches the pinned upstream baseline and requested upstream target ephemerally
-(with --no-tags), constructs a single synthetic delta commit between them, and
-applies it onto HEAD via ORT `git cherry-pick --no-commit -X find-renames=75%`
-without attaching any raw upstream parent commit. Runs the strip-manifest
-quarantine sweep, restores all protected stubs and theme overrides, purges
-ephemeral refs/FETCH_HEAD/ORIG_HEAD via `git gc --prune=now`, verifies zero raw
-upstream commits remain in .git/objects, and writes `SYNC_AUDIT_DIFF.md`.
+Fetch and merge in a temporary bare repository, using the recorded baseline
+as the explicit ORT merge base. Copy only the filtered path set and conflict
+stages to the fork. Never attach upstream ancestry or prune the user's Git data.
 """
 
 from __future__ import annotations
@@ -18,16 +14,20 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import unicodedata
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REPORT = REPO_ROOT / "SYNC_AUDIT_DIFF.md"
 EPHEMERAL_BASE_REF = "refs/sync-upstream-tmp/base"
 EPHEMERAL_TARGET_REF = "refs/sync-upstream-tmp/target"
-FORBIDDEN_ROOTS = {
+FORBIDDEN_COMPONENTS = {
     ".agents", ".claude", ".cursor", ".cursorrules", ".codex", ".opencode",
-    ".gemini", ".vscode", ".zed", "CLAUDE.md",
-    ".github/copilot-instructions.md", REPORT.name, "MERGE_REVIEW.md",
+    ".gemini", ".vscode", ".zed", ".gitmodules",
+}
+FORBIDDEN_ROOTS = {
+    *FORBIDDEN_COMPONENTS, "CLAUDE.md", ".github/copilot-instructions.md", REPORT.name, "MERGE_REVIEW.md",
 }
 DANGEROUS_UNICODE_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069\U000E0000-\U000E007F]")
 URL_RE = re.compile(r"https?://([^\s\"'`<>()\[\]]+)", re.IGNORECASE)
@@ -74,11 +74,13 @@ def compile_banned_domain(entry: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9-]){escaped}(?![A-Za-z0-9-])", re.IGNORECASE)
 
 
-def run_git(*args: str, ok: tuple[int, ...] = (0,), input_bytes: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+def run_git(
+    *args: str, ok: tuple[int, ...] = (0,), input_bytes: bytes | None = None, repo: Path = REPO_ROOT,
+) -> subprocess.CompletedProcess[bytes]:
     """Preserve path bytes and never replay remote messages or patch text."""
     result = subprocess.run(
         ["git", "--literal-pathspecs", *args],
-        cwd=REPO_ROOT,
+        cwd=repo,
         input=input_bytes,
         stdin=None if input_bytes is not None else subprocess.DEVNULL,
         capture_output=True,
@@ -88,12 +90,14 @@ def run_git(*args: str, ok: tuple[int, ...] = (0,), input_bytes: bytes | None = 
     return result
 
 
-def git(*args: str, ok: tuple[int, ...] = (0,), input_bytes: bytes | None = None) -> str:
-    return os.fsdecode(run_git(*args, ok=ok, input_bytes=input_bytes).stdout)
+def git(
+    *args: str, ok: tuple[int, ...] = (0,), input_bytes: bytes | None = None, repo: Path = REPO_ROOT,
+) -> str:
+    return os.fsdecode(run_git(*args, ok=ok, input_bytes=input_bytes, repo=repo).stdout)
 
 
-def nul_list(*args: str) -> list[str]:
-    output = git(*args)
+def nul_list(*args: str, repo: Path = REPO_ROOT) -> list[str]:
+    output = git(*args, repo=repo)
     return output.removesuffix("\0").split("\0") if output else []
 
 
@@ -101,8 +105,8 @@ def paths(*args: str) -> set[str]:
     return set(nul_list(*args))
 
 
-def changes(*revisions: str) -> dict[str, str]:
-    fields = nul_list("diff", *DIFF_OPTIONS, "--name-status", "-z", *revisions, "--")
+def changes(*revisions: str, repo: Path = REPO_ROOT) -> dict[str, str]:
+    fields = nul_list("diff", *DIFF_OPTIONS, "--name-status", "-z", *revisions, "--", repo=repo)
     return dict(zip(fields[1::2], fields[::2], strict=True))
 
 
@@ -118,7 +122,9 @@ def git_dir() -> Path:
 
 def pending_operation() -> bool:
     gd = git_dir()
-    return any((gd / marker).exists() for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"))
+    return any((gd / marker).exists() for marker in (
+        "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "rebase-merge", "rebase-apply", "sequencer",
+    ))
 
 
 def covered_by(name: str, roots: set[str]) -> bool:
@@ -132,14 +138,20 @@ def covered_by(name: str, roots: set[str]) -> bool:
 def forbidden(name: str, protected: set[str], deleted: set[str]) -> bool:
     path = Path(name)
     return (
-        covered_by(name, deleted)
-        or (path.parts[0] == ".github" and name not in protected)
+        covered_by(path_key(name), deleted)
+        or re.match(r"^(?:skills/sync-[^/]+(?:/|$)|[^/]*_sync\.md$)", path_key(name)) is not None
+        or (path.parts[0].lower() == ".github" and name not in protected)
         or (name != "AGENTS.md" and path.name.upper() in {"AGENTS.MD", "CLAUDE.MD"})
-        or name == ".gitmodules"
+        or any(part.lower() in FORBIDDEN_COMPONENTS for part in path.parts)
     )
 
 
 def verify_preflight(protected: set[str], deleted: set[str]) -> str:
+    if any(key in os.environ for key in (
+        "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    )):
+        raise RuntimeError("Run outside an overridden Git environment.")
     if git("branch", "--show-current").strip() != "main":
         raise RuntimeError("Run on main.")
     if pending_operation() or git("status", "--porcelain", "--untracked-files=all"):
@@ -154,6 +166,8 @@ def verify_preflight(protected: set[str], deleted: set[str]) -> str:
         raise RuntimeError("Configure a Git author name and email first.")
     head = git("rev-parse", "--verify", "HEAD").strip()
     tracked = paths("ls-tree", "-r", "-t", "--name-only", "-z", head)
+    # Preserve the fork's attributes so checkout never activates upstream filters.
+    protected.update(name for name in tracked if Path(name).name == ".gitattributes")
     if protected - tracked:
         raise RuntimeError("One or more protected paths are absent from HEAD.")
     if any(forbidden(name, protected, deleted) for name in tracked if covered_by(name, protected)):
@@ -161,43 +175,120 @@ def verify_preflight(protected: set[str], deleted: set[str]) -> str:
     return head
 
 
-def sweep(protected: set[str], deleted: set[str]) -> list[str]:
-    removed = sorted(p for p in paths("ls-files", "-z") if forbidden(p, protected, deleted))
-    for start in range(0, len(removed), 128):
-        git("rm", "-rf", "--", *removed[start:start + 128])
-    git("restore", "--no-overlay", "--source=HEAD", "--staged", "--worktree", "--", *sorted(protected))
-    git("diff", "--cached", "--quiet", "HEAD", "--", *sorted(protected))
-    git("diff", "--quiet", "--", *sorted(protected))
-    remaining = paths("ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    if any(forbidden(p, protected, deleted) for p in remaining):
-        raise RuntimeError("The staged sync retains files scheduled for removal.")
-    if any(os.path.lexists(REPO_ROOT / path) for path in deleted):
-        raise RuntimeError("A local file or directory remains at an excluded path.")
-    return removed
+def verify_absent(*commits: str) -> None:
+    for sha in commits:
+        if run_git("cat-file", "-e", sha, ok=(0, 1)).returncode == 0:
+            raise RuntimeError(f"Raw upstream object {sha[:12]} is present in the fork.")
 
 
-def cleanup_ephemeral_objects(raw_commits: list[str], *, assert_purged: bool) -> None:
-    for ref in (EPHEMERAL_BASE_REF, EPHEMERAL_TARGET_REF):
-        run_git("update-ref", "-d", ref, ok=(0, 1))
-    gd = git_dir()
-    for state_file in ("FETCH_HEAD", "ORIG_HEAD", "CHERRY_PICK_HEAD", "MERGE_HEAD"):
-        p = gd / state_file
-        if p.exists():
-            p.unlink()
-    # Expire reflogs for deleted ephemeral refs and prune unreachable upstream objects immediately.
-    run_git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all", ok=(0, 1))
-    run_git("gc", "--prune=now", ok=(0,))
-    if assert_purged:
-        for sha in raw_commits:
-            if not sha:
-                continue
-            probe = run_git("cat-file", "-e", sha, ok=(0, 1))
-            if probe.returncode == 0:
-                raise RuntimeError(f"Raw upstream object {sha[:12]} remained in .git/objects after prune.")
+def path_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def validate_checkout(repo: Path, entries: dict[str, str]) -> None:
+    # Git distinguishes names that can refer to the same file on other filesystems.
+    seen = set()
+    for name in entries:
+        normalized = path_key(name)
+        if normalized in seen:
+            raise RuntimeError("The merge contains ambiguous checkout paths.")
+        seen.add(normalized)
+    if any(covered_by(name.rpartition("/")[0], seen) for name in seen):
+        raise RuntimeError("The merge contains a file/directory collision.")
+    for name, entry in entries.items():
+        if entry.startswith("120000 "):
+            target = git("cat-file", "blob", entry.split("\t", 1)[0].split()[2], repo=repo)
+            destination = os.path.normpath(os.path.join(os.path.dirname(name), target))
+            if os.path.isabs(destination) or destination == ".." or destination.startswith("../"):
+                raise RuntimeError("An upstream symlink points outside the checkout.")
+
+
+def tree_entries(repo: Path, tree: str) -> dict[str, str]:
+    entries = nul_list("ls-tree", "-r", "-z", tree, repo=repo)
+    return {entry.split("\t", 1)[1]: entry for entry in entries}
+
+
+def write_tree(repo: Path, entries: dict[str, str]) -> str:
+    # Feed NUL-delimited ls-tree records directly to the bare repo's index.
+    git("read-tree", "--empty", repo=repo)
+    records = b"".join(os.fsencode(record) + b"\0" for record in entries.values())
+    git("update-index", "-z", "--index-info", repo=repo, input_bytes=records)
+    return git("write-tree", repo=repo).strip()
+
+
+def prepare_merge(
+    repo: Path, head: str, base: str, target: str, protected: set[str], deleted: set[str],
+) -> tuple[str, int, set[str], set[str], dict[str, list[str]]]:
+    """Merge filtered trees without checking out upstream files, even on conflicts."""
+    removed = set()
+
+    def filtered(tree: str) -> dict[str, str]:
+        keep = {}
+        for name, entry in tree_entries(repo, tree).items():
+            if (
+                forbidden(name, protected, deleted)
+                or entry.startswith("160000 ")
+                or Path(name).name.lower() in {".gitattributes", "agents.md"}
+            ):
+                removed.add(name)
+            else:
+                keep[name] = entry
+        return keep
+
+    clean_base = write_tree(repo, filtered(base))
+    clean_target = write_tree(repo, filtered(target))
+    merge = run_git(
+        "merge-tree", "--write-tree", "--no-messages", "-z", "-X", "find-renames=75%",
+        f"--merge-base={clean_base}", head, clean_target, ok=(0, 1), repo=repo,
+    )
+    tree, *stages = os.fsdecode(merge.stdout).removesuffix("\0").split("\0")
+    entries = filtered(tree)
+    # Restore entire directories, including additions/deletions under protected roots.
+    entries = {name: entry for name, entry in entries.items() if not covered_by(name, protected)}
+    entries.update({
+        name: entry for name, entry in tree_entries(repo, head).items() if covered_by(name, protected)
+    })
+    validate_checkout(repo, entries)
+    conflicts: dict[str, list[str]] = {}
+    initial = set()
+    for stage in stages:
+        name = stage.split("\t", 1)[1]
+        initial.add(name)
+        if not covered_by(name, protected) and not forbidden(name, protected, deleted):
+            conflicts.setdefault(name, []).append(stage)
+    if bool(initial) != bool(merge.returncode):
+        raise RuntimeError("Inconsistent conflict information from Git.")
+    return write_tree(repo, entries), merge.returncode, initial, removed, conflicts
+
+
+def stage_merge(repo: Path, head: str, tree: str, conflicts: dict[str, list[str]]) -> None:
+    # Only import reachable trees/blobs from the sanitized result, plus the
+    # individual conflict versions needed for manual resolution. No commit refs.
+    objects = [tree, "^" + head]
+    index_records = []
+    for name, stages in conflicts.items():
+        objects.extend(stage.split(" ", 2)[1] for stage in stages)
+        index_records.extend(["0 " + "0" * 40 + "\t" + name, *stages])
+    pack = run_git(
+        "pack-objects", "--stdout", "--revs", repo=repo, input_bytes=("\n".join(objects) + "\n").encode(),
+    ).stdout
+    git("unpack-objects", "--strict", input_bytes=pack)
+    if (
+        git("branch", "--show-current").strip() != "main"
+        or git("rev-parse", "HEAD").strip() != head
+        or pending_operation()
+        or git("status", "--porcelain", "--untracked-files=all")
+    ):
+        raise RuntimeError("The checkout changed during sync.")
+    git("read-tree", "-m", "-u", head, tree)
+    if index_records:
+        git("update-index", "-z", "--index-info", input_bytes=os.fsencode("\0".join(index_records) + "\0"))
+    if unresolved() != set(conflicts):
+        raise RuntimeError("Failed to stage all conflicts.")
 
 
 def diff_signals(
-    delta: dict[str, str], revisions: list[str], manifest: dict,
+    delta: dict[str, str], revisions: list[str], manifest: dict, repo: Path = REPO_ROOT,
 ) -> list[dict]:
     """Record line locations and categories without copying upstream text."""
     domains = [compile_banned_domain(entry) for entry in manifest["bannedDomains"]]
@@ -224,7 +315,7 @@ def diff_signals(
         headers_expected = [path for path in batch for _ in range(2 if delta[path] == "T" else 1)]
         patch = git(
             "diff", *DIFF_OPTIONS, "--unified=0", "--inter-hunk-context=0",
-            "--output-indicator-new=>", "--diff-filter=AMT", *revisions, "--", *batch,
+            "--output-indicator-new=>", "--diff-filter=AMT", *revisions, "--", *batch, repo=repo,
         )
         headers = 0
         name = ""
@@ -266,6 +357,8 @@ def sync(ref: str, is_sha: bool) -> int:
         return json.loads((REPO_ROOT / name).read_text(encoding="utf-8"))
 
     contract = load("gnull-contract.json")
+    if contract.get("historyMode") != "scrubbed-baseline":
+        raise RuntimeError("Expected scrubbed-baseline history.")
     policy = contract["refPolicy"]
     if (is_sha and not policy["allowSha"]) or not re.fullmatch(
         policy["shaRegex" if is_sha else "tagRegex"], ref
@@ -286,71 +379,60 @@ def sync(ref: str, is_sha: bool) -> int:
         *stubs.get("preserveUntouched", []), *overrides,
     }
     deleted = FORBIDDEN_ROOTS.union(rel.rstrip("/") for rel in manifest["deletePaths"])
+    deleted.update({path_key(name) for name in deleted})
     head = verify_preflight(protected, deleted)
     source = ref.lower() if is_sha else f"refs/tags/{ref}"
 
-    # Verify HEAD does not already contain the raw upstream baseline or target before fetching.
-    base_sha = ""
-    target_sha = ""
-    synthetic_commit = ""
-    raw_objects_to_purge: list[str] = []
-    try:
-        git("fetch", "--no-tags", "--no-recurse-submodules", "upstream", f"{baseline_commit}:{EPHEMERAL_BASE_REF}")
-        base_sha = git("rev-parse", "--verify", f"{EPHEMERAL_BASE_REF}^{{commit}}").strip()
-        if base_sha != baseline_commit:
-            raise RuntimeError("Fetched baseline does not match gnull-contract.json baselineCommit.")
+    verify_absent(baseline_commit)
+    upstream = git("remote", "get-url", "upstream").strip()
+    if not os.path.isabs(upstream) and ":" not in upstream:
+        upstream = str(REPO_ROOT / upstream)
 
-        git("fetch", "--no-tags", "--no-recurse-submodules", "upstream", f"{source}:{EPHEMERAL_TARGET_REF}")
-        target_sha = git("rev-parse", "--verify", f"{EPHEMERAL_TARGET_REF}^{{commit}}").strip()
-        if is_sha and target_sha != source:
-            raise RuntimeError("Fetched commit does not match the requested SHA.")
+    with tempfile.TemporaryDirectory(prefix="upstream-") as temp:
+        repo = Path(temp)
+        git("init", "--bare", "--quiet", repo=repo)
+        git(
+            "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", upstream,
+            f"{baseline_commit}:{EPHEMERAL_BASE_REF}", f"{source}:{EPHEMERAL_TARGET_REF}", repo=repo,
+        )
+        base_sha = git("rev-parse", "--verify", f"{EPHEMERAL_BASE_REF}^{{commit}}", repo=repo).strip()
+        target_sha = git("rev-parse", "--verify", f"{EPHEMERAL_TARGET_REF}^{{commit}}", repo=repo).strip()
+        if base_sha != baseline_commit or (is_sha and target_sha != source):
+            raise RuntimeError("Fetched revision does not match the requested SHA.")
         if target_sha == base_sha:
             raise RuntimeError("Requested revision matches current baselineCommit. No changes were made.")
-
-        raw_objects_to_purge = [base_sha, target_sha]
-        incoming = changes(base_sha, target_sha)
-
-        # Tripwire: record any upstream touches to AGENTS.md, CLAUDE.md, or .gitmodules.
+        verify_absent(target_sha)
+        incoming = changes(base_sha, target_sha, repo=repo)
         tripwire_paths = sorted(
             name for name in incoming
-            if name == ".gitmodules" or Path(name).name.upper() in {"AGENTS.MD", "CLAUDE.MD"}
+            if Path(name).name.upper() in {"AGENTS.MD", "CLAUDE.MD", ".GITMODULES"}
         )
+        incoming_signals = diff_signals(incoming, [base_sha, target_sha], manifest, repo=repo)
 
-        # Abort before mutating the worktree if an incoming change overlaps an ignored local file.
-        writes = {name for name, status in incoming.items() if status != "D"}
-        ignored = paths("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+        # The temporary repo can read the fork. The fork never uses the unfiltered
+        # object database, even if a fetch, merge, or verification step fails.
+        objects = git("rev-parse", "--path-format=absolute", "--git-path", "objects").removesuffix("\n")
+        (repo / "objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+        tree, exit_code, initial_conflicts, removed, conflicts = prepare_merge(
+            repo, head, base_sha, target_sha, protected, deleted,
+        )
+        writes = {path_key(name) for name, status in incoming.items() if status != "D"}
+        writes.update(path_key(name) for name in changes(head, tree, repo=repo))
+        ignored = {path_key(name) for name in paths("ls-files", "-z", "--others", "--ignored", "--exclude-standard")}
         if any(covered_by(name, ignored) for name in writes) or any(covered_by(name, writes) for name in ignored):
             raise RuntimeError("An incoming change overlaps an ignored local file.")
+        stage_merge(repo, head, tree, conflicts)
 
-        incoming_signals = diff_signals(incoming, [base_sha, target_sha], manifest)
-
-        # Collapse the upstream delta (base_sha -> target_sha) into a single ephemeral commit
-        # whose tree is target_sha^{tree} and sole parent is base_sha, then apply it cleanly
-        # via ORT `git cherry-pick --no-commit -X find-renames=75%` without attaching any
-        # upstream parent commit to HEAD.
-        target_tree = git("rev-parse", "--verify", f"{target_sha}^{{tree}}").strip()
-        synthetic_commit = git(
-            "commit-tree", target_tree, "-p", base_sha,
-            input_bytes=b"ephemeral upstream delta\n",
-        ).strip()
-        raw_objects_to_purge.append(synthetic_commit)
-
-        cherry = run_git(
-            "cherry-pick", "--no-commit", "--strategy=ort", "-X", "find-renames=75%",
-            synthetic_commit, ok=(0, 1),
-        )
-        initial_conflicts = unresolved()
-        if cherry.returncode and not initial_conflicts:
-            raise RuntimeError("Cherry-pick failed without resolvable index conflicts.")
-
-        removed = sweep(protected, deleted)
-        conflicts = unresolved()
-        if git("rev-parse", "HEAD").strip() != head:
-            raise RuntimeError("HEAD changed unexpectedly during sync.")
-    finally:
-        # Always delete ephemeral refs, FETCH_HEAD, ORIG_HEAD, CHERRY_PICK_HEAD and prune raw objects.
-        # Only assert zero raw objects when we did not abort with pre-existing local objects.
-        cleanup_ephemeral_objects(raw_objects_to_purge, assert_purged=bool(raw_objects_to_purge))
+    verify_absent(base_sha, target_sha)
+    if git("rev-parse", "HEAD").strip() != head:
+        raise RuntimeError("HEAD changed unexpectedly during sync.")
+    git("diff", "--cached", "--quiet", head, "--", *sorted(protected))
+    git("diff", "--quiet", "--", *sorted(protected))
+    remaining = paths("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if any(forbidden(p, protected, deleted) for p in remaining):
+        raise RuntimeError("The staged sync retains files scheduled for removal.")
+    if any(os.path.lexists(REPO_ROOT / path) for path in deleted):
+        raise RuntimeError("A local file or directory remains at an excluded path.")
 
     staged = changes("--cached", head)
     result = {
@@ -358,11 +440,11 @@ def sync(ref: str, is_sha: bool) -> int:
         "head": head,
         "previousBaseline": base_sha,
         "target": target_sha,
-        "cherryPickExit": cherry.returncode,
+        "mergeTreeExit": exit_code,
         "incoming": incoming,
         "staged": staged,
         "restored": sorted(protected),
-        "removed": removed,
+        "removed": sorted(removed),
         "tripwirePaths": tripwire_paths,
         "changedThemeOverrides": sorted(name for name in incoming if covered_by(name, overrides)),
         "initialConflicts": sorted(initial_conflicts),
@@ -376,7 +458,7 @@ def sync(ref: str, is_sha: bool) -> int:
         output.write(
             "# Pending upstream sync (`scrubbed-baseline`)\n\n"
             "File paths below are quoted verbatim from Git diff metadata (`--no-renames`).\n"
-            "Ephemeral upstream refs and raw upstream commits have been pruned from `.git/objects`.\n"
+            "Raw upstream commits and refs stayed in a temporary bare repository.\n"
             "Review incoming and staged paths, including licenses, lockfiles, binary assets,\n"
             "`tripwirePaths` (`AGENTS.md`/`.gitmodules`), and restored files.\n\n"
             "```json\n" + data + "\n```\n\n"

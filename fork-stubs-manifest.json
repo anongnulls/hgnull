@@ -57,6 +57,7 @@
     "scripts/ci/run-workspace-checks.mjs",
     "scripts/audit-repository.test.mjs",
     "scripts/test-egress.py",
+    "scripts/test-dashboard.mjs",
     "scripts/ci/blob-size-allowlist.txt",
     "scripts/ci/prune-pm-cache.mjs",
     "tests/fixtures/ci",
@@ -177,6 +178,7 @@
     "packages/browser-harness-gnull/pyproject.toml",
     "scripts/audit-privacy.py",
     "scripts/build-macos-app.mjs",
+    "scripts/build/notices.mjs",
     "scripts/sync-upstream.py",
     "strip-manifest.json"
   ],

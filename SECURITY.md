@@ -16,6 +16,39 @@ Report security vulnerabilities, credential leaks, or unexpected outbound networ
 
 `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`
 
+### Verify a fresh clone
+
+Check the fingerprint above against a trusted copy obtained independently of this checkout. From the repository root, run the following in a POSIX shell with Git and OpenSSH installed. The temporary file applies only to these signature checks.
+
+```sh
+(
+  set -eu
+  signer="$(mktemp)"
+  trap 'rm -f "$signer"' EXIT
+  key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIw/7uK1dRV5AJ9UHjxkVf4gKY8aUpnMCKWMz2HJaOJ5'
+  printf '%s\n' "$key" | ssh-keygen -lf - | grep -F 'SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs'
+  printf 'tenignull %s\n' "$key" > "$signer"
+  git -c gpg.ssh.allowedSignersFile="$signer" verify-tag hgnull-baseline
+  git -c gpg.ssh.allowedSignersFile="$signer" verify-commit HEAD
+  git merge-base --is-ancestor hgnull-baseline HEAD
+)
+```
+
+The baseline tag authenticates the starting revision. Check the current commit separately before building. Stop if any check fails.
+
+## Dependency checks
+
+CI audits the pnpm workspace, the Nix native build tool and both Python lockfiles before installation. To repeat the checks locally, run these commands from the repository root with network access.
+
+```sh
+pnpm audit --audit-level=low
+(cd nix/node-gyp && npm audit --package-lock-only --audit-level=low)
+uv audit --locked
+(cd pm && uv audit --locked)
+```
+
+These checks cover known advisories for the locked dependencies. They do not inspect software bundled inside external tool distributions. The default managed Node runtime omits npm and npx. Plugins that require npm can still request the separate tool. Its bundled dependencies have their own security updates, so review them before using npm with an untrusted plugin or registry.
+
 ## Operational guidance
 
 - **Isolate experimental runs:** Point `HGNULL_HOME` to a temporary directory when testing untrusted repositories, skills, or prompts.

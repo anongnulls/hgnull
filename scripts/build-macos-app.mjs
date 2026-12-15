@@ -178,6 +178,7 @@ const builtIcon = hasIcns || hasLiquidGlassCar;
 
 // 3b. Bundle required license & third-party notices into Contents/Resources/
 const bundledNotices = [
+  [path.join(path.dirname(webDistIndex), "JAVASCRIPT_LICENSES.txt"), path.join(resourcesDir, "JAVASCRIPT_LICENSES.txt")],
   [path.join(ROOT, "LICENSE"), path.join(resourcesDir, "LICENSE")],
   [path.join(ROOT, "NOTICE"), path.join(resourcesDir, "NOTICE")],
   [path.join(ROOT, "THIRD_PARTY_LICENSES.txt"), path.join(resourcesDir, "THIRD_PARTY_LICENSES.txt")],

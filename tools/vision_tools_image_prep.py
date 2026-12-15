@@ -84,7 +84,7 @@ def _detect_image_mime_type_from_bytes(data: bytes) -> Optional[str]:
     # HEIF/HEIC/AVIF — ISO-BMFF container: bytes 0-4 are the box size, 4-8 the box type 'ftyp',
     # 8-12 the major brand, and every 4 bytes from 16 a compatible brand. iPhone photos are HEIC
     # (often mislabeled .jpg by upload pipelines); vision providers don't ingest HEIF, but
-    # _normalize_to_supported_image re-encodes it to PNG via pillow-heif (same soft-dependency
+    # _normalize_to_supported_image re-encodes it to PNG via pi-heif (same soft-dependency
     # pattern as SVG). The major brand alone can't tell AVIF from HEIC: AVIF files routinely carry
     # generic 'mif1' as major and identify the codec only in the compatible-brand list.
     if len(header) >= 12 and header[4:8] == b"ftyp":
@@ -205,18 +205,13 @@ def _normalize_to_supported_image(
             "SVG rasterizer is installed (tried cairosvg, svglib, rsvg-convert, "
             "inkscape). Convert the SVG to PNG first — e.g. open it in a browser "
             "and screenshot it — then re-run vision_analyze on the PNG.")
-    # HEIF/AVIF need a codec Pillow's core doesn't always carry, served by DIFFERENT optional
-    # backends that must not be gated on one another: HEIC/HEIF (HEVC) needs the pillow-heif
-    # plugin registered; AVIF (AV1) is native in Pillow >= 11.3 while pillow-heif wheels are
-    # frequently built with NO AV1 codec at all. Register whatever backend is available, let the
-    # decode attempt be the arbiter, and only emit a codec-specific error if it really fails —
-    # same soft-dependency posture as the SVG branch.
-    if detected_mime in ("image/heic", "image/avif"):
+    # Register only the HEVC decoder here. AVIF uses Pillow's own AV1 codec.
+    if detected_mime == "image/heic":
         try:
-            import pillow_heif
-            pillow_heif.register_heif_opener()
+            import pi_heif
+            pi_heif.register_heif_opener()
         except Exception:
-            logger.debug("pillow-heif unavailable; relying on Pillow for %s", detected_mime)
+            logger.debug("pi-heif unavailable; relying on Pillow for %s", detected_mime)
     try:
         from PIL import Image as _PILImage
         with _PILImage.open(image_path) as _img:
@@ -230,17 +225,12 @@ def _normalize_to_supported_image(
         # Codec-specific guidance: name the backend that actually serves this format.
         if detected_mime == "image/heic":
             return None, None, (
-                "This is a HEIC/HEIF image (common for iPhone photos), which "
-                "vision models cannot read directly, and no HEIF decoder is "
-                "available. Install one (`pip install pillow-heif`) and re-run "
-                "vision_analyze, or convert the image to PNG/JPEG first.")
+                "Could not decode this HEIC/HEIF image. Check the pi-heif "
+                "installation or convert the image to PNG or JPEG first.")
         if detected_mime == "image/avif":
             return None, None, (
-                "This is an AVIF image, which vision models cannot read "
-                "directly, and no AV1 decoder is available. Upgrade Pillow "
-                "(>= 11.3 bundles AVIF support) or install a pillow-heif build "
-                "with an AV1 codec, then re-run vision_analyze — or convert the "
-                "image to PNG/JPEG first.")
+                "Could not decode this AVIF image. Check that Pillow has "
+                "AV1 support or convert the image to PNG or JPEG first.")
     return None, None, (
         f"Image format {detected_mime!r} is not supported by the vision API "
         f"and could not be converted to PNG (install Pillow for raster "

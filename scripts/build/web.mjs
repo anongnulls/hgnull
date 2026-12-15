@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { frontendArgs, isMain, productOutput, repoRoot, withProduct, workspaceTool } from './frontend-common.mjs'
+import { writeNotices } from './notices.mjs'
 import { recordProduct, buildInputs } from './freshness.mjs'
 
 // --- Bounded build (#63338) -------------------------------------------------
@@ -125,14 +126,15 @@ export async function buildWeb(options) {
   const root = path.join(source, 'web')
   const inputs = buildInputs(source, 'web', { icons: publicIcons })
   const tsModule = await import(pathToFileURL(workspaceTool(source, 'web', 'typescript')).href)
-  const { build } = await import(pathToFileURL(workspaceTool(source, 'web', 'vite')).href)
+  const vite = workspaceTool(source, 'web', 'vite')
+  const { build } = await import(pathToFileURL(vite).href)
   await withProduct(out, async (product, scratch) => {
     typecheck(tsModule.default ?? tsModule, root, scratch)
     const publicDir = path.join(scratch, 'public')
     mkdirSync(publicDir)
     if (existsSync(path.join(root, 'public'))) cpSync(path.join(root, 'public'), publicDir, { recursive: true })
     cpSync(publicIcons, publicDir, { recursive: true })
-    await build({
+    const result = await build({
       root,
       configFile: path.join(root, 'vite.config.ts'),
       // Vite's default config bundler writes into source node_modules/.vite-temp.
@@ -142,10 +144,15 @@ export async function buildWeb(options) {
       build: { outDir: product, emptyOutDir: true }
     })
     if (!existsSync(path.join(product, 'index.html'))) throw new Error('Web build did not produce index.html')
-    for (const notice of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) {
-      const src = path.join(source, notice)
-      if (existsSync(src)) cpSync(src, path.join(product, notice))
+    const bundles = Array.isArray(result) ? result : [result]
+    const modules = bundles.flatMap(bundle =>
+      bundle.output.flatMap(item => item.type === 'chunk' ? Object.keys(item.modules) : []))
+    // The preload helper and generated CSS can lack their own module IDs.
+    modules.push(vite)
+    if (JSON.parse(readFileSync(path.join(root, 'package.json'))).devDependencies?.tailwindcss) {
+      modules.push(workspaceTool(source, 'web', 'tailwindcss'))
     }
+    writeNotices(source, product, root, modules)
     recordProduct({ source, product: 'web', out: product, inputs })
   }, { source })
   return { out, index: path.join(out, 'index.html') }

@@ -16,7 +16,6 @@
 # Packages with no artifact for this system are simply absent.
 let
   lock = builtins.fromJSON (builtins.readFile ../pm/lock.json);
-  mirror = builtins.fromJSON (builtins.readFile ../pm/artifact-mirror.json);
 
   target =
     let
@@ -68,6 +67,12 @@ let
     ];
   });
 
+  # Match the managed runtime. The npm tool is a separate opt-in package.
+  unpackNode = ''
+    tar -xf "$curSrc" --exclude='*/bin/npm' --exclude='*/bin/npx' \
+      --exclude='*/lib/node_modules/npm'
+  '';
+
   # pnpm pins the @pnpm/exe executable and the `pnpm` launcher package, and both
   # archives wrap their tree in package/. Unpacked over one another, the
   # launcher's own `pnpm` script would replace the executable. Mirror
@@ -89,7 +94,7 @@ let
       version = pin.version;
 
       srcs = map (artifact: fetchurl {
-        urls = [ artifact.url "${mirror.origin}/${mirror.prefix}${artifact.sha256}" ];
+        url = artifact.url;
         sha256 = artifact.sha256;
       }) (builtins.filter isArchive artifacts);
 
@@ -132,7 +137,7 @@ let
         rm -f $out/env-vars
 
         # Archives wrap their tree in one versioned directory
-        # (`uv-x86_64-unknown-linux-gnu/`, `node-v26.12.1-linux-x64/`, `package/`).
+        # (`uv-x86_64-unknown-linux-gnu/`, `node-v26.15.0-linux-x64/`, `package/`).
         # pm's store strips it; mirror that so `$out/bin` is the entry point
         # instead of `$out/<archive-name>/bin`.
         shopt -s dotglob nullglob
@@ -156,7 +161,9 @@ let
           ln -sf "../$(basename "$exe")" "$out/bin/$(basename "$exe")"
         done
       '';
-    } // lib.optionalAttrs (name == "pnpm") { unpackCmd = unpackPnpm; });
+    }
+    // lib.optionalAttrs (name == "node") { unpackCmd = unpackNode; }
+    // lib.optionalAttrs (name == "pnpm") { unpackCmd = unpackPnpm; });
 in
 lib.filterAttrs (_: v: v != null) (
   lib.mapAttrs (

@@ -143,7 +143,15 @@ const OVERRIDE_KEY_TO_VAR: Record<keyof ThemeColorOverrides, string> = {
 /** Keys we might have written on a previous theme — needed to know which
  *  properties to clear when a theme with fewer overrides replaces one
  *  with more. */
-const ALL_OVERRIDE_VARS = Object.values(OVERRIDE_KEY_TO_VAR);
+// These design-system utilities read the unprefixed semantic properties
+// directly. Mirror overrides and clear both forms when changing themes.
+const SEMANTIC_OVERRIDES = new Set([
+  "--color-destructive", "--color-destructive-foreground", "--color-success", "--color-warning",
+]);
+const ALL_OVERRIDE_VARS = [
+  ...Object.values(OVERRIDE_KEY_TO_VAR),
+  ...Array.from(SEMANTIC_OVERRIDES, (name) => name.replace("--color-", "--")),
+];
 
 function overrideVars(
   overrides: ThemeColorOverrides | undefined,
@@ -154,6 +162,7 @@ function overrideVars(
     if (!value) continue;
     const cssVar = OVERRIDE_KEY_TO_VAR[key as keyof ThemeColorOverrides];
     if (cssVar) out[cssVar] = value;
+    if (SEMANTIC_OVERRIDES.has(cssVar)) out[cssVar.replace("--color-", "--")] = value;
   }
   return out;
 }

@@ -49,3 +49,21 @@ def test_fast_serve_launch_dispatches_only_unambiguous_serve(monkeypatch) -> Non
     monkeypatch.setattr(config_mod, "get_container_exec_info", lambda: {"name": "managed"})
     assert main_mod._try_fast_serve_launch() is False
     assert len(captured) == 1
+
+
+def test_native_dashboard_parser_matches_cli_and_keeps_other_invocations(monkeypatch) -> None:
+    argv = ["dashboard", "--no-open", "--isolated", "--port", "0", "--skip-build", "--ready-fd", "3"]
+    monkeypatch.setattr(sys, "argv", ["hgnull", *argv])
+    monkeypatch.delenv("HGNULL_DESKTOP_APP", raising=False)
+    full, commands = main_mod._build_cli_parser()
+    expected = main_mod._parse_cli_args(full, commands, argv)
+    assert "kanban" in commands.choices
+
+    monkeypatch.setenv("HGNULL_DESKTOP_APP", "1")
+    lean, selected = main_mod._build_cli_parser()
+    assert "kanban" not in selected.choices
+    assert vars(main_mod._parse_cli_args(lean, selected, argv)) == vars(expected)
+
+    monkeypatch.setattr(sys, "argv", ["hgnull", *argv, "--help"])
+    _, fallback = main_mod._build_cli_parser()
+    assert fallback.choices.keys() == commands.choices.keys()

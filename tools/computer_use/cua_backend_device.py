@@ -47,7 +47,7 @@ _IDLE_EXIT_MIN = 10  # a daemon no call touched for this long stops itself
 _SHOT_TOOLS = frozenset({"get_window_state", "get_desktop_state"})
 _MCP_LIST_TOOLS = "\n".join(json.dumps(m) for m in (
     {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "hermes", "version": "1"}}},
+     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "client", "version": "1"}}},
     {"jsonrpc": "2.0", "method": "notifications/initialized"},
     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) + "\n"
 
