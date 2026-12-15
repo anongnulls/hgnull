@@ -597,16 +597,17 @@ class TestMirrorUrlOverride:
         md._models_dev_retry_after = 0
         md._models_dev_refresh_in_flight = False
 
-    def test_mirror_setting_does_not_enable_network(self):
+    @pytest.mark.parametrize("cached", [{}, SAMPLE_REGISTRY], ids=["empty", "populated"])
+    def test_mirror_setting_does_not_enable_network(self, cached):
         """A configured mirror cannot silently enable remote catalog fetching."""
         import agent.models_dev as md
 
         config = {"models_dev": {"url": "https://mirror.example.com/api.json"}}
-        with patch.object(md, "_load_disk_cache", return_value=SAMPLE_REGISTRY), \
+        with patch.object(md, "_load_disk_cache", return_value=cached), \
              patch.object(md, "_fetch_models_dev_from_network") as fetch, \
              patch("hermes_cli.config.load_config_readonly", return_value=config), \
              patch("socket.getaddrinfo") as resolve:
-            assert fetch_models_dev(force_refresh=True) == SAMPLE_REGISTRY
+            assert fetch_models_dev(force_refresh=True) == cached
         fetch.assert_not_called()
         resolve.assert_not_called()
 
