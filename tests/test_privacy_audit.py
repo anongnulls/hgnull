@@ -1,6 +1,9 @@
 """Regression tests for the static audit, using isolated source and build trees."""
 
-from tests.fixture_security import mentions_host
+if __package__:
+    from .fixture_security import mentions_host
+else:
+    from fixture_security import mentions_host
 
 import importlib.util
 import json
