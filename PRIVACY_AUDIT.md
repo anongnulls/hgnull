@@ -23,6 +23,8 @@ External first-party CLIs (such as Claude Code or Codex) manage their own sign-i
 
 Tavily sends search queries or extraction URLs and a bearer key to `api.tavily.com` or your configured `TAVILY_BASE_URL`. Only use an override you trust with the key. Selecting Tavily without a key leaves it unavailable. The upstream anonymous search and extraction pool is disabled. A legacy free-only choice under `web.provider_tier` blocks keyed calls to that vendor, including Tavily, Exa, Parallel, Perplexity, Brave and Firecrawl.
 
+The managed web gateway is disabled. A saved `web.backend: nous` or `web.use_gateway: true` blocks direct requests even with saved keys. An explicit `web.search_backend` or `web.extract_backend` overrides that choice only for its own capability. A lone `nous` capability pin also prevents paid autodetection for an unconfigured sibling.
+
 Web search caches and in-flight requests are partitioned by profile. If an active credential scope lacks a matching profile home, search and extraction skip cache reuse. Firecrawl requires a profile API key for the cloud service or an explicit `FIRECRAWL_API_URL` for a self-hosted instance. Anonymous cloud search and the old managed web gateway are disabled.
 
 Direct web providers read API keys and endpoint overrides from the active profile. Shell overrides require `HGNULL_ALLOW_AMBIENT_AUTH=1`. Keenable remains disabled, including when a legacy profile has its key. The optional DuckDuckGo worker gets an isolated home and only the bundled Python module path. Strict mode blocks the worker because it uses native networking.

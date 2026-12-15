@@ -43,7 +43,7 @@ class _FeatureSpec:
 _FEATURES: dict[str, _FeatureSpec] = {
     "web": _FeatureSpec(
         "Web tools", True, "firecrawl", "firecrawl", ("web", "backend"),
-        "Web search & extract", "Firecrawl/Exa/Parallel/Tavily/Perplexity/Keenable key or SearXNG",
+        "Web search & extract", "Firecrawl/Exa/Parallel/Tavily/Perplexity key or SearXNG",
         ("PARALLEL_API_KEY", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "FIRECRAWL_API_KEY", "FIRECRAWL_API_URL"),
     ),
     "image_gen": _FeatureSpec(
@@ -75,7 +75,7 @@ _GATEWAY_SECTION_FIELDS = {k: s.section_field for k, s in _FEATURES.items() if s
 _ALL_GATEWAY_KEYS = tuple(_GATEWAY_SECTION_FIELDS)
 _GATEWAY_TOOL_LABELS = {k: _FEATURES[k].offer_label for k in _ALL_GATEWAY_KEYS}
 # Sections apply_*_defaults always materialise before writing selections.
-_DEFAULT_SECTIONS = ("web", "tts", "stt", "browser")
+_DEFAULT_SECTIONS = ("tts", "stt", "browser")
 MANAGED_IMAGE_DEFAULT_KREA_MODEL = "krea-3"
 
 
@@ -258,30 +258,27 @@ def _state(key: str, **fields) -> NousFeatureState:
     return NousFeatureState(key, spec.label, spec.included_by_default, **fields)
 
 
-def _web_feature(web_cfg: dict[str, object], tool_enabled: bool, managed: bool, web_gw: bool, direct_firecrawl: bool) -> NousFeatureState:
-    # Per-capability overrides decide the active search/extract backend independently of web.backend.
-    backend, search_backend, extract_backend = (_norm(web_cfg.get(k)) for k in ("backend", "search_backend", "extract_backend"))
-    # The "nous" selection is serviced by Firecrawl — normalize so downstream vendor checks hold.
-    if backend == "nous" or web_gw:
-        backend = "firecrawl"
-    # Direct readiness per vendor; a stored managed selection suppresses direct credentials.
+def _web_feature(web_cfg: dict[str, object], tool_enabled: bool, direct_firecrawl: bool) -> NousFeatureState:
+    """Legacy managed web selections are disabled irrespective of account state."""
+    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, web_capability_selection
+
+    routes = tuple(web_capability_selection(web_cfg, cap) for cap in ("search", "extract"))
     direct = {
-        "exa": _any_env("EXA_API_KEY") and not web_gw,
+        "exa": _any_env("EXA_API_KEY"),
         "firecrawl": direct_firecrawl,
-        "parallel": _any_env("PARALLEL_API_KEY") and not web_gw,
-        "tavily": bool((get_env_value("TAVILY_API_KEY") or "").strip()) and not web_gw,
-        "perplexity": _any_env("PERPLEXITY_API_KEY") and not web_gw,
+        "parallel": _any_env("PARALLEL_API_KEY"),
+        "tavily": bool((get_env_value("TAVILY_API_KEY") or "").strip()),
+        "perplexity": _any_env("PERPLEXITY_API_KEY"),
         "searxng": _any_env("SEARXNG_URL"),
     }
-    direct = {name: ready and allows_keyed_web_access(name, web_cfg) for name, ready in direct.items()}
-    web_managed = managed and (
-        (backend == "firecrawl" and not direct_firecrawl) or "nous" in {search_backend, extract_backend})
-    active = web_managed or direct.get(backend) or direct.get(search_backend) or (extract_backend in ("tavily", "perplexity") and direct[extract_backend])
+    ready = {name for name, present in direct.items() if present and allows_keyed_web_access(name, web_cfg)}
+    active = next((name for name in routes if name in ready), None)
+    selected = next((name for name in routes if name and name != NOUS_MANAGED_PROVIDER), None)
     return _state(
-        "web", available=bool(managed or any(direct.values())), active=bool(tool_enabled and active),
-        managed_by_nous=web_managed, toolset_enabled=tool_enabled,
-        current_provider=backend or search_backend or extract_backend or "",
-        explicit_configured=bool(backend or search_backend or extract_backend),
+        "web", available=bool(ready), active=bool(tool_enabled and active),
+        managed_by_nous=False, toolset_enabled=tool_enabled,
+        current_provider=active or selected or ("Managed gateway (disabled)" if any(routes) else ""),
+        explicit_configured=any(routes),
     )
 
 
@@ -440,7 +437,7 @@ def get_nous_subscription_features(config: Optional[dict[str, object]] = None, *
         )
         for key, spec in _FEATURES.items()
     }
-    direct_firecrawl = _any_env("FIRECRAWL_API_KEY", "FIRECRAWL_API_URL") and not use_gateway["web"]
+    direct_firecrawl = _any_env("FIRECRAWL_API_KEY", "FIRECRAWL_API_URL")
     fal_configured = fal_key_is_configured()
     tts, stt = _audio_features(_section(config, "tts"), _section(config, "stt"), enabled["tts"], managed, selected, use_gateway)
 
@@ -448,7 +445,7 @@ def get_nous_subscription_features(config: Optional[dict[str, object]] = None, *
         return _fal_feature(key, enabled[key], fal_configured and not use_gateway[key], managed[key], selected[key])
 
     features = {  # insertion order == _FEATURE_ORDER
-        "web": _web_feature(_section(config, "web"), enabled["web"], managed["web"], use_gateway["web"], direct_firecrawl),
+        "web": _web_feature(_section(config, "web"), enabled["web"], direct_firecrawl),
         "image_gen": _fal("image_gen"),
         "video_gen": _fal("video_gen"),
         "tts": tts,
@@ -556,6 +553,13 @@ def get_gateway_eligible_tools(config: Optional[dict[str, object]] = None, *, fo
             continue
         section_key, field = _GATEWAY_SECTION_FIELDS[key]
         selected = _selected_provider(config.get(section_key), field)
+        if key == "web":
+            # Never offer to switch a direct profile to the retired gateway.
+            from tools.tool_backend_helpers import web_capability_selection
+
+            if any(web_capability_selection(_section(config, key), cap) for cap in ("search", "extract")):
+                explicit_configured.append(key)
+            continue
         if _uses_gateway(config.get(key)):
             already_managed.append(key)
         elif selected is not None and selected != "nous":
@@ -571,7 +575,7 @@ def apply_gateway_defaults(config: dict[str, object], tool_keys: list[str], acco
     """Store the managed selection for ``tool_keys``; returns the set of tools actually changed."""
     for key in _DEFAULT_SECTIONS:
         _ensure_section(config, key)
-    changed = [key for key in _ALL_GATEWAY_KEYS if key in tool_keys]  # table order: config key order
+    changed = [key for key in _ALL_GATEWAY_KEYS if key in tool_keys and key != "web"]  # table order: config key order
     for key in changed:
         _select_nous(config, key, model=_krea_image_default(config, account_info) if key == "image_gen" else None)
     return set(changed)

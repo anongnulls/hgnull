@@ -116,6 +116,9 @@ def _resolve_extract_provider(backend: str):
     a stored web selection is a strict-selection error; with no selection, fall through to the walk.
     """
     from agent.web_search_registry import get_active_extract_provider, get_provider as _wsp_get_provider  # ty: ignore[missing-module-member]  # dynamically exported by ProviderRegistry.export(globals())
+    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, WEB_GATEWAY_DISABLED, read_web_capability_selection
+    if NOUS_MANAGED_PROVIDER in (backend, read_web_capability_selection("extract")):
+        return None, _extract_error_json(WEB_GATEWAY_DISABLED)
     provider = _wsp_get_provider(backend) if backend else None
     if provider is not None and provider.supports_extract():
         return provider, None

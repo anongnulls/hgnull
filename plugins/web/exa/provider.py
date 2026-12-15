@@ -43,7 +43,7 @@ class ExaWebSearchProvider(BaseWebSearchProvider):
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
         def _body() -> dict[str, Any]:
-            if use_keyless("exa", provider_env("EXA_API_KEY")):
+            if use_keyless("exa", provider_env("EXA_API_KEY"), "search"):
                 return keyless_search("Exa", "exa", query, limit, logger)
             logger.info("Exa search: '%s' (limit=%d)", query, limit)
             response = _get_exa_client().search(query, num_results=limit, contents={"highlights": True})
@@ -56,7 +56,7 @@ class ExaWebSearchProvider(BaseWebSearchProvider):
 
     def extract(self, urls: list[str], **kwargs: Any) -> list[dict[str, Any]]:
         def _body() -> list[dict[str, Any]]:
-            if use_keyless("exa", provider_env("EXA_API_KEY")):
+            if use_keyless("exa", provider_env("EXA_API_KEY"), "extract"):
                 return keyless_extract("Exa", "exa", urls, logger)
             logger.info("Exa extract: %d URL(s)", len(urls))
             response = _get_exa_client().get_contents(urls, text=True)

@@ -139,17 +139,8 @@ def _is_tool_gateway_ready() -> bool:
 
 
 def check_firecrawl_api_key() -> bool:
-    """True when the route selected via ``hermes tools`` (or, on a never-configured
-    install, either route) is usable."""
-    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
-
-    def _usable(selected) -> bool:
-        if selected == NOUS_MANAGED_PROVIDER:
-            return _is_tool_gateway_ready()
-        return _get_direct_firecrawl_config() is not None or (selected is None and _is_tool_gateway_ready())
-
-    # Search and extract can each pick their route (own key vs gateway); usable if either one is.
-    return any(_usable(read_web_capability_selection(cap)) for cap in ("search", "extract"))
+    """Only direct cloud credentials or an explicit self-hosted endpoint work."""
+    return _get_direct_firecrawl_config() is not None
 
 
 def is_managed_route(capability: Optional[str] = None) -> bool:
@@ -161,9 +152,9 @@ def _get_firecrawl_client(capability: Optional[str] = None) -> Any:
     """Never reinterpret a legacy managed choice as a direct, billable request."""
     from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
 
-    require_keyed_web_access("firecrawl")
     if read_web_capability_selection(capability) == NOUS_MANAGED_PROVIDER:
         raise ValueError("The managed web gateway is disabled. Choose a direct provider in hgnull tools.")
+    require_keyed_web_access("firecrawl", capability)
     resolved = _get_direct_firecrawl_config()
     if resolved is None:
         raise ValueError("Set FIRECRAWL_API_KEY for cloud Firecrawl or FIRECRAWL_API_URL for a self-hosted instance.")

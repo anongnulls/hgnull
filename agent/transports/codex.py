@@ -177,7 +177,7 @@ def _xai_prefers_native_web_search() -> bool:
     """
     from agent.web_search_provider import allows_keyed_web_access
 
-    if not allows_keyed_web_access("xai"):
+    if not allows_keyed_web_access("xai", capability="search"):
         return False
     try:
         from agent.web_search_registry import get_active_search_provider
@@ -217,7 +217,7 @@ def _openai_prefers_native_web_search() -> bool:
     """
     from agent.web_search_provider import allows_keyed_web_access
 
-    if not allows_keyed_web_access("openai-native"):
+    if not allows_keyed_web_access("openai-native", capability="search"):
         return False
     try:
         from agent.web_search_registry import get_active_search_provider

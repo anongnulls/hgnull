@@ -50,12 +50,12 @@ def _read_config_key(*path: str) -> Optional[str]:
 
 
 def _configured_backend(capability: str) -> Optional[str]:
-    """``web.<capability>_backend`` (preferred) or ``web.backend`` (shared fallback). The managed ``nous``
-    selection names no provider: it is served by Perplexity (search) and Firecrawl (extract)."""
-    configured = _read_config_key("web", f"{capability}_backend") or _read_config_key("web", "backend")
-    if configured and configured.lower() == "nous":
-        return "perplexity" if capability == "search" else "firecrawl"
-    return configured
+    """Keep disabled selections out of the availability walk."""
+    from tools.tool_backend_helpers import read_web_capability_selection
+
+    configured = (read_web_capability_selection(capability)
+                  or _read_config_key("web", f"{capability}_backend") or _read_config_key("web", "backend"))
+    return configured.lower() if configured else None
 
 
 # Paid providers first so existing paid setups don't get downgraded to a free
@@ -92,6 +92,8 @@ def _resolve(configured: Optional[str], *, capability: str) -> Optional[WebSearc
     available capable provider; then the availability-filtered legacy walk;
     then the keyless free-tier walk; else None.
     """
+    if configured == "nous":
+        return None
     snapshot = _registry.merged()
 
     def _capable(p: WebSearchProvider) -> bool:

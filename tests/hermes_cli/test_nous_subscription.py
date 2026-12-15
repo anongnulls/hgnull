@@ -194,7 +194,7 @@ def test_logged_in_entitled_account_yields_a_state_for_every_feature(monkeypatch
     [
         ({"provider": "nous", "model": "krea-2-medium"}, "Krea"),
         ({"model": FAL_DEFAULT_MODEL}, "FAL"),
-        ({"provider": "nous", "model": "openai/gpt-image-2"}, "Nous Portal"),
+        ({"provider": "nous", "model": "openai/gpt-image-2"}, "Custom Portal"),
         ({"model": "openai/gpt-image-2"}, "FAL"),
         ({"use_gateway": True, "model": "openai/gpt-image-2"}, "FAL"),  # managed-model routing ignores legacy use_gateway
         ({"provider": "openai", "model": "gpt-image-2"}, None),
@@ -208,7 +208,7 @@ def test_managed_image_partner_follows_the_stored_model(image_cfg, partner):
 
 
 def test_prompt_enable_tool_gateway_pool_offers_covered_tools_only(monkeypatch):
-    """Pool user's checklist lists web/image/tts/browser and never video."""
+    """The retired web route is never offered, even with pool entitlement."""
     monkeypatch.setattr(ns, "get_nous_portal_account_info", lambda **kw: _pool_account())
     monkeypatch.setattr(
         ns,
@@ -221,7 +221,10 @@ def test_prompt_enable_tool_gateway_pool_offers_covered_tools_only(monkeypatch):
     ns.prompt_enable_tool_gateway(config)
 
     blob = " ".join(captured["items"]).lower()
-    assert "web search & extract" in blob  # web offered
+    assert "web search & extract" not in blob
+    assert "image generation" in blob
+    assert ns.apply_gateway_defaults(config, ["web"]) == set()
+    assert "web" not in config
     assert "video" not in blob  # video NOT offered to a pool user
 
 
@@ -344,7 +347,8 @@ def test_prompt_enable_tool_gateway_persists_decline(monkeypatch):
     # First offer: everything pre-checked, decline recorded and saved.
     assert captured["pre_selected"] == list(range(len(captured["items"])))
     declined = config.get("tool_gateway_declined_tools")
-    assert isinstance(declined, list) and "web" in declined and "browser" in declined
+    assert isinstance(declined, list) and "image_gen" in declined and "browser" in declined
+    assert "web" not in declined
     assert saved, "decline must be persisted via save_config"
 
     # Second offer with the recorded declines: nothing is pre-checked.
@@ -369,7 +373,7 @@ def test_prompt_enable_tool_gateway_choosing_declined_tool_clears_decline(monkey
 
     config = {
         "model": {"provider": "nous"},
-        "tool_gateway_declined_tools": ["browser", "web"],
+        "tool_gateway_declined_tools": ["browser", "image_gen"],
     }
     ns.prompt_enable_tool_gateway(config)
 

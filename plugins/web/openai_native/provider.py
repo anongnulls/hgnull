@@ -70,7 +70,7 @@ class OpenAINativeWebSearchProvider(BaseWebSearchProvider):
     DISPLAY_NAME = "OpenAI Native Web Search (Codex Responses)"
 
     def is_available(self) -> bool:
-        return allows_keyed_web_access(self.NAME) and has_codex_credentials()
+        return allows_keyed_web_access(self.NAME, capability="search") and has_codex_credentials()
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
         """Never called on a successful native turn — the transport replaces the tool

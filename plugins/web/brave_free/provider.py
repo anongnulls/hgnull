@@ -26,7 +26,7 @@ class BraveFreeWebSearchProvider(BaseWebSearchProvider):
     KEY_ENV = "BRAVE_SEARCH_API_KEY"
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
-        if not allows_keyed_web_access(self.NAME):
+        if not allows_keyed_web_access(self.NAME, capability="search"):
             return search_fail("Keyed requests disabled by web.provider_tier.brave-free.")
         api_key = provider_env("BRAVE_SEARCH_API_KEY")
         if not api_key:

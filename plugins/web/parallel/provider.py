@@ -54,7 +54,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
         def _body() -> dict[str, Any]:
-            if use_keyless("parallel", provider_env("PARALLEL_API_KEY")):
+            if use_keyless("parallel", provider_env("PARALLEL_API_KEY"), "search"):
                 return keyless_search("Parallel", "parallel", query, limit, logger)
             mode = _resolve_search_mode()
             logger.info("Parallel search: '%s' (mode=%s, limit=%d)", query, mode, limit)
@@ -68,7 +68,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
 
     async def extract(self, urls: list[str], **kwargs: Any) -> list[dict[str, Any]]:
         async def _body() -> list[dict[str, Any]]:
-            if use_keyless("parallel", provider_env("PARALLEL_API_KEY")):
+            if use_keyless("parallel", provider_env("PARALLEL_API_KEY"), "extract"):
                 # Keyless ring is blocking HTTP — hop off the event loop.
                 return await asyncio.to_thread(keyless_extract, "Parallel", "parallel", urls, logger)
             logger.info("Parallel extract: %d URL(s)", len(urls))

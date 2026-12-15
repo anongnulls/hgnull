@@ -198,3 +198,97 @@ def test_web_cache_partition_and_ambiguous_scopes(tmp_path, monkeypatch):
     assert extract_cache_get(page)["content"] == "a"
     assert query not in repr(memo._store)
     assert "scope-fixture" not in repr(memo._store)
+
+
+@pytest.fixture
+def saved_web_keys(tmp_path, monkeypatch):
+    """Use the actual profile reader and a scoped, synthetic vendor account."""
+    from agent.secret_scope import reset_secret_scope, set_secret_scope
+
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    creds = {f"{name}_API_KEY": "fixture" for name in ("TAVILY", "PERPLEXITY", "EXA", "PARALLEL", "FIRECRAWL")}
+    token = set_secret_scope(creds, profile_home=str(tmp_path))
+    try:
+        yield tmp_path / "config.yaml"
+    finally:
+        reset_secret_scope(token)
+
+
+@pytest.mark.parametrize("web", [
+    {"backend": "nous"}, {"search_backend": " NoUs "}, {"extract_backend": "nous"},
+    {"use_gateway": True}, {"backend": "tavily", "use_gateway": "yes"},
+    {"search_backend": "nous", "extract_backend": "nous", "backend": "perplexity"},
+])
+@pytest.mark.asyncio
+async def test_retired_gateway_blocks_keys_and_fallbacks(saved_web_keys, web):
+    import json
+    from agent import web_search_registry as registry
+    from hermes_cli.nous_subscription import _web_feature
+    from tools import web_tools as wt
+
+    saved_web_keys.write_text(json.dumps({"web": web}))
+    with (
+        patch("httpx.post") as post,
+        patch("plugins.web.firecrawl.provider.Firecrawl") as sdk,
+        patch("plugins.web.exa.provider._get_exa_client") as exa,
+        patch("plugins.web.parallel.provider._client") as parallel,
+        patch.object(wt, "_memoized_search") as memo,
+        patch.object(wt, "_extract_safe_urls") as cache,
+        patch.object(wt, "async_is_safe_url") as dns,
+    ):
+        assert wt._get_search_backend() == wt._get_extract_backend() == "nous"
+        assert not wt.check_web_api_key() and not wt._web_search_ready() and not wt._web_extract_ready()
+        assert wt._autodetect_backend() is None
+        assert registry.get_active_search_provider() is registry.get_active_extract_provider() is None
+        assert wt._managed_search_fallback(None, "transport failed", "query", 3) is None
+        status = _web_feature(web, True, True)
+        assert not status.available and not status.active and not status.managed_by_nous
+        urls = ["https://example.invalid"]
+        for result in (wt.web_search_tool("query"), await wt.web_extract_tool(urls)):
+            assert "gateway is disabled" in json.loads(result)["error"]
+        for provider in (PerplexityWebSearchProvider(), TavilyWebSearchProvider(), ExaWebSearchProvider(), ParallelWebSearchProvider()):
+            assert not provider.is_available()
+            assert "gateway is disabled" in provider.search("query")["error"]
+        with pytest.raises(ValueError, match="gateway is disabled"):
+            FirecrawlWebSearchProvider().search("query")
+        assert "gateway is disabled" in TavilyWebSearchProvider().extract(urls)[0]["error"]
+        for call in (post, sdk, exa, parallel, memo, cache, dns):
+            call.assert_not_called()
+
+
+@pytest.mark.parametrize("web,allowed", [
+    ({"backend": "nous", "search_backend": "perplexity"}, "search"),
+    ({"backend": "perplexity", "extract_backend": "nous"}, "search"),
+    ({"use_gateway": True, "extract_backend": "tavily"}, "extract"),
+    ({"backend": "tavily", "search_backend": "nous"}, "extract"),
+])
+@pytest.mark.asyncio
+async def test_direct_pin_authorizes_only_the_selected_capability(saved_web_keys, web, allowed):
+    import json
+    import httpx
+    from tools import web_tools as wt
+
+    saved_web_keys.write_text(json.dumps({"web": web}))
+    provider = PerplexityWebSearchProvider() if allowed == "search" else TavilyWebSearchProvider()
+    urls = ["https://example.invalid"]
+    reply = {"results": [{"url": urls[0], "title": "test", "raw_content": "fixture"}]}
+    with (
+        patch("httpx.post", return_value=httpx.Response(200, json=reply)) as post,
+        patch("agent.web_search_registry.get_provider", side_effect={provider.name: provider}.get),
+        patch.object(wt, "async_is_safe_url", return_value=True),
+        patch("tools.web_result_cache.cache_enabled", return_value=False),
+    ):
+        assert wt.check_web_api_key() and provider.is_available()
+        assert wt._web_search_ready() == (allowed == "search")
+        assert wt._web_extract_ready() == (allowed == "extract")
+        search = json.loads(wt.web_search_tool("query"))
+        extract = json.loads(await wt.web_extract_tool(urls))
+        if allowed == "search":
+            assert search["success"] and "gateway is disabled" in extract["error"]
+            assert "gateway is disabled" in provider.extract(urls)[0]["error"]
+        else:
+            assert "gateway is disabled" in search["error"] and "results" in extract
+            assert "gateway is disabled" in provider.search("query")["error"]
+        post.assert_called_once()
+        assert post.call_args.args[0].endswith("/" + allowed)
+        assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer fixture"

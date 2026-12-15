@@ -402,12 +402,10 @@ class TestBackendSelection:
              patch.dict(os.environ, {"EXA_API_KEY": "exa-test"}):
             assert _get_backend() == "firecrawl"
 
-    def test_nous_backend_maps_to_firecrawl(self):
-        """The managed 'nous' selection is serviced by the firecrawl
-        provider (whose client resolver routes managed)."""
-        from tools.web_tools import _get_backend
+    def test_managed_backend_never_maps_to_a_paid_vendor(self):
+        from tools.web_tools import _get_backend, _get_search_backend, _get_extract_backend
         with patch("tools.web_tools._load_web_config", return_value={"backend": "nous"}):
-            assert _get_backend() == "firecrawl"
+            assert _get_backend() == _get_search_backend() == _get_extract_backend() == "nous"
 
     def test_managed_gateway_does_not_preempt_explicit_exa(self):
         """Regression: a Nous OAuth token (managed gateway "ready") must NOT

@@ -20,11 +20,10 @@ from typing import Any, Dict, List
 from agent.provider_base import ProviderBase
 
 
-def allows_keyed_web_access(name: str, web: dict | None = None) -> bool:
-    """A legacy free-only choice never authorizes switching to a paid API key."""
-    if name in {"ddgs", "searxng"}:
-        # These backends have no keyed path.
-        return True
+def allows_keyed_web_access(name: str, web: dict | None = None, *, capability: str | None = None) -> bool:
+    """Never infer direct billing permission from a managed or free-only choice."""
+    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, web_capability_selection
+
     if web is None:
         try:
             from hermes_cli.config import load_config
@@ -34,14 +33,29 @@ def allows_keyed_web_access(name: str, web: dict | None = None) -> bool:
             return False
     if not isinstance(web, dict):
         return False
+    routes = {cap: web_capability_selection(web, cap) for cap in ("search", "extract")}
+    if NOUS_MANAGED_PROVIDER in routes.values():
+        # A provider can be available for its direct capability only. Recheck
+        # the individual capability at dispatch, even if a client is cached.
+        if capability is None:
+            if name not in routes.values():
+                return False
+        elif routes.get(capability) != name:
+            return False
+    if name in {"ddgs", "searxng"}:
+        return True
     tiers = web.get("provider_tier", {})
     if not isinstance(tiers, dict):
         return False
     return str(tiers.get(name, "")).strip().lower() in {"", "auto", "paid"}
 
 
-def require_keyed_web_access(name: str) -> None:
-    if not allows_keyed_web_access(name):
+def require_keyed_web_access(name: str, capability: str | None = None) -> None:
+    if not allows_keyed_web_access(name, capability=capability):
+        from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, WEB_GATEWAY_DISABLED, read_web_capability_selection
+
+        if read_web_capability_selection(capability) == NOUS_MANAGED_PROVIDER:
+            raise ValueError(WEB_GATEWAY_DISABLED)
         raise ValueError(f"Keyed requests disabled for {name}. Check web.provider_tier.{name} in your profile.")
 
 

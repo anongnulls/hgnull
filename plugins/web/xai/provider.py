@@ -63,7 +63,7 @@ class XAIWebSearchProvider(BaseWebSearchProvider):
         """Cheap probe (env var OR auth-store tokens). Deliberately NOT
         ``resolve_xai_http_credentials``: must never refresh tokens or take the
         auth-store lock, since this runs on every ``hermes tools`` repaint."""
-        return allows_keyed_web_access(self.NAME) and has_xai_credentials()
+        return allows_keyed_web_access(self.NAME, capability="search") and has_xai_credentials()
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
         try:
@@ -72,7 +72,7 @@ class XAIWebSearchProvider(BaseWebSearchProvider):
                 return _fail("Interrupted")
         except Exception:
             pass
-        if not allows_keyed_web_access(self.NAME):
+        if not allows_keyed_web_access(self.NAME, capability="search"):
             return _fail("Keyed requests disabled by web.provider_tier.xai.")
         creds = resolve_xai_http_credentials()
         api_key = str(creds.get("api_key") or "").strip()

@@ -407,25 +407,23 @@ async def get_toolset_config(name: str, profile: Optional[str] = None):
                 "name": name, "has_category": cat is not None, "providers": providers,
                 "active_provider": active_provider}
             if name == "web":
-                # Resolve active backends exactly as the web_search/web_extract dispatchers do, so badges
-                # reflect what a call would hit now — plus whether that call rides the Nous Tool Gateway
-                # or the user's own key (the managed and BYOK Firecrawl rows share one backend name).
+                # A retired managed selection has no serving provider.
                 try:
-                    from plugins.web.firecrawl.provider import is_managed_route
-                    from tools.web_tools import _get_extract_backend, _get_search_backend, _managed_web_search
+                    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER
+                    from tools.web_tools import _get_extract_backend, _get_search_backend
 
                     search_backend = _get_search_backend()
                     extract_backend = _get_extract_backend()
-                    search_managed = _managed_web_search() or (
-                        search_backend == "firecrawl" and is_managed_route("search"))
-                    extract_managed = extract_backend == "firecrawl" and is_managed_route("extract")
+                    if search_backend == NOUS_MANAGED_PROVIDER:
+                        search_backend = None
+                    if extract_backend == NOUS_MANAGED_PROVIDER:
+                        extract_backend = None
                 except Exception:
                     search_backend = extract_backend = None
-                    search_managed = extract_managed = False
                 payload["active_search_backend"] = search_backend
                 payload["active_extract_backend"] = extract_backend
-                payload["search_via_nous"] = bool(search_managed)
-                payload["extract_via_nous"] = bool(extract_managed)
+                payload["search_via_nous"] = False
+                payload["extract_via_nous"] = False
         return payload
 
     return await asyncio.to_thread(_read)

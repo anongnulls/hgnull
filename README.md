@@ -50,6 +50,8 @@ The [static provider catalog](hermes_cli/models_catalog_static.py) lists support
 
 Tavily search and page extraction require `TAVILY_API_KEY`. Anonymous vendor search and extraction through the upstream free pool are disabled. A legacy `web.provider_tier.tavily: free` setting blocks Tavily even with a saved key. Choose keyed access only if you intend to use your provider account and its quota.
 
+The managed web gateway is disabled. A saved `web.backend: nous` or `web.use_gateway: true` blocks direct requests even with saved keys. An explicit `web.search_backend` or `web.extract_backend` overrides that choice only for its own capability. A lone `nous` capability pin also prevents paid autodetection for an unconfigured sibling.
+
 ## Profiles, egress controls, and reporting
 
 State lives under `~/.hgnull` by default and can be isolated per process with `HGNULL_HOME`. Spawned external harnesses (Claude Code, Codex app-server, ACP clients) run inside `<HGNULL_HOME>/providers/<driver>/` and local stdio MCP servers run inside `<HGNULL_HOME>/mcp/<server-id>/` with bare allowlisted environments, while ambient host environment variables, working-directory `.env` files, cloud SDK credential chains (`~/.aws`, `~/.config/gcloud`, `~/.azure`), and host browser profile auto-discovery are disabled by default (set `HGNULL_ALLOW_AMBIENT_AUTH=1` to opt in to host auth fallback, or `BU_CDP_WS`/`BU_CDP_URL` for explicit CDP browser endpoints). Sending prompts, running tools, or enabling messaging gateways transmits data to whichever providers, external CLIs, or endpoints you configure. See [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md) for details on what the egress guards and automated checks cover, and [SECURITY.md](SECURITY.md) for private security and privacy reporting.

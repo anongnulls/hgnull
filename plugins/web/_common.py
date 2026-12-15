@@ -27,8 +27,8 @@ def provider_env(name: str) -> str:
     return get_provider_env(name)
 
 
-def use_keyless(name: str, api_key: str) -> bool:
-    require_keyed_web_access(name)
+def use_keyless(name: str, api_key: str, capability: str) -> bool:
+    require_keyed_web_access(name, capability)
     from plugins.web.keyless_mcp import use_keyless as _use_keyless
     return _use_keyless(name, api_key)
 

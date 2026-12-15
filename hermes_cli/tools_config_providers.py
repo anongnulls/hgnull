@@ -370,14 +370,9 @@ def _web_serving_backends(config: dict) -> set:
     raw_web_cfg = config.get("web")
     web_cfg = raw_web_cfg if isinstance(raw_web_cfg, dict) else {}
 
-    def _name(key: str) -> str:
-        value = web_cfg.get(key)
-        return value.lower().strip() if isinstance(value, str) else ""
+    from tools.tool_backend_helpers import web_capability_selection
 
-    shared = NOUS_MANAGED_PROVIDER if is_truthy_value(web_cfg.get("use_gateway"), default=False) else _name("backend")
-    serving = {_name(key) or shared for key in ("search_backend", "extract_backend")}
-    serving.discard("")
-    return serving
+    return {name for cap in ("search", "extract") if (name := web_capability_selection(web_cfg, cap))}
 
 
 def _web_backend_active(provider: dict, config: dict) -> bool:
@@ -429,9 +424,7 @@ def _managed_provider_active(provider: dict, config: dict, managed_feature: str,
                 return False
         return feature.managed_by_nous
     if _has_marker(provider, "web_backend"):
-        # Search and extract pick their route separately: the managed row serves whichever one
-        # resolves to the gateway (a ``nous`` override, or the shared ``nous`` selection).
-        return feature.managed_by_nous and NOUS_MANAGED_PROVIDER in _web_serving_backends(config)
+        return False  # The legacy managed web gateway is disabled.
     for marker, section, key in _MANAGED_SELECTION_KEYS:
         if _has_marker(provider, marker):
             current = cfg_get(config, section, key)

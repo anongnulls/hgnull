@@ -24,7 +24,7 @@ _SEARCH_PAYLOAD = {"include_raw_content": False, "include_images": False}
 
 def _tavily_request(endpoint: str, payload: dict[str, Any], *, api_key: Optional[str] = None) -> dict[str, Any]:
     """Only send authenticated requests to the configured endpoint."""
-    require_keyed_web_access("tavily")
+    require_keyed_web_access("tavily", "search" if endpoint.lstrip("/") == "search" else "extract")
     if api_key is None:
         api_key = provider_env("TAVILY_API_KEY")
     if not api_key or not api_key.strip():
