@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
+from agent.web_search_provider import allows_keyed_web_access
 from plugins.web._common import BaseWebSearchProvider, search_fail
 
 _UNSUPPORTED_MSG = (
@@ -69,7 +70,7 @@ class OpenAINativeWebSearchProvider(BaseWebSearchProvider):
     DISPLAY_NAME = "OpenAI Native Web Search (Codex Responses)"
 
     def is_available(self) -> bool:
-        return has_codex_credentials()
+        return allows_keyed_web_access(self.NAME) and has_codex_credentials()
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
         """Never called on a successful native turn — the transport replaces the tool

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Any, Dict, List
 
 from plugins.web._common import (
@@ -40,7 +39,7 @@ def _get_async_client() -> Any:
 
 
 def _resolve_search_mode() -> str:
-    mode = os.getenv("PARALLEL_SEARCH_MODE", "agentic").lower().strip()
+    mode = provider_env("PARALLEL_SEARCH_MODE").lower().strip()
     return mode if mode in {"fast", "one-shot", "agentic"} else "agentic"
 
 

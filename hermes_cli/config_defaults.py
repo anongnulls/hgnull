@@ -2802,15 +2802,11 @@ OPTIONAL_ENV_VARS = OptionalEnvVars({
         "Perplexity API key for the Search API web backend (ranked results + query-relevant page "
         "snippets)", "Perplexity API key", "https://www.perplexity.ai/account/api",
         tools=["web_search", "web_extract"]),
-    "KEENABLE_API_KEY": _tool(
-        "Keenable API key for fast independent-index web search and page fetch (optional — "
-        "keyless free tier works without it)", "Keenable API key", "https://keenable.ai",
-        tools=["web_search", "web_extract"]),
     "SEARXNG_URL": _tool("URL of your SearXNG instance for free self-hosted web search",
         "SearXNG URL (e.g. http://localhost:8080)", "https://searxng.github.io/searxng/",
         tools=["web_search"], password=False),
     "BRAVE_SEARCH_API_KEY": _tool(
-        "Brave Search API subscription token (free tier: 2,000 queries/mo)",
+        "Brave Search API subscription token",
         "Brave Search subscription token", "https://brave.com/search/api/", tools=["web_search"]),
     "BROWSERBASE_API_KEY": _tool(
         "Browserbase API key for cloud browser (optional — local browser works without this)",

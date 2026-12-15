@@ -132,32 +132,12 @@ class TestParseMcpBody:
         with patch.object(requests, "post", return_value=response):
             assert keyless_mcp.mcp_call(keyless_mcp.EXA_MCP_URL, "web_search_exa", {"query": title}) == f"Title: {title}"
 
-    @pytest.mark.parametrize("call", ["mcp", "keenable"])
-    def test_non_ascii_error_body_without_charset_is_decoded_as_utf8(self, call):
-        import requests
-
-        response = requests.Response()
-        response.status_code = 429
-        response.headers["Content-Type"] = "text/plain"
-        response.encoding = "ISO-8859-1"  # what the adapter picks for text/* without a charset
-        response._content = "请求过多".encode()
-        with patch.object(requests, "post", return_value=response), patch.object(requests, "get", return_value=response):
-            with pytest.raises(keyless_mcp.KeylessMCPError, match="请求过多"):
-                if call == "mcp":
-                    keyless_mcp.mcp_call(keyless_mcp.EXA_MCP_URL, "web_search_exa", {"query": "q"})
-                else:
-                    keyless_mcp._keenable_request("get", "/v1/search/public")
-
-    def test_keenable_error_keeps_status_and_reason(self):
-        import requests
-
-        response = requests.Response()
-        response.status_code = 403
-        response.headers["Content-Type"] = "text/plain; charset=utf-8"
-        response._content = b"anonymous access disabled"
-        with patch.object(requests, "post", return_value=response):
-            with pytest.raises(keyless_mcp.KeylessMCPError, match="^HTTP 403: anonymous access disabled$"):
-                keyless_mcp._keenable_request("post", "/v1/search/public", json={"query": "q"})
+    def test_keenable_keyless_endpoints_are_disabled(self):
+        with patch("requests.post") as post, patch("requests.get") as get:
+            assert "disabled" in keyless_mcp.keenable_search_keyless("请求")["error"]
+            assert "disabled" in keyless_mcp.keenable_extract_keyless(["https://example.invalid"])[0]["error"]
+            get.assert_not_called()
+            post.assert_not_called()
 
     def test_keyless_firecrawl_error_keeps_status_and_reason(self, monkeypatch):
         import httpx

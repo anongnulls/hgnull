@@ -29,7 +29,7 @@ _BROWSER_MISSING_HINTS = {
     "Local browser": "Chromium: run 'hgnull pm install chromium'"}
 _BROWSER_MISSING_DEFAULT = "Chromium (run 'hgnull pm install chromium'), or configure Browser Use or Browserbase"
 _WEB_MISSING = ("EXA_API_KEY, PARALLEL_API_KEY, FIRECRAWL_API_KEY/FIRECRAWL_API_URL, TAVILY_API_KEY, "
-                "PERPLEXITY_API_KEY, KEENABLE_API_KEY, or SEARXNG_URL")
+                "PERPLEXITY_API_KEY, or SEARXNG_URL")
 
 # (command, description) rows; the description carries its own alignment padding.
 _EDIT_WIZARD_ROWS = (

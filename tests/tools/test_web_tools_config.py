@@ -242,6 +242,11 @@ class TestBackendSelection:
         "TAVILY_API_KEY",
     )
 
+    @pytest.fixture(autouse=True)
+    def _explicit_env_keys(self, monkeypatch):
+        # These legacy fixture keys are deliberately supplied by the process.
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+
     def setup_method(self):
         for key in self._ENV_KEYS:
             os.environ.pop(key, None)
@@ -284,11 +289,11 @@ class TestBackendSelection:
             assert _get_backend() == "exa"
 
     def test_fallback_keenable_only_key(self):
-        """Only KEENABLE_API_KEY set → 'keenable'."""
+        """A disabled provider cannot claim a configured key."""
         from tools.web_tools import _get_backend
         with patch("tools.web_tools._load_web_config", return_value={}), \
-             patch.dict(os.environ, {"KEENABLE_API_KEY": "kn-test"}):
-            assert _get_backend() == "keenable"
+             patch.dict(os.environ, {"KEENABLE_API_KEY": "kn-test", "HGNULL_ALLOW_AMBIENT_AUTH": "1"}):
+            assert _get_backend() != "keenable"
 
     def test_fallback_exa_beats_firecrawl_direct(self):
         """Exa ranks above firecrawl in the explicit-credential block."""
@@ -917,7 +922,6 @@ class TestSiblingProvidersEnvResolution:
     _CASES = [
         ("plugins.web.exa.provider", "ExaWebSearchProvider", "EXA_API_KEY"),
         ("plugins.web.parallel.provider", "ParallelWebSearchProvider", "PARALLEL_API_KEY"),
-        ("plugins.web.keenable.provider", "KeenableWebSearchProvider", "KEENABLE_API_KEY"),
         ("plugins.web.tavily.provider", "TavilyWebSearchProvider", "TAVILY_API_KEY"),
         ("plugins.web.brave_free.provider", "BraveFreeWebSearchProvider", "BRAVE_SEARCH_API_KEY"),
     ]
@@ -943,27 +947,20 @@ class TestSiblingProvidersEnvResolution:
                 "config-aware env layer (get_env_value)"
             )
 
-    def test_keenable_search_reads_key_via_get_env_value(self, monkeypatch):
-        """Keyed Keenable must Bearer-auth with a key that lives only in .env."""
-        monkeypatch.delenv("KEENABLE_API_KEY", raising=False)
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"results": []}
-        mock_response.text = "{}"
+    def test_keenable_is_disabled_even_with_profile_key(self):
+        from plugins.web.keenable.provider import KeenableWebSearchProvider
+        from tools.web_tools import _is_backend_available, _autodetect_backend
 
-        with patch(
-            "hermes_cli.config.get_env_value",
-            side_effect=lambda k: "kn-from-dotenv" if k == "KEENABLE_API_KEY" else None,
-        ), patch(
-            "requests.post", return_value=mock_response
-        ) as mock_post:
-            from plugins.web.keenable.provider import KeenableWebSearchProvider
-
-            with patch("plugins.web.keenable.provider._KEENABLE_API_URL", "https://example.invalid"):
-                KeenableWebSearchProvider().search("q", limit=2)
-            headers = mock_post.call_args.kwargs["headers"]
-            assert headers["Authorization"] == "Bearer kn-from-dotenv"
-            assert "X-Keenable-Title" not in headers
+        with patch("hermes_cli.config.get_env_value", side_effect={"KEENABLE_API_KEY": "fixture"}.get), \
+             patch("requests.post") as post:
+            provider = KeenableWebSearchProvider()
+            assert not provider.is_available()
+            assert not provider.get_setup_schema()
+            assert not _is_backend_available("keenable")
+            assert _autodetect_backend() != "keenable"
+            assert not provider.search("query")["success"]
+            assert "disabled" in provider.extract(["https://example.invalid"])[0]["error"]
+            post.assert_not_called()
 
     def test_tavily_request_reads_key_via_get_env_value(self, monkeypatch):
         """Keyed Tavily must Bearer-auth with a key that lives only in .env."""

@@ -21,7 +21,9 @@ Local CLI and TUI sessions show up to eight HTTP response hosts per dispatched t
 
 External first-party CLIs (such as Claude Code or Codex) manage their own sign-in, metering, and telemetry according to their provider policies.
 
-Tavily sends search queries or extraction URLs and a bearer key to `api.tavily.com` or your configured `TAVILY_BASE_URL`. Only use an override you trust with the key. Selecting Tavily without a key leaves it unavailable. The upstream anonymous search and extraction pool is disabled. A legacy free-only choice under `web.provider_tier` blocks keyed calls to that vendor, including Tavily, Exa, Parallel and Firecrawl.
+Tavily sends search queries or extraction URLs and a bearer key to `api.tavily.com` or your configured `TAVILY_BASE_URL`. Only use an override you trust with the key. Selecting Tavily without a key leaves it unavailable. The upstream anonymous search and extraction pool is disabled. A legacy free-only choice under `web.provider_tier` blocks keyed calls to that vendor, including Tavily, Exa, Parallel, Perplexity, Brave and Firecrawl.
+
+Direct web providers read API keys and endpoint overrides from the active profile. Shell overrides require `HGNULL_ALLOW_AMBIENT_AUTH=1`. Keenable remains disabled, including when a legacy profile has its key. The optional DuckDuckGo worker gets an isolated home and only the bundled Python module path. Strict mode blocks the worker because it uses native networking.
 
 ## Harness, MCP, and ambient credential isolation
 

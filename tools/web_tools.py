@@ -11,7 +11,6 @@ Debug: ``WEB_TOOLS_DEBUG=true`` writes ``logs/web_tools_debug_<UUID>.json``.
 
 import json
 import logging
-import os
 from typing import Any, List, Optional, overload
 # Per-vendor client cache slots; plugins read/write these via tools.web_tools (tests reset them to None).
 _firecrawl_client = _firecrawl_client_config = _parallel_client = _async_parallel_client = _exa_client = None
@@ -34,19 +33,9 @@ logger = logging.getLogger(__name__)
 # ─── Backend Selection ────────────────────────────────────────────────────────
 
 def _env_value(name: str) -> str:
-    """Resolve ``name`` via the config-aware env layer (``hgnull config set`` values), then process env.
+    from agent.web_search_provider import get_provider_env
 
-    Mirrors the SearXNG provider's ``_searxng_url()`` so that values set through hgnull' config/.env layer
-    (``hgnull config set``, ``hgnull tools``) are honored here too — not just raw process-env exports.
-    Without this, a config-only ``SEARXNG_URL`` (or any provider key) leaves the backend auto-detect cascade
-    and ``check_web_api_key()`` blind to it. See #34290.
-    """
-    try:
-        from hermes_cli.config import get_env_value
-        val = get_env_value(name)
-    except Exception:
-        val = None
-    return ((os.getenv(name, "") if val is None else val) or "").strip()
+    return get_provider_env(name)
 
 
 def _has_env(name: str) -> bool:
@@ -123,7 +112,7 @@ def _autodetect_backend() -> Optional[str]:
     backend_candidates = (
         ("tavily", _has_env("TAVILY_API_KEY")), ("perplexity", _has_env("PERPLEXITY_API_KEY")),
         ("exa", _has_env("EXA_API_KEY")),
-        ("parallel", _has_env("PARALLEL_API_KEY")), ("keenable", _has_env("KEENABLE_API_KEY")),
+        ("parallel", _has_env("PARALLEL_API_KEY")),
         ("firecrawl", _has_env("FIRECRAWL_API_KEY") or _has_env("FIRECRAWL_API_URL")),
         ("firecrawl", _is_tool_gateway_ready()), ("searxng", _has_env("SEARXNG_URL")),
         ("brave-free", _has_env("BRAVE_SEARCH_API_KEY")), ("ddgs", _ddgs_package_importable()),
@@ -194,6 +183,9 @@ def _get_extract_backend() -> str:
 
 def _ddgs_package_importable() -> bool:
     """ddgs is the only backend gated on package presence; single symbol so tests can patch it."""
+    from hgnull_hardening import is_strict_egress_enabled
+    if is_strict_egress_enabled():
+        return False
     try:
         import ddgs  # ty: ignore[import-not-found]  # optional dependency probed at runtime
         return True
@@ -217,7 +209,7 @@ def _xai_available() -> bool:
 _BUILTIN_AVAILABILITY = {
     "exa": lambda: _has_env("EXA_API_KEY"),
     "parallel": lambda: _has_env("PARALLEL_API_KEY"),
-    "keenable": lambda: _has_env("KEENABLE_API_KEY"),
+    "keenable": lambda: False,
     "firecrawl": lambda: check_firecrawl_api_key(),
     "tavily": lambda: _has_env("TAVILY_API_KEY"),
     "perplexity": lambda: _has_env("PERPLEXITY_API_KEY") or _managed_web_search(),
@@ -255,7 +247,7 @@ def _web_requires_env() -> list[str]:
     on ``managed_nous_tools_enabled()`` cost a synchronous portal HTTP refresh at every CLI startup.
     Contract: set var -> tool sees it; extras are harmless for the not-logged-in."""
     return [
-        "EXA_API_KEY", "PARALLEL_API_KEY", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "KEENABLE_API_KEY", "FIRECRAWL_API_KEY",
+        "EXA_API_KEY", "PARALLEL_API_KEY", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "FIRECRAWL_API_KEY",
         "FIRECRAWL_API_URL", "FIRECRAWL_GATEWAY_URL", "PERPLEXITY_GATEWAY_URL", "TOOL_GATEWAY_DOMAIN", "TOOL_GATEWAY_SCHEME",
         "TOOL_GATEWAY_USER_TOKEN",
     ]

@@ -42,17 +42,13 @@ from urllib.parse import urlparse
 
 import httpx
 
-from agent.web_search_provider import WebSearchProvider
-from hermes_cli.version_info import hermes_user_agent
+from agent.web_search_provider import WebSearchProvider, allows_keyed_web_access, require_keyed_web_access
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_BASE_URL = "https://api.perplexity.ai"
 _KEY_URL = "https://www.perplexity.ai/account/api"
 
-# Identify Hermes to Perplexity: the same static harness identity Hermes sends Kimi and
-# OpenCode, plus Perplexity's integration header. No per-user identifier and no separate
-# request; the call already carries the user's own API key.
 def _headers() -> dict[str, str]:
     return {
         "User-Agent": "client",
@@ -89,6 +85,7 @@ def _perplexity_request(endpoint: str, payload: dict[str, Any], gateway=None) ->
     """
     from agent.web_search_provider import get_provider_env
 
+    require_keyed_web_access("perplexity")
     api_key = get_provider_env("PERPLEXITY_API_KEY")
     headers = _headers()
     if gateway is not None:
@@ -99,7 +96,6 @@ def _perplexity_request(endpoint: str, payload: dict[str, Any], gateway=None) ->
     else:
         raise ValueError(_missing_key_error())
     url = f"{base_url}/{endpoint.lstrip('/')}"
-    logger.info("Perplexity %s request to %s", endpoint, url)
 
     response = httpx.post(
         url,
@@ -187,7 +183,9 @@ class PerplexityWebSearchProvider(WebSearchProvider):
         from agent.web_search_provider import get_provider_env
         from tools.managed_tool_gateway import peek_nous_access_token
 
-        return bool(get_provider_env("PERPLEXITY_API_KEY")) or _managed_gateway(token_reader=peek_nous_access_token) is not None
+        return allows_keyed_web_access(self.name) and (
+            bool(get_provider_env("PERPLEXITY_API_KEY")) or _managed_gateway(token_reader=peek_nous_access_token) is not None
+        )
 
     def supports_search(self) -> bool:
         return True

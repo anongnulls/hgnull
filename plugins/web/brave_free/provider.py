@@ -1,4 +1,4 @@
-"""Brave Search (free-tier Data-for-Search API) — search only, 2,000 queries/month.
+"""Brave Search API (search only).
 
 Config: ``web.search_backend`` / ``web.backend: "brave-free"`` (hyphen form kept for
 existing user configs). Env: ``BRAVE_SEARCH_API_KEY``. Pair with Firecrawl/Tavily/Exa
@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
+from agent.web_search_provider import allows_keyed_web_access
 from plugins.web._common import BaseWebSearchProvider, http_get_json, provider_env, search_fail, search_ok, setup_schema, titled_rows
 
 logger = logging.getLogger(__name__)
@@ -18,13 +19,15 @@ _BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 
 
 class BraveFreeWebSearchProvider(BaseWebSearchProvider):
-    """Search-only Brave provider using the free-tier Data-for-Search API."""
+    """Search-only Brave provider using the Search API."""
 
     NAME = "brave-free"
-    DISPLAY_NAME = "Brave Search (Free)"
+    DISPLAY_NAME = "Brave Search"
     KEY_ENV = "BRAVE_SEARCH_API_KEY"
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
+        if not allows_keyed_web_access(self.NAME):
+            return search_fail("Keyed requests disabled by web.provider_tier.brave-free.")
         api_key = provider_env("BRAVE_SEARCH_API_KEY")
         if not api_key:
             return search_fail("BRAVE_SEARCH_API_KEY is not set")
@@ -43,6 +46,6 @@ class BraveFreeWebSearchProvider(BaseWebSearchProvider):
 
     def get_setup_schema(self) -> dict[str, Any]:
         return setup_schema(
-            "Brave Search (Free)", "free", "Free-tier API key — 2k queries/mo, search only.",
-            "BRAVE_SEARCH_API_KEY", "Brave Search API key (free tier)", "https://brave.com/search/api/",
+            "Brave Search", "API key required", "Web search using your Brave account.",
+            "BRAVE_SEARCH_API_KEY", "Brave Search API key", "https://brave.com/search/api/",
         )

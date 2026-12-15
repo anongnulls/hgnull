@@ -1925,9 +1925,29 @@ developer_keys = {"CARGO_HOME", "RUSTUP_HOME", "GOPATH", "SSH_AUTH_SOCK", "GIT_C
 shell_secrets = (set(forbidden) - developer_keys) | {"GH_TOKEN", "GITHUB_TOKEN", "UNLISTED_API_KEY_2", "BUILD_TOKEN", "SERVICE_PASSWORD"}
 assert not set(shell_secrets).intersection(term_env), "User shell inherited provider/cloud auth"
 
+# Direct web calls and activation probes must use the same policy.
+from agent.web_search_provider import get_provider_env
+from tools.web_tools import _is_backend_available, _autodetect_backend
+from plugins.web.tavily.provider import TavilyWebSearchProvider
+from plugins.web.keenable.provider import KeenableWebSearchProvider
+os.environ["TAVILY_API_KEY"] = "ambient-fixture"
+os.environ["TAVILY_BASE_URL"] = "https://example.invalid"
+os.environ["KEENABLE_API_KEY"] = "ambient-fixture"
+assert not get_provider_env("TAVILY_API_KEY")
+assert not get_provider_env("TAVILY_BASE_URL")
+assert not _is_backend_available("tavily")
+with patch("httpx.post") as post:
+    assert not TavilyWebSearchProvider().search("fixture")["success"]
+    post.assert_not_called()
+
 # 7. HGNULL_ALLOW_AMBIENT_AUTH=1 opt-in restores ambient host auth + project .env
 os.environ["HGNULL_ALLOW_AMBIENT_AUTH"] = "1"
 assert allow_ambient_auth() is True
+assert get_provider_env("TAVILY_API_KEY") == "ambient-fixture"
+assert _is_backend_available("tavily")
+assert not _is_backend_available("keenable") and not KeenableWebSearchProvider().is_available()
+del os.environ["TAVILY_API_KEY"]
+assert _autodetect_backend() != "keenable"
 for driver, allowed in [("claude", "CLAUDE_CODE_OAUTH_TOKEN"), ("codex", "OPENAI_API_KEY")]:
     child = build_isolated_harness_env(driver)
     assert set(forbidden).intersection(child) == {allowed}, "Wrong provider credentials"

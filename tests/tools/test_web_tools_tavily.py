@@ -42,7 +42,7 @@ class TestTavilyRequest:
         """TAVILY_API_KEY → Bearer auth without attribution or body api_key."""
         mock_response = _ok_response()
 
-        with patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test-key"}):
+        with patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TAVILY_API_KEY": "tvly-test-key"}):
             with patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response) as mock_post:
                 from plugins.web.tavily.provider import _tavily_request
                 _tavily_request("search", {"query": "hello"})
@@ -279,7 +279,7 @@ class TestWebSearchTavily:
         })
 
         with patch("tools.web_tools._get_backend", return_value="tavily"), \
-             patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}), \
+             patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TAVILY_API_KEY": "tvly-test"}), \
              patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response), \
              patch("tools.context.is_interrupted", return_value=False):
             from tools.web_tools import web_search_tool
@@ -322,7 +322,7 @@ class TestWebExtractTavily:
             return True
 
         with patch("tools.web_tools._get_backend", return_value="tavily"), \
-             patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}), \
+             patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TAVILY_API_KEY": "tvly-test"}), \
              patch("plugins.web.tavily.provider.httpx.post", return_value=mock_response), \
              patch("tools.web_tools.async_is_safe_url", _allow_ssrf):
             from tools.web_tools import web_extract_tool

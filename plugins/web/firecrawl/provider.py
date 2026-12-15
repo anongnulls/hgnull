@@ -70,8 +70,8 @@ def _wt():
 
 
 def _env(name: str) -> str:
-    from hermes_cli.config import get_env_value
-    return (get_env_value(name) or "").strip()
+    from agent.web_search_provider import get_provider_env
+    return get_provider_env(name)
 
 
 def _get_direct_firecrawl_config() -> Optional[tuple]:
@@ -195,7 +195,7 @@ def _get_firecrawl_client(capability: Optional[str] = None) -> Any:
     def _unconfigured_message() -> str:
         message = "Web tools are not configured. Set FIRECRAWL_API_KEY for cloud Firecrawl or set FIRECRAWL_API_URL for a self-hosted Firecrawl instance."
         if _backend_helpers.managed_nous_tools_enabled():
-            return message + " With your Nous subscription you can also use the Tool Gateway. run `hermes tools` and select Nous Subscription as the web provider."
+            return message + " With your Nous subscription you can also use the Tool Gateway. run `hgnull tools` and select Nous Subscription as the web provider."
         return message + " " + _backend_helpers.nous_tool_gateway_unavailable_message("managed Firecrawl web tools")
 
     # (resolved config, log detail, error message) per selection state; the message is built lazily.

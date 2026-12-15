@@ -66,7 +66,7 @@ _LEGACY_PREFERENCE = ("firecrawl", "parallel", "tavily", "perplexity", "exa", "s
 # resort, i.e. zero web credentials and no importable ddgs. Unpinned keyless
 # traffic round-robins across the ring per request; an explicit `hermes tools`
 # pick bypasses this walk. Disable with ``web.keyless_fallback: false``.
-_KEYLESS_PREFERENCE = ("exa", "parallel", "firecrawl", "keenable")
+_KEYLESS_PREFERENCE = ("exa", "parallel", "firecrawl")
 
 
 def _keyless_preference() -> tuple:
@@ -143,15 +143,10 @@ def _resolve(configured: Optional[str], *, capability: str) -> Optional[WebSearc
 
 
 def _keyless_tier_enabled() -> bool:
-    """Read ``web.keyless_fallback`` from config.yaml (default: enabled)."""
-    try:
-        from hermes_cli.config import load_config
+    """A legacy fallback preference cannot enable the removed anonymous pool."""
+    from plugins.web.keyless_mcp import keyless_enabled
 
-        web_cfg = load_config().get("web") or {}
-        return bool(web_cfg.get("keyless_fallback", True))
-    except Exception as exc:
-        logger.debug("keyless_fallback config read failed: %s", exc)
-        return True
+    return keyless_enabled()
 
 
 def _disabled_web_plugin_for(configured: Optional[str] = None, *, capability: Optional[str] = None) -> Optional[str]:
