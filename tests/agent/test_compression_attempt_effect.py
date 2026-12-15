@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.compaction_events import log_identifier
+from agent.diagnostics import log_identifier
 from agent.context_compressor import ContextCompressor
 from agent.conversation_compression import compress_context
 from agent.conversation_compression_checkpoint import CompressionCheckpointUnavailable
@@ -151,7 +151,7 @@ def test_gate_blocked_attempt_logs_one_blocked_record_and_no_shared_metric(caplo
     [record] = _attempt_records(caplog)
     assert (record["commit_status"], record["failure_class"]) == ("blocked", "blocked:cooldown")
     assert (record["trigger_source"], record["current_estimated_tokens"]) == ("post_tool", 80_000)
-    assert record["attempt_id"] == agent._compression_attempt_id
+    assert record["attempt_id"] == log_identifier("attempt_id", agent._compression_attempt_id)
     assert shared_metric_rows == []
 
 
@@ -238,7 +238,9 @@ def test_codex_compact_that_raises_logs_one_record_and_reraises_the_same_error(c
     assert (record["commit_status"], record["failure_class"], record["method"]) == (
         "aborted", "exception:RuntimeError", "none"
     )
-    assert (record["route"], record["attempt_id"]) == ("codex_app_server", agent._compression_attempt_id)
+    assert (record["route"], record["attempt_id"]) == (
+        "codex_app_server", log_identifier("attempt_id", agent._compression_attempt_id),
+    )
     assert SECRET not in json.dumps(record) and "boom" not in json.dumps(record)
     assert shared_metric_rows == []
 
@@ -255,7 +257,7 @@ def test_codex_route_refused_for_a_required_checkpoint_logs_one_record_and_raise
     assert (record["commit_status"], record["failure_class"], record["route"]) == (
         "aborted", "exception:CompressionCheckpointUnavailable", "codex_app_server"
     )
-    assert record["attempt_id"] == agent._compression_attempt_id
+    assert record["attempt_id"] == log_identifier("attempt_id", agent._compression_attempt_id)
     assert shared_metric_rows == []
 
 

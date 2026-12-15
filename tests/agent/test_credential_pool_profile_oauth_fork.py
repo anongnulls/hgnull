@@ -569,10 +569,10 @@ def test_heal_consolidates_existing_forks_to_the_live_copy(fleet, caplog):
     with caplog.at_level(logging.INFO, logger="hermes_cli.auth"):
         fleet["use"](forge)
         sel = load_pool("anthropic").select()
-    assert sel is not None and sel.access_token == "sk-ant-oat01-AT2"
-    # forge's live pair was adopted by ROOT, then rotated there; forge holds nothing.
+    # Legacy external subscriptions stay unavailable even after consolidation.
+    assert sel is None
     assert fleet["rows"](forge) is None
-    assert fleet["rows"](fleet["root"])[0]["refresh_token"] == "sk-ant-ort-RT2"
+    assert fleet["rows"](fleet["root"])[0]["refresh_token"] == "sk-ant-ort-RT1"
     assert fleet["rows"](fleet["root"])[0]["id"] == "abc123"
     healed = [r.message for r in caplog.records if "Consolidated forked OAuth grant" in r.message]
     assert len(healed) == 1 and "forge" not in healed[0] and "abc123" not in healed[0] and "root updated" in healed[0]
@@ -580,10 +580,10 @@ def test_heal_consolidates_existing_forks_to_the_live_copy(fleet, caplog):
     for home in (atlas, fleet["root"], forge):
         fleet["use"](home)
         sel = load_pool("anthropic").select()
-        assert sel is not None and sel.access_token == "sk-ant-oat01-AT2", home
+        assert sel is None, home
     assert fleet["rows"](atlas) is None and fleet["rows"](forge) is None
-    # Exactly one rotation by us (RT1 -> RT2); the spent RT0 was never replayed.
-    assert [e[0] for e in fleet["server"]["log"]] == ["ROTATE"], fleet["server"]["log"]
+    # Consolidation never contacts the provider or rotates the external grant.
+    assert fleet["server"]["log"] == []
     # API-key rows in the profiles were not touched.
     for home in (forge, atlas):
         store = json.loads((home / "auth.json").read_text())

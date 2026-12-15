@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.compaction_events import log_identifier
+from agent.diagnostics import log_identifier
 from agent.conversation_compression import _emit_aborted_attempt_telemetry, compress_context
 from agent.context_compressor import ContextCompressor
 from tests.fakes.fake_llm_provider import Text

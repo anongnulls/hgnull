@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-
 import httpx
 
 from agent.anthropic_credentials import _is_oauth_token, resolve_anthropic_token
@@ -666,6 +665,14 @@ def _call_plugin_usage_hook(profile, base_url: Optional[str], api_key: Optional[
     return bounded.value
 
 
+def _usage_http_status(exc: BaseException) -> int | None:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = getattr(exc.response, "status_code", None)
+        if type(code) is int and 100 <= code <= 599:
+            return int(code)
+    return None
+
+
 def describe_fetch_error(exc: BaseException) -> str:
     """Short, non-secret cause of a failed usage fetch.
 
@@ -675,9 +682,9 @@ def describe_fetch_error(exc: BaseException) -> str:
     contributes only its class name: its message is free text a transport or plugin chose, and an
     opaque credential in it is something no redaction pattern can recognize."""
     name = type(exc).__name__
-    if isinstance(exc, httpx.HTTPStatusError):
-        # The standard phrase, not the server's status line: a remote party controls that text.
-        code = exc.response.status_code
+    code = _usage_http_status(exc)
+    if code is not None:
+        # Use the standard phrase because the server controls its own status line.
         return f"{name}: HTTP {code} {httpx.codes.get_reason_phrase(code)}".rstrip()
     if isinstance(exc, UsageCredentialUnavailable):
         return str(exc)
@@ -717,10 +724,11 @@ def fetch_account_usage(
         # A pool in cooldown is an expected state, not a failure: every background refresh would
         # otherwise write a WARNING to agent.log/errors.log for the whole cooldown.
         if logger.hasHandlers():
+            status = _usage_http_status(exc)
             logger.log(
                 logging.DEBUG if isinstance(exc, UsageCredentialUnavailable) else logging.WARNING,
-                "Account usage fetch failed (%s)",
-                type(exc).__name__,
+                "Account usage fetch failed (%s%s)",
+                type(exc).__name__, f": HTTP {status}" if status is not None else "",
             )
         if on_error is not None:
             on_error(exc)

@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.compaction_events import log_identifier
+from agent.diagnostics import log_identifier
 import agent.conversation_compression as cc
 from agent.conversation_compression import (
     CompressionCommitFence,

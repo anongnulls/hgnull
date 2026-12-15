@@ -1,9 +1,9 @@
-"""The per-call log line carries what a cost or cache investigation needs: the cache write count, the
-provider's response id, and the serving upstream when the route reports one. Existing parsers read a
-prefix of the line, so the fields are appended and optional."""
+"""Per-call diagnostics retain cache counts and group routes without exposing raw identifiers."""
 import json
 import logging
 from types import SimpleNamespace
+
+from agent.diagnostics import log_identifier
 
 
 def _agent(tmp_path, monkeypatch):
@@ -29,7 +29,7 @@ def _line(agent, caplog, resp):
     return next(r.getMessage() for r in caplog.records if r.getMessage().startswith("API call #"))
 
 
-def test_write_id_and_upstream_are_on_the_line(tmp_path, monkeypatch, caplog):
+def test_write_count_and_private_identifiers_are_on_the_line(tmp_path, monkeypatch, caplog):
     a = _agent(tmp_path, monkeypatch)
     try:
         line = _line(a, caplog, SimpleNamespace(usage=_usage(34_283, 28_604, 62_889), id="gen-1788636728-qMa1SbYZcwjrvUzJuF1g",
@@ -38,10 +38,27 @@ def test_write_id_and_upstream_are_on_the_line(tmp_path, monkeypatch, caplog):
         a.close()
     assert " cache=34283/62889 (55%)" in line
     assert " write=28604" in line
-    assert " id=gen-1788636728-qMa1SbYZcwjrvUzJuF1g" in line
-    assert " upstream=Anthropic" in line
-    # the pre-existing prefix is unchanged, so older parsers keep matching
-    assert line.startswith("API call #1: model=anthropic/claude-fable-5.1 provider=nous in=62889 out=7 total=62896 latency=0.2s")
+    request = "gen-1788636728-qMa1SbYZcwjrvUzJuF1g"
+    model = "anthropic/claude-fable-5.1"
+    assert request not in line and "Anthropic" not in line and model not in line and "nous" not in line
+    assert " id=" + log_identifier("request_id", request) in line
+    assert " upstream=" + log_identifier("upstream", "Anthropic") in line
+    assert line.startswith(
+        f"API call #1: model={log_identifier('main_model', model)} provider={log_identifier('main_provider', 'nous')} "
+        "in=62889 out=7 total=62896 latency=0.2s"
+    )
+
+
+def test_missing_usage_keeps_the_private_route_fields(tmp_path, monkeypatch, caplog):
+    agent = _agent(tmp_path, monkeypatch)
+    try:
+        line = _line(agent, caplog, SimpleNamespace(usage=None))
+        assert f"model={log_identifier('main_model', agent.model)}" in line
+        assert f"provider={log_identifier('main_provider', agent.provider)}" in line
+        assert "usage=unavailable" in line
+        assert agent.model not in line and agent.provider not in line
+    finally:
+        agent.close()
 
 
 def test_fields_are_omitted_when_absent(tmp_path, monkeypatch, caplog):

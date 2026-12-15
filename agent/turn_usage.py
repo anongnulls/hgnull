@@ -15,7 +15,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-
+from agent.diagnostics import log_identifier
 from agent.image_token_cost import calibrate_from_usage
 from agent.usage_anchor import capture_usage_anchor, set_usage_anchor
 from agent.usage_pricing import estimate_usage_cost, normalize_usage, with_served_service_tier
@@ -164,8 +164,9 @@ def record_response_usage(
         if callable(_note_usage_less):
             _note_usage_less()
         logger.info(
-            "API call #%d: in=? out=? total=? latency=%.1fs usage=unavailable",
-            agent.session_api_calls, api_duration,
+            "API call #%d: model=%s provider=%s in=? out=? total=? latency=%.1fs usage=unavailable",
+            agent.session_api_calls, log_identifier("main_model", agent.model) or "unknown",
+            log_identifier("main_provider", agent.provider) or "unknown", api_duration,
         )
         return ResponseUsageOutcome(compression_attempts=compression_attempts, rearmed=rearmed)
 
@@ -269,9 +270,14 @@ def record_response_usage(
     # Retain cache usage without logging provider-supplied request identifiers.
     if canonical_usage.cache_write_tokens:
         _cache_pct += f" write={canonical_usage.cache_write_tokens}"
+    request = log_identifier("request_id", getattr(response, "id", None))
+    upstream = log_identifier("upstream", getattr(response, "provider", None))
     logger.info(
-        "API call #%d: in=%d out=%d total=%d latency=%.1fs%s",
-        agent.session_api_calls, prompt_tokens, completion_tokens, total_tokens, api_duration, _cache_pct,
+        "API call #%d: model=%s provider=%s in=%d out=%d total=%d latency=%.1fs%s%s%s",
+        agent.session_api_calls, log_identifier("main_model", agent.model) or "unknown",
+        log_identifier("main_provider", agent.provider) or "unknown",
+        prompt_tokens, completion_tokens, total_tokens, api_duration, _cache_pct,
+        f" id={request}" if request else "", f" upstream={upstream}" if upstream else "",
     )
     # nous.anthropic_wire=auto: the session's wire is decided once, from this first response.
     if agent.session_api_calls == 1 and (agent.provider or "") == "nous":
