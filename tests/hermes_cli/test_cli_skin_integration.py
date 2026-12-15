@@ -1,0 +1,132 @@
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from cli import HermesCLI, _build_compact_banner, _rich_text_from_ansi
+from hermes_cli.skin_engine import get_active_skin, set_active_skin
+
+
+def _make_cli_stub():
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._sudo_state = None
+    cli._secret_state = None
+    cli._approval_state = None
+    cli._clarify_state = None
+    cli._clarify_freetext = False
+    cli._command_running = False
+    cli._agent_running = False
+    cli._voice_recording = False
+    cli._voice_processing = False
+    cli._voice_mode = False
+    cli._command_spinner_frame = lambda: "⟳"
+    cli._tui_style_base = {
+        "prompt": "#fff",
+        "input-area": "#fff",
+        "input-rule": "#aaa",
+        "prompt-working": "#888 italic",
+    }
+    cli._app = SimpleNamespace(style=None)
+    cli._invalidate = MagicMock()
+    return cli
+
+
+class TestCliSkinPromptIntegration:
+
+
+    def test_secret_prompt_fragments_preserve_secret_state(self):
+        cli = _make_cli_stub()
+        cli._secret_state = {"response_queue": object()}
+
+        set_active_skin("ares")
+        frags = cli._get_tui_prompt_fragments()
+        assert frags[0][0] == "class:sudo-prompt"
+        assert get_active_skin().get_branding("prompt_symbol").strip() in frags[0][1]
+
+
+    def test_narrow_terminals_compact_voice_recording_prompt_fragments(self):
+        cli = _make_cli_stub()
+        cli._voice_recording = True
+        cli._voice_recorder = SimpleNamespace(current_rms=3000)
+
+        with patch.object(HermesCLI, "_get_tui_terminal_width", return_value=50):
+            frags = cli._get_tui_prompt_fragments()
+
+        assert frags[0][0] == "class:voice-recording"
+        assert frags[0][1].startswith("●")
+        assert "❯" not in frags[0][1]
+
+
+
+    def test_build_tui_style_dict_uses_skin_overrides(self):
+        cli = _make_cli_stub()
+
+        set_active_skin("ares")
+        skin = get_active_skin()
+        style_dict = cli._build_tui_style_dict()
+
+        assert style_dict["prompt"] == skin.get_color("prompt")
+        assert style_dict["input-rule"] == skin.get_color("input_rule")
+        assert style_dict["prompt-working"] == f"{skin.get_color('banner_dim')} italic"
+        assert style_dict["status-bar"] == (
+            f"bg:{skin.get_color('status_bar_bg')} {skin.get_color('status_bar_text')}"
+        )
+        assert style_dict["approval-title"] == f"{skin.get_color('ui_warn')} bold"
+
+    def test_apply_tui_skin_style_updates_running_app(self):
+        cli = _make_cli_stub()
+
+        set_active_skin("ares")
+        assert cli._apply_tui_skin_style() is True
+        assert cli._app.style is not None
+
+    def test_switching_from_canvas_to_an_alternate_never_probes_live_input(self):
+        from hermes_cli import monochrome_canvas as canvas
+
+        previous = get_active_skin().name
+        cli = _make_cli_stub()
+        try:
+            set_active_skin("default")
+            with (
+                patch.object(canvas, "_CANVAS_ACTIVE", True),
+                patch.object(canvas, "_CANVAS_INLINE", True),
+                patch.object(canvas, "_CANVAS_POLARITY", "light"),
+                patch.object(canvas, "_write_tty"),
+                patch("cli._LIGHT_MODE_CACHE", None),
+                patch("cli._query_osc11_background") as probe,
+                patch("cli.save_config_value", return_value=True),
+            ):
+                cli._handle_skin_command("/skin slate")
+                assert not canvas.is_canvas_active()
+                assert get_active_skin().name == "slate"
+                probe.assert_not_called()
+        finally:
+            set_active_skin(previous)
+
+    def test_handle_skin_command_refreshes_live_tui(self, capsys):
+        cli = _make_cli_stub()
+
+        with patch("cli.save_config_value", return_value=True):
+            cli._handle_skin_command("/skin ares")
+
+        assert get_active_skin().name == "ares"
+        assert cli._app.style is not None
+
+
+class TestCompactBannerSkinIntegration:
+    def test_compact_prompt_has_no_header_for_any_skin(self):
+        previous = get_active_skin().name
+        try:
+            for name in ("default", "poseidon"):
+                set_active_skin(name)
+                assert _build_compact_banner() == ""
+        finally:
+            set_active_skin(previous)
+
+
+class TestAnsiRichTextHelper:
+    def test_preserves_literal_brackets(self):
+        text = _rich_text_from_ansi("[notatag] literal")
+        assert text.plain == "[notatag] literal"
+
+    def test_strips_ansi_but_keeps_plain_text(self):
+        text = _rich_text_from_ansi("\x1b[31mred\x1b[0m")
+        assert text.plain == "red"

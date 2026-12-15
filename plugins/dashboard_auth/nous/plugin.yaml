@@ -1,0 +1,7 @@
+name: nous
+version: 1.0.0
+description: "Dashboard auth provider — OAuth 2.0 (authorization-code + PKCE). Requires explicit client_id and portal_url via dashboard.oauth.* in config.yaml or HGNULL_DASHBOARD_OAUTH_CLIENT_ID / HGNULL_DASHBOARD_PORTAL_URL."
+author: NousResearch
+kind: backend
+requires_env:
+  - HGNULL_DASHBOARD_OAUTH_CLIENT_ID

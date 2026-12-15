@@ -1,0 +1,530 @@
+{
+  "version": 1,
+  "description": "Protected fork modules, repository instructions, and theme overrides preserved across upstream merges and verified by scripts/audit-privacy.py.",
+  "protectedStubs": [
+    "AGENTS.md",
+    "PRIVACY_AUDIT.md",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.txt",
+    "web/public/fonts-terminal/JetBrainsMono-OFL.txt",
+    "ui-tui/packages/hgnull-ink",
+    "agent/isolated_macos_keychain.py",
+    "agent/isolation.py",
+    "agent/models_dev.py",
+    "agent/monitoring/gateway_health_export.py",
+    "agent/monitoring/otlp_exporter.py",
+    "agent/pet/manifest.py",
+    "agent/portal_tags.py",
+    "agent/relay_runtime.py",
+    "agent/trace_upload.py",
+    "hermes_cli/_early_recovery.py",
+    "hermes_cli/anon_auth.py",
+    "hermes_cli/default_plugins.py",
+    "hermes_cli/diagnostics_upload.py",
+    "hermes_cli/guest_handoff.py",
+    "hermes_cli/left_core_migration/migrate.py",
+    "hermes_cli/local_runtime/catalog.py",
+    "hermes_cli/model_catalog.py",
+    "hermes_cli/nous_auth_keepalive.py",
+    "hermes_cli/observability/relay_shared_metrics.py",
+    "hermes_cli/observability/shared_metrics_consent.py",
+    "hermes_cli/observability/shared_metrics_send_config.py",
+    "hermes_cli/observability/shared_metrics_sender.py",
+    "hermes_cli/plugin_catalog.py",
+    "hermes_cli/plugin_catalog_presence.py",
+    "hermes_cli/plugins_cadence.py",
+    "hermes_cli/plugins_updates.py",
+    "hermes_cli/setup_agent_import.py",
+    "hermes_cli/source_check.py",
+    "hermes_cli/venv_sync.py",
+    "hermes_cli/web_routers/shared_metrics.py",
+    "hermes_cli/welcome_trial.py",
+    "plugins/web/keyless_mcp.py",
+    "pm/artifact_mirror.py",
+    "pm/libatomic.py",
+    "pm/recovery.py",
+    "tools/managed_gateway_identity.py",
+    "tools/managed_tool_gateway.py",
+    "CONTRIBUTING.md",
+    "tests/test_sync_upstream.py",
+    "hermes_cli/subcommands/gui.py",
+    "scripts/audit-repository.mjs",
+    ".env.example",
+    "cli-config.yaml.example",
+    "scripts/ci/run-workspace-checks.mjs",
+    "scripts/audit-repository.test.mjs",
+    "scripts/test-egress.py",
+    "scripts/ci/blob-size-allowlist.txt",
+    "scripts/ci/prune-pm-cache.mjs",
+    "tests/fixtures/ci",
+    "hermes_cli/dashboard_headers.py",
+    "hermes_cli/dashboard_launch.py",
+    "packages/browser-harness-gnull/browser_harness/_unix.py",
+    "tests/hermes_cli/test_native_desktop_command.py",
+    "tests/test_privacy_audit.py",
+    "tests/test_isolated_macos_keychain.py",
+    "tests/test_harness_isolation.py",
+    "plugins/model-providers/google",
+    "skills/creative/popular-web-designs/templates/claude.ai.md",
+    "skills/creative/popular-web-designs/SKILL.md",
+    "hermes_cli/dashboard_startup.py",
+    "hermes_cli/cli_loops_mixin.py",
+    "hermes_cli/uninstall.py",
+    "plugins/model-providers/claude-code",
+    "tests/providers/test_claude_code.py",
+    "web/src/components/OAuthProvidersCard.test.tsx",
+    "web/src/lib/gsap-shim.ts",
+    "web/src/lib/gsap-shim.test.ts",
+    "hermes_cli/main.py",
+    "hermes_cli/main_desktop_tcc.py",
+    "hermes_cli/gateway_chat_startup.py",
+    "hermes_cli/auth.py",
+    "hermes_cli/auth_external_process.py",
+    "hermes_cli/inventory.py",
+    "hermes_cli/models_catalog_static.py",
+    "providers/base.py",
+    "agent/credential_pool_plugin.py",
+    "tests/providers/test_google_local.py",
+    "tests/providers/test_provider_boundaries.py",
+    "tests/hermes_cli/test_uninstall_migration.py",
+    "tests/hermes_cli/uninstall_test_support.py",
+    "ui-tui/packages/hgnull-ink/src/monochrome.test.ts",
+    "web/src/components/HermesConsoleModal.test.tsx",
+    "web/src/i18n/context.test.tsx",
+    "web/src/lib/terminal-appearance.test.ts",
+    "tests-js/cache-policy.mjs",
+    "tests-js/setup-pm-policy.test.mjs",
+    "tests/hermes_cli/test_banner.py",
+    "acp_adapter/entry.py",
+    "acp_adapter/server.py",
+    "acp_adapter/gateway_server.py",
+    "tests/acp_adapter/test_runtime_identity.py",
+    "agent/transports/hermes_tools_mcp_server.py",
+    "agent/transports/codex_app_server.py",
+    "agent/acp_client.py",
+    "gateway/platforms/api_server.py",
+    "gateway/platforms/api_server_request_options.py",
+    ".dockerignore",
+    ".gitignore",
+    ".npmrc",
+    "acp_adapter/model_catalog.py",
+    "gateway/slash_commands_model.py",
+    "hermes_cli/cli_model_switch_mixin.py",
+    "hermes_cli/model_switch_providers.py",
+    "hermes_cli/models.py",
+    "hermes_cli/models_pricing.py",
+    "hermes_cli/models_reasoning_caps.py",
+    "tests/acp_adapter/test_named_provider_catalogs.py",
+    "tests/gateway/test_model_command_async_offload.py",
+    "tests/hermes_cli/test_cached_fetch_api_models.py",
+    "tests/hermes_cli/test_custom_keyed_catalog_probe_credentials.py",
+    "tests/hermes_cli/test_inventory_pricing.py",
+    "tests/hermes_cli/test_list_picker_providers.py",
+    "tests/hermes_cli/test_model_options_account_usage.py",
+    "tests/hermes_cli/test_model_options_rate_limited_pool.py",
+    "tests/hermes_cli/test_model_options_read_path_catalogs.py",
+    "tests/hermes_cli/test_model_switch_custom_providers.py",
+    "web/src/themes/monochrome.test.ts",
+    "gateway/platforms/__init__.py",
+    "hermes_cli/doctor.py",
+    "hermes_cli/doctor_platform.py",
+    "hermes_cli/doctor_tools.py",
+    "tests/hermes_cli/test_doctor_dashboard_probe.py",
+    "tests/tools/test_browser_harness_video.py",
+    "packages/browser-harness-gnull/browser_harness/helpers.py",
+    "packages/browser-harness-gnull/browser_harness/recorder.py",
+    "packages/browser-harness-gnull/browser_harness/daemon.py",
+    "hermes_cli/gateway_service_owner.py",
+    "plugins/platforms/line/adapter.py",
+    "tests/hermes_cli/test_gateway_service_owner.py",
+    "tests/hermes_cli/test_tui_first_paint.py",
+    "ui-tui/src/entry.tsx",
+    "ui-tui/src/localGatewayBootstrap.ts",
+    "hermes_cli/web_server.py",
+    "tests/hermes_cli/test_web_server.py",
+    "tests/hermes_cli/test_dashboard_startup.py",
+    "web/src/themes/dialog-contrast.test.ts",
+    "hermes_cli/cli_status_bar_mixin.py",
+    "hermes_cli/commands.py",
+    "hermes_cli/gateway_runtime_start.py",
+    "ui-tui/src/app/slash/commands/setup.ts",
+    "ui-tui/src/domain/usage.ts",
+    "web/src/App.tsx",
+    "tests/hermes_cli/test_gateway_runtime_start_macos.py",
+    "ui-tui/src/__tests__/loginCommand.test.ts",
+    "web/src/App.sidebar.test.tsx",
+    "docs/INSTALL.md",
+    "docs/SSH.md",
+    "macos/resources/hgnull.icon",
+    "macos/resources/hgnull.svg",
+    "web/index.html",
+    "web/public/apple-touch-icon.png",
+    "web/public/favicon.ico",
+    "tests/hermes_cli/test_gui_command.py"
+  ],
+  "preserveUntouched": [
+    "Justfile",
+    "README.md",
+    "SECURITY.md",
+    "fork-stubs-manifest.json",
+    "gnull-contract.json",
+    "hgnull_hardening.py",
+    "macos/main.m",
+    "packages/browser-harness-gnull/LICENSE",
+    "packages/browser-harness-gnull/pyproject.toml",
+    "scripts/audit-privacy.py",
+    "scripts/build-macos-app.mjs",
+    "scripts/sync-upstream.py",
+    "strip-manifest.json"
+  ],
+  "themeOverrides": [
+    {
+      "path": "web/src/themes/presets.ts",
+      "reason": "Default pure #000000/#FFFFFF monochrome theme presets while preserving switchable alternate palettes.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/index.css",
+      "reason": "Theme-scoped achromatic monochrome, borderless, and tonal surface overrides gated strictly to the active monochrome theme.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "apps/shared/src/theme-presets.ts",
+      "reason": "Shared palette definitions preserving distinct switchable preset palettes alongside pure monochrome defaults.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "ui-tui/src/theme.ts",
+      "reason": "Pure #000000/#FFFFFF 24-bit monochrome default TUI palette and contrast-guarded skin adaptation.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/entry.tsx",
+      "reason": "TUI canvas OSC 10/11/12 startup, Mode 2031 live light/dark appearance handling, and signal-safe restore.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/monochrome_canvas.py",
+      "reason": "Python CLI/TUI pure monochrome canvas takeover, child-tool ANSI SGR remapping, Mode 2031, and exit restoration.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/skin_engine.py",
+      "reason": "Default monochrome skin definitions and lowercase hgnull naming.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/web_server_dashboard.py",
+      "reason": "Monochrome fallback HTML and built-in dashboard theme registry.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "tui_gateway/change_watcher.py",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "apps/shared/src/skin.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/app/createGatewayEventHandler.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/lib/terminalModes.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/lib/themeBoot.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/packages/hgnull-ink/src/monochrome.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/packages/hgnull-ink/src/colorize.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/packages/hgnull-ink/src/screen.ts",
+      "reason": "Propagate appearance changes and apply neutral cell colors only while the default skin is active.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "web/src/themes/context.tsx",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/lib/terminal-appearance.ts",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/components/HermesConsoleModal.tsx",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/components/ThemeSwitcher.tsx",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/components/LaunchLinkRequired.tsx",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/pages/ChatPage.tsx",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "hermes_cli/dashboard_launch.py",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/vite.config.ts",
+      "reason": "Restore the active palette across local handoff screens, the web workspace and embedded terminal.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "macos/main.m",
+      "reason": "Use the current system appearance for the initial window and local recovery state.",
+      "scope": "macos-shell"
+    },
+    {
+      "path": "gateway/session_skin.py",
+      "reason": "Pass the active skin and appearance mode to newly opened terminals.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/dashboard_auth/login_page.py",
+      "reason": "Apply the selected appearance on the local sign-in and launcher pages.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "hermes_cli/webapp_launcher.py",
+      "reason": "Apply the selected appearance on the local sign-in and launcher pages.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "cli.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/main_tui_launch.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_commands_mixin.py",
+      "reason": "Apply the active terminal skin to setup, commands and streamed turns.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_inline_images.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_render.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_tui_mixin.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_tui_runtime_mixin.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_panel.py",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/types/hgnull-ink.d.ts",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/agentsPanel.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/appChrome.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/appLayout.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/appOverlays.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/billingOverlay.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/branding.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/gridStreamsDemo.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/gridTestOverlay.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/helpHint.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/maskedPrompt.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/messageLine.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/overlay.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/overlayPrimitives.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/pasteSections.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/prompts.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/src/components/subscriptionOverlay.tsx",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/packages/hgnull-ink/src/entry-exports.ts",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "ui-tui/packages/hgnull-ink/src/terminal.ts",
+      "reason": "Apply the active skin to terminal controls, session feedback and child output while preserving alternate skins.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/oauth_callback_page.py",
+      "reason": "Apply the selected appearance on the local sign-in and launcher pages.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "hermes_cli/cli_agent_setup_mixin.py",
+      "reason": "Apply the active terminal skin to setup, commands and streamed turns.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_chat_turn_mixin.py",
+      "reason": "Apply the active terminal skin to setup, commands and streamed turns.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_modern_layout.py",
+      "reason": "Apply the active terminal skin to setup, commands and streamed turns.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/cli_stream_mixin.py",
+      "reason": "Apply the active terminal skin to setup, commands and streamed turns.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/banner.py",
+      "reason": "Render the information panel without decorative framing in the default terminal skin.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "packages/browser-harness-gnull/browser_harness/video-template.html",
+      "reason": "Keep recorded frames intact and match the local review controls to the active appearance.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "packages/browser-harness-gnull/browser_harness/video.py",
+      "reason": "Keep recorded frames intact and match the local review controls to the active appearance.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "packages/browser-harness-gnull/browser_harness/video_render.py",
+      "reason": "Keep recorded frames intact and match the local review controls to the active appearance.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "ui-tui/packages/hgnull-ink/src/root.tsx",
+      "reason": "Wait for the terminal appearance before painting the first frame of the default skin.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/curses_ui.py",
+      "reason": "Render interactive setup/selection menus in 24-bit truecolor monochrome with OSC 10/11/12 when the default skin is active while keeping alternate skins intact.",
+      "scope": "tui-theme"
+    },
+    {
+      "path": "hermes_cli/session_export_html.py",
+      "reason": "Render standalone HTML session exports in borderless pure monochrome without decorative branding.",
+      "scope": "web-theme"
+    },
+    {
+      "path": "plugins/kanban/dashboard/dist/style.css",
+      "reason": "Scope neutral monochrome color and borderless overrides for the bundled Kanban dashboard plugin strictly to html[data-monochrome].",
+      "scope": "web-theme"
+    },
+    {
+      "path": "web/src/pages/DocsPage.tsx",
+      "reason": "Use native dashboard card/typography primitives and borderless spacing for the local reference page.",
+      "scope": "web-theme"
+    }
+  ]
+}

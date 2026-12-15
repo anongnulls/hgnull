@@ -1,0 +1,4 @@
+name: claude-code-provider
+kind: model-provider
+version: 1.0.0
+description: Run the locally installed Claude Code CLI

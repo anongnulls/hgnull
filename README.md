@@ -1,0 +1,57 @@
+# hgnull
+
+> **Independent Community Fork:** `hgnull` is an independent, [MIT-licensed](LICENSE) community fork of [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). It is **not** affiliated with, endorsed by, or sponsored by Nous Research.
+>
+> **100% Source-Only / Zero Prebuilt Binaries / No Official npm, PyPI, crates.io, or Homebrew Packages:** The ONLY canonical source for `hgnull` is `https://github.com/tenignull/hgnull`. Do not install prebuilt installers, DMGs, binaries, or third-party registry packages claiming to be `hgnull`. Always clone directly from Git and verify signed release tags with `git verify-tag` (never trust unsigned `/archive/*.tar.gz` tarballs). Maintainer SSH signing key fingerprint: `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`.
+
+A local-first Python AI agent with a CLI, an Ink terminal UI, a React browser workspace, and a native macOS WKWebView app.
+
+## Quick start (build from source)
+
+Required toolchain on macOS and Linux:
+- Git, Bash, `just` 1.59.0, Python 3.14, `uv` 0.13.14, Node.js 26.15.0, and `pnpm` 12.26.0
+- **macOS (14+):** Xcode Command Line Tools and `sandbox-exec`
+- **Linux (`just check`):** GCC, `iproute2`, `util-linux`, `strace`, and unprivileged user/network namespaces
+
+```sh
+git clone https://github.com/tenignull/hgnull.git
+cd hgnull
+just install
+just build
+just check
+export PATH="$PWD/.venv/bin:$PATH"
+hgnull --version
+if [ "$(uname -s)" = Darwin ]; then open dist/hgnull.app; fi
+```
+
+`just install` resolves locked Python and Node dependencies (requiring network access to package registries) and compiles the web UI, TUI, and macOS `.app` (`dist/hgnull.app`). Use `just build` for incremental rebuilds and `just check` to run static privacy checks and sandboxed egress tests.
+
+To symlink `hgnull` and `hgnull-acp` into your `PATH`, set `HGNULL_BIN_DIR` before `just install`. To copy the macOS bundle, set `HGNULL_APP_INSTALL_DIR` to an unused destination. Keep the repository checkout and `.venv` in place because both the symlinks and the app helper execute `.venv/bin/python`.
+
+See [docs/INSTALL.md](docs/INSTALL.md) for full build, uninstall, and troubleshooting details, and [docs/SSH.md](docs/SSH.md) for remote SSH workflows.
+
+## Usage
+
+- `hgnull --cli` starts the classic Python REPL, `hgnull --tui` starts the interactive Node/Ink terminal UI, and `hgnull model` selects a model provider.
+- `hgnull webapp` starts the local browser workspace (updating the profile's web settings and starting or restarting the gateway if needed). Keep printed one-use launch links private. Check status with `hgnull webapp --status`. The older `dashboard` subcommand is deprecated.
+- `hgnull desktop` opens `dist/hgnull.app` on macOS (or `"$HGNULL_APP_INSTALL_DIR/hgnull.app"` when configured).
+- For editor integration via Agent Client Protocol, install the optional extra with `uv sync --locked --no-dev --extra acp` and invoke `.venv/bin/hgnull-acp`.
+- This fork replaces the upstream Electron wrapper with a native macOS Cocoa/WKWebView shell (`macos/main.m`), removes hosted relays and remote plugin/model catalogs, and vendors local browser automation in [packages/browser-harness-gnull/](packages/browser-harness-gnull/).
+
+### Provider setup
+
+The [static provider catalog](hermes_cli/models_catalog_static.py) lists supported providers including Claude Code, ChatGPT/Codex, Grok, and MiniMax. Confirm your account eligibility and billing route before running tasks.
+
+- **Claude subscription:** Sign in with `hgnull auth add claude-code` (check status with `hgnull auth status claude-code` or sign out with `hgnull auth logout claude-code`), then select Claude Code in `hgnull model` or run `.venv/bin/hgnull --provider claude-code --model sonnet`. Set `HGNULL_CLAUDE_CODE_PATH` to target a specific binary. The separate Anthropic API provider bills per API token.
+- **Google AI Ultra:** Provide your own Google-approved OAuth desktop client via `HGNULL_GOOGLE_OAUTH_CLIENT_ID` and `HGNULL_GOOGLE_OAUTH_CLIENT_SECRET`, then run `hgnull auth add google-ai-ultra` and pick it in `hgnull model`. No shared client credentials are bundled.
+- **Optional custom portal:** Configuring [hermes_cli/auth_nous.py](hermes_cli/auth_nous.py) requires explicit `NOUS_PORTAL_BASE_URL`, `NOUS_INFERENCE_BASE_URL`, and `HGNULL_PORTAL_CLIENT_ID` values.
+
+## Profiles, egress controls, and reporting
+
+State lives under `~/.hgnull` by default and can be isolated per process with `HGNULL_HOME`. Spawned external harnesses (Claude Code, Codex app-server, ACP clients) run inside `<HGNULL_HOME>/providers/<driver>/` and local stdio MCP servers run inside `<HGNULL_HOME>/mcp/<server-id>/` with bare allowlisted environments, while ambient host environment variables, working-directory `.env` files, cloud SDK credential chains (`~/.aws`, `~/.config/gcloud`, `~/.azure`), and host browser profile auto-discovery are disabled by default (set `HGNULL_ALLOW_AMBIENT_AUTH=1` to opt in to host auth fallback, or `BU_CDP_WS`/`BU_CDP_URL` for explicit CDP browser endpoints). Sending prompts, running tools, or enabling messaging gateways transmits data to whichever providers, external CLIs, or endpoints you configure. See [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md) for details on what the egress guards and automated checks cover, and [SECURITY.md](SECURITY.md) for private security and privacy reporting.
+
+## Attribution and license
+
+`hgnull` is an independent [MIT-licensed](LICENSE) fork of [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent), based on scrubbed baseline `hgnull-baseline` (`7847a8e6cc455bc38641aa83813faa360976690b`; see [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)).
+
+[Agent guide](AGENTS.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Notice](NOTICE) · [Third-party licenses](THIRD_PARTY_LICENSES.txt)

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@hgnull/ink": ["packages/hgnull-ink/src/entry-exports.ts"]
+    }
+  }
+}

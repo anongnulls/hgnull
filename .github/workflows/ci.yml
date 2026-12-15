@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install just 1.59.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64)
+              target=x86_64-unknown-linux-musl
+              digest=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
+              ;;
+            macOS/ARM64)
+              target=aarch64-apple-darwin
+              digest=6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d
+              ;;
+            *) echo "Unsupported runner $RUNNER_OS/$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/just-tool"
+          cd "$RUNNER_TEMP/just-tool"
+          curl -fsSL --retry 3 "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-${target}.tar.gz" -o just.tar.gz
+          echo "$digest  just.tar.gz" | shasum -a 256 -c -
+          tar -xzf just.tar.gz just
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: Install Linux build and sandbox tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y --no-install-recommends build-essential iproute2 util-linux strace
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.14"
+          enable-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+
+      - name: Install from locked sources
+        env:
+          HGNULL_BIN_DIR: ${{ runner.temp }}/bin
+          HGNULL_APP_INSTALL_DIR: ${{ runner.temp }}/Applications
+        run: |
+          just install
+          test -x "$HGNULL_BIN_DIR/hgnull"
+          test -x "$HGNULL_BIN_DIR/hgnull-acp"
+
+      - name: Compile verification scripts
+        run: .venv/bin/python -m py_compile scripts/audit-privacy.py scripts/test-egress.py scripts/sync-upstream.py
+
+      - name: Build, audit and test in an OS sandbox
+        env:
+          HGNULL_REQUIRE_OS_SANDBOX: "1"
+        run: just check
+
+      - name: Verify both local app bundles
+        if: runner.os == 'macOS'
+        run: |
+          for bundle in dist/hgnull.app "$RUNNER_TEMP/Applications/hgnull.app"; do
+            test -x "$bundle/Contents/MacOS/hgnull-app"
+            codesign --verify --deep --strict "$bundle"
+          done
+
+      - name: Test repository checks and merge handling
+        run: |
+          node --test scripts/audit-repository.test.mjs
+          .venv/bin/python tests/test_privacy_audit.py
+          .venv/bin/python tests/test_sync_upstream.py

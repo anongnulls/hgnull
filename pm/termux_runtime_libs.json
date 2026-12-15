@@ -1,0 +1,5 @@
+{
+  "_comment": "No Android runtime archives are distributed or selected by this source tree. Termux packaging needs an independently prepared payload.",
+  "licenses": null,
+  "libs": {}
+}

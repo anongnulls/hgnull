@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "name": "hgnull",
+  "envPrefix": "HGNULL",
+  "upstreamRepo": "NousResearch/hermes-agent",
+  "upstreamUrl": "https://github.com/NousResearch/hermes-agent.git",
+  "baselineTag": "hgnull-baseline",
+  "baselineCommit": "7847a8e6cc455bc38641aa83813faa360976690b",
+  "historyMode": "scrubbed-baseline",
+  "stack": "Python 3.14 + FastAPI + React Web + Node/Ink TUI + Native Cocoa/WKWebView + vendored local CDP browser-harness-gnull",
+  "distributionPolicy": "source-only",
+  "tagFormat": "v<upstream>-hgnull.<n>",
+  "refPolicy": {
+    "tagRegex": "^v[0-9]{4}\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$",
+    "shaRegex": "^[0-9a-fA-F]{40}$",
+    "allowSha": true
+  },
+  "securityModules": [
+    "hgnull_hardening.py",
+    "agent/isolation.py",
+    "ui-tui/src/lib/egressFirewall.ts",
+    "scripts/audit-privacy.py",
+    "scripts/test-egress.py"
+  ],
+  "commands": {
+    "install": "just install",
+    "build": "just build",
+    "auditPrivacy": "just audit-privacy",
+    "testEgress": "just test-egress",
+    "syncUpstream": "just sync-upstream <ref>",
+    "check": "just check"
+  }
+}

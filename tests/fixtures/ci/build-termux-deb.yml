@@ -1,0 +1,113 @@
+runs:
+  steps:
+    - name: Save the payload builds
+      # Save even if a downstream wheelhouse/deb phase fails, except on cancellation.
+      # Untrusted commit/channel legs always pass save-caches: false.
+      if: ${{ !cancelled() && (success() || failure()) && inputs.save-caches == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Ensure the derived builder image (toolchain pre-baked)
+      id: builder_image_push
+      if: ${{ inputs.push-builder-image == 'true' }}
+      shell: bash
+    - name: Ensure the derived builder image (toolchain pre-baked, no push)
+      id: builder_image_local
+      if: ${{ inputs.push-builder-image != 'true' }}
+      shell: bash
+      env:
+        GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        TERMUX_BUILDER_NO_PUSH: '1'
+      run: |
+        mkdir -p termux-build
+        if grep -q 'TERMUX_BUILDER_NO_PUSH' scripts/termux/build_builder_image.sh 2>/dev/null; then
+          bash scripts/termux/build_builder_image.sh --no-push | tee termux-build/.builder-image.log
+        else
+          # Pre-PR commit checkout: reuse a published GHCR image if present,
+          # otherwise fall back to the checkout's digest-pinned base image
+          # (which termux_build.sh pulls, inspects for RepoDigests, and provisions).
+          digest="$(python3 -c 'import sys; sys.path.insert(0, "."); from pm.lock import termux_docker_digest; print(termux_docker_digest())')"
+          base="termux/termux-docker@${digest}"
+          dockerfile="scripts/termux/termux-builder.Dockerfile"
+          short="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(sys.argv[1].encode() + b"\0" + pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()[:12])' "$base" "$dockerfile")"
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          published="ghcr.io/${owner}/hermes-termux-builder:${short}"
+          if docker manifest inspect "$published" >/dev/null 2>&1; then
+            printf 'builder image already published: %s\n%s\n' "$published" "$published" | tee termux-build/.builder-image.log
+          else
+            printf 'builder image not published (push disabled); falling back to base: %s\n%s\n' "$base" "$base" | tee termux-build/.builder-image.log
+          fi
+        fi
+        img="$(tail -n1 termux-build/.builder-image.log)"
+        echo "builder image: $img"
+        echo "image=$img" >> "$GITHUB_OUTPUT"
+
+    - name: Build the wheelhouse
+      shell: bash
+      env:
+        TERMUX_BUILD_MODE: ${{ inputs.build-mode }}
+        TERMUX_BUILDER_IMAGE: ${{ steps.builder_image_push.outputs.image || steps.builder_image_local.outputs.image }}
+      run: |
+        if [ "$TERMUX_BUILD_MODE" = commit ]; then
+          if [ -n "${HGNULL_RELEASE_COMMIT:-}" ] && [ "${LEGACY_COMMIT_BUILD:-false}" != true ]; then
+            bash scripts/termux/termux_build.sh \
+              --repo . \
+              --tag "$HGNULL_PAYLOAD_TAG" \
+              --release-commit "$HGNULL_RELEASE_COMMIT" \
+              --out termux-build/payload
+          else
+            bash scripts/termux/termux_build.sh \
+              --repo . \
+              --commit "$HGNULL_BUILD_COMMIT" \
+              --out termux-build/payload
+          fi
+        elif [ -n "${HGNULL_RELEASE_COMMIT:-}" ]; then
+          bash scripts/termux/termux_build.sh \
+            --repo . \
+            --tag "$HGNULL_PAYLOAD_TAG" \
+            --release-commit "$HGNULL_RELEASE_COMMIT" \
+            --out termux-build/payload
+        else
+          bash scripts/termux/termux_build.sh \
+            --repo . \
+            --tag "$HGNULL_PAYLOAD_TAG" \
+            --out termux-build/payload
+        fi
+
+    - name: Save the wheelhouse
+      # Only proven wheels enter the cache. Untrusted legs pass save-caches: false.
+      if: ${{ inputs.save-caches == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Assemble the .deb
+      shell: bash
+      env:
+        TERMUX_BUILD_MODE: ${{ inputs.build-mode }}
+        TERMUX_BUILDER_IMAGE: ${{ steps.builder_image_push.outputs.image || steps.builder_image_local.outputs.image }}
+      run: |
+        if [ "$TERMUX_BUILD_MODE" = commit ]; then
+          if [ -n "${HGNULL_RELEASE_COMMIT:-}" ] && [ "${LEGACY_COMMIT_BUILD:-false}" != true ]; then
+            python3 scripts/termux/build.py \
+              --repo . \
+              --tag "$HGNULL_PAYLOAD_TAG" \
+              --release-commit "$HGNULL_RELEASE_COMMIT" \
+              --payload termux-build/payload \
+              --out termux-build/deb
+          else
+            python3 scripts/termux/build.py \
+              --repo . \
+              --commit "$HGNULL_BUILD_COMMIT" \
+              --payload termux-build/payload \
+              --out termux-build/deb
+          fi
+        elif [ -n "${HGNULL_RELEASE_COMMIT:-}" ]; then
+          python3 scripts/termux/build.py \
+            --repo . \
+            --tag "$HGNULL_PAYLOAD_TAG" \
+            --release-commit "$HGNULL_RELEASE_COMMIT" \
+            --payload termux-build/payload \
+            --out termux-build/deb
+        else
+          python3 scripts/termux/build.py \
+            --repo . \
+            --tag "$HGNULL_PAYLOAD_TAG" \
+            --payload termux-build/payload \
+            --out termux-build/deb
+        fi

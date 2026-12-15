@@ -1,0 +1,4 @@
+name: nous-provider
+kind: model-provider
+version: 1.0.0
+description: Configured subscription portal

@@ -1,0 +1,41 @@
+{
+  "name": "@hgnull/ink",
+  "version": "1.0.0",
+  "description": "MIT terminal UI compatibility layer on official Ink and Yoga for hgnull.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/entry-exports.js",
+  "types": "./src/entry-exports.ts",
+  "exports": {
+    ".": {
+      "types": "./src/entry-exports.ts",
+      "default": "./dist/entry-exports.js"
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/entry-exports.ts --bundle --format=esm --platform=node --target=node20 --jsx=automatic --packages=external --outfile=dist/entry-exports.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "check": "pnpm run build && pnpm run typecheck && pnpm run test"
+  },
+  "dependencies": {
+    "ansi-styles": "7.0.0",
+    "chalk": "6.0.1",
+    "ink": "8.0.0",
+    "string-width": "8.3.0",
+    "strip-ansi": "7.2.0",
+    "wrap-ansi": "10.0.2",
+    "yoga-layout": "3.2.1"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}
