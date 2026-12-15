@@ -1114,17 +1114,42 @@ def audit_license_and_provenance(
         if "JetBrains Mono" in css_txt and "Apache-2.0" in css_txt:
             findings.append(Finding("font-license-mismatch", "web/src/index.css", "JetBrains Mono is SIL OFL 1.1, not Apache-2.0"))
 
+    runtime_table = REPO_ROOT / "pm/termux_runtime_libs.json"
+    if runtime_table.is_file():
+        table = json.loads(runtime_table.read_text(encoding="utf-8"))
+        if table.get("libs") != {} or table.get("licenses") is not None:
+            findings.append(Finding("banned-tool-pin", "pm/termux_runtime_libs.json",
+                                    "Android runtime packages must be supplied separately"))
     pm_lock = REPO_ROOT / "pm/lock.json"
     if pm_lock.is_file():
         pm_txt = pm_lock.read_text(encoding="utf-8")
-        if re.search(r"-gpl-\d|ffmpeg\.martin-riedl\.de|PortableGit|bitwarden/sdk-sm|cudart-|electron-builder-binaries", pm_txt):
+        packages = json.loads(pm_txt)["packages"]
+        if re.search(
+            r"-gpl-\d|ffmpeg\.martin-riedl\.de|PortableGit|bitwarden/sdk-sm|cudart-|electron-builder-binaries"
+            r"|Microsoft\.VC[^/\s]*\.Redist\.|libgomp1[_-]|\.(?:deb|rpm|vsix)(?:[?#\"\s]|$)",
+            json.dumps(packages), re.IGNORECASE,
+        ):
             findings.append(
                 Finding(
                     "banned-tool-pin",
                     "pm/lock.json",
-                    "pm/lock.json must not pin GPL FFmpeg, PortableGit, bitwarden/sdk-sm, cudart-, or electron-builder-binaries",
+                    "Unsupported tool archive in pm/lock.json. Check the removed dependencies list.",
                 )
             )
+        if "termux-docker" in packages:
+            builder = packages["termux-docker"]
+            digest = builder.get("version")
+            image = "termux/termux-docker"
+            expected = {"linux-arm64-bionic": {"url": f"docker://{image}@{digest}"}}
+            if (not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                    or builder.get("artifacts") != expected):
+                findings.append(Finding("builder-pin", "pm/lock.json", "Inconsistent Termux base image pin"))
+            else:
+                for doc in ("NOTICE", "THIRD_PARTY_LICENSES.txt"):
+                    path = REPO_ROOT / doc
+                    body = path.read_text(encoding="utf-8") if path.is_file() else ""
+                    if image not in body or digest not in body:
+                        findings.append(Finding("builder-notice", doc, "Missing Termux build image or current digest"))
 
     allowed_oauth_ids = set(strip_manifest.get("allowedOAuthClientIds", []))
     for rel in tracked_files:

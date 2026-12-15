@@ -2946,7 +2946,7 @@ def _register_plugin_cli_commands(subparsers) -> None:
 
 
 def _build_cli_parser():
-    """Build the full ``hgnull`` argparse tree -> ``(parser, subparsers)``.
+    """Build the ``hgnull`` argparse tree -> ``(parser, subparsers)``.
 
     Registration ORDER is the ``hgnull --help`` order; keep it stable. Groups
     live in ``hermes_cli/subcommands/<group>.py`` with handlers injected so
@@ -2956,6 +2956,15 @@ def _build_cli_parser():
 
     parser, subparsers, chat_parser = build_top_level_parser()
     chat_parser.set_defaults(func=cmd_chat)
+
+    # The native helper uses a fixed invocation. Keep the usual parser,
+    # defaults and dispatch without importing unrelated CLI handlers.
+    if os.environ.get("HGNULL_DESKTOP_APP") == "1" and sys.argv[1:] == [
+        "dashboard", "--no-open", "--isolated", "--port", "0", "--skip-build", "--ready-fd", "3",
+    ]:
+        build_dashboard_parser(
+            subparsers, cmd_dashboard=cmd_dashboard, cmd_dashboard_register=cmd_dashboard_register)
+        return parser, subparsers
 
     build_model_parser(subparsers, cmd_model=cmd_model)
     build_moa_parser(subparsers)

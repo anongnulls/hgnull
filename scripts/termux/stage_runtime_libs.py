@@ -148,6 +148,8 @@ def stage(payload: Path, table: dict, licenses: dict | None = None) -> Path:
     manifest is written only after a complete, verified build.
     """
     payload = Path(payload).resolve()
+    if not table:
+        raise StageError("No Android runtime archives configured. Supply a prepared Termux payload.")
     payload.mkdir(parents=True, exist_ok=True)
     out = payload / "runtime-libs" / "lib"
     manifest_path = payload / "runtime-libs" / MANIFEST_NAME

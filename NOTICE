@@ -1,9 +1,20 @@
 NOTICE FOR hgnull
 =================
 
+Copyright (c) 2025 Nous Research
+Copyright (c) 2026 hgnull contributors
+
 This project (hgnull) is an independent community fork of NousResearch/hermes-agent
 (baseline tag `hgnull-baseline`, commit `7847a8e6cc455bc38641aa83813faa360976690b`),
 licensed under the MIT License (see `LICENSE` in the repository root).
+Nous Research does not sponsor or endorse this independent project.
+
+Optional Android build environment
+----------------------------------
+The Termux packaging scripts use the external termux/termux-docker image.
+The base image is pinned in pm/lock.json at
+sha256:c14ffb703abf44f2d3bf7fdffdcc50df7d1454d09c705be190e0342a0b47f303.
+The desktop and CLI builds do not include this container.
 
 Third-Party Credentials and Fork Notice (from NousResearch/hermes-agent)
 ------------------------------------------------------------------------

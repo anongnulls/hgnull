@@ -199,6 +199,18 @@ JavaScript Lockfile Asset & Dev/Build-Only Dependencies:
   build-time CSS transformer via `@tailwindcss/vite`, not shipped at runtime;
   source: https://github.com/parcel-bundler/lightningcss).
 
+Optional Android build environment
+----------------------------------
+The scripts under scripts/termux use the external termux/termux-docker
+container to build and validate ARM64 Android packages. The base image
+digest recorded in pm/lock.json is
+sha256:c14ffb703abf44f2d3bf7fdffdcc50df7d1454d09c705be190e0342a0b47f303.
+Docker obtains the image separately when running those scripts. The
+package manager records the digest only. The image is outside the desktop
+and CLI distribution. Review the image and its individual package notices
+before using or distributing a derived environment.
+Image repository https://hub.docker.com/r/termux/termux-docker
+
 7. Third-Party Provider OAuth Client IDs & Provider-ToS Boundaries
 ------------------------------------------------------------------
 hgnull strips upstream-registered portal/guest OAuth credentials. For optional

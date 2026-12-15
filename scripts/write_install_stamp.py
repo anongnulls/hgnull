@@ -173,7 +173,7 @@ def build_stamp(
     commit_build = os.environ.get("HGNULL_BUILD_COMMIT")
     _require_commit_tag_pairing(commit_build, os.environ.get("HGNULL_PAYLOAD_TAG"))
     if commit_build:
-        from scripts.releases.commit_build import require_commit
+        from hermes_cli.release_channels import require_commit
 
         require_commit(commit_build)
         if _resolve_commit_from_git() != commit_build or commit not in (None, commit_build):

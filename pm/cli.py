@@ -875,6 +875,9 @@ def _termux_pass(*, check: bool) -> int:
     table = termux_libs.load_table()
     lockfile = _lockfile()
     total = len(termux_libs.pins(table, lockfile))
+    if not total:
+        print("No Termux archive pins configured.")
+        return 0
     stale = termux_libs.retired(table, lockfile, termux_libs.index())
     if not stale:
         print(f"termux pins: {total} rows still served by the pool")

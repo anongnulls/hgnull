@@ -41,7 +41,6 @@ export function ToolsetConfigDrawer({ toolset, profile, onClose, onChanged }: Pr
   const [enabled, setEnabled] = useState(toolset.enabled);
   const [toggling, setToggling] = useState(false);
   const [selecting, setSelecting] = useState<string | null>(null);
-  const [activeProvider, setActiveProvider] = useState<string | null>(null);
   // Per-env-var draft input values, keyed by env var name.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingProvider, setSavingProvider] = useState<string | null>(null);
@@ -66,7 +65,6 @@ export function ToolsetConfigDrawer({ toolset, profile, onClose, onChanged }: Pr
       .getToolsetConfig(toolset.name, profile)
       .then((cfg) => {
         setConfig(cfg);
-        setActiveProvider(cfg.active_provider);
         const seed: Record<string, boolean> = {};
         for (const p of cfg.providers) {
           for (const e of p.env_vars) seed[e.key] = e.is_set;
@@ -142,7 +140,7 @@ export function ToolsetConfigDrawer({ toolset, profile, onClose, onChanged }: Pr
     setSelecting(provider.name);
     try {
       await api.selectToolsetProvider(toolset.name, provider.name, profile);
-      setActiveProvider(provider.name);
+      await loadConfig();
       showToast(`Provider set to ${provider.name}`, "success");
       onChanged();
     } catch (e) {
@@ -169,6 +167,7 @@ export function ToolsetConfigDrawer({ toolset, profile, onClose, onChanged }: Pr
     try {
       const res = await api.saveToolsetEnv(toolset.name, env, profile);
       setIsSet((prev) => ({ ...prev, ...res.is_set }));
+      if (toolset.name === "web") await loadConfig();
       // Clear saved drafts so the inputs reset to the "saved" placeholder.
       setDrafts((prev) => {
         const next = { ...prev };
@@ -281,7 +280,10 @@ export function ToolsetConfigDrawer({ toolset, profile, onClose, onChanged }: Pr
             </p>
           ) : (
             config.providers.map((provider) => {
-              const isActive = provider.name === activeProvider;
+              // Search and extraction can each select a different web provider.
+              const isActive = toolset.name === "web"
+                ? provider.is_active
+                : provider.name === config.active_provider;
               return (
                 <div
                   key={provider.name}

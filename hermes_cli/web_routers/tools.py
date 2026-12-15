@@ -407,21 +407,17 @@ async def get_toolset_config(name: str, profile: Optional[str] = None):
                 "name": name, "has_category": cat is not None, "providers": providers,
                 "active_provider": active_provider}
             if name == "web":
-                # A retired managed selection has no serving provider.
-                try:
-                    from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER
-                    from tools.web_tools import _get_extract_backend, _get_search_backend
+                from tools.web_tools import _ready_web_backend, _selection
 
-                    search_backend = _get_search_backend()
-                    extract_backend = _get_extract_backend()
-                    if search_backend == NOUS_MANAGED_PROVIDER:
-                        search_backend = None
-                    if extract_backend == NOUS_MANAGED_PROVIDER:
-                        extract_backend = None
-                except Exception:
-                    search_backend = extract_backend = None
-                payload["active_search_backend"] = search_backend
-                payload["active_extract_backend"] = extract_backend
+                # A stored pin is not evidence that the route can run. Preserve
+                # it separately for setup, including missing keys and old tiers.
+                for capability in ("search", "extract"):
+                    payload[f"configured_{capability}_backend"] = _selection(capability)
+                    payload[f"active_{capability}_backend"] = _ready_web_backend(capability)
+                active = {payload["active_search_backend"], payload["active_extract_backend"]}
+                for row in providers:
+                    row["is_active"] = bool(row["is_active"] and row.get("web_backend") in active)
+                payload["active_provider"] = next((p["name"] for p in providers if p["is_active"]), None)
                 payload["search_via_nous"] = False
                 payload["extract_via_nous"] = False
         return payload

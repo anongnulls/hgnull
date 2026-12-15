@@ -1,9 +1,7 @@
 """Behavior contracts for pm's bionic target + DebPackage + stage_only.
 
-The lock VALUES are bumped by review; these tests pin the relationships:
-the linux-arm64-bionic rows exist and agree with their suppliers' shapes,
-DebPackage extraction is hardened, and cross-target staging never touches
-this host's installed facts.
+The shipped manifests omit Termux archives. Exercise the supplier and
+cross-target staging contracts with independent synthetic pins instead.
 """
 
 from __future__ import annotations
@@ -17,14 +15,61 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
-def lock():
+def shipped_lock():
     return json.loads((REPO_ROOT / "pm" / "lock.json").read_text(encoding="utf-8"))
 
 
+@pytest.fixture(scope="module")
+def lock(shipped_lock):
+    """Independent supplier filenames, retaining each real desktop version."""
+    from copy import deepcopy
+
+    fixture = deepcopy(shipped_lock)
+    for name, filename in {
+        "python": "p/python/python_3.14.6-1_aarch64.deb",
+        "node": "n/nodejs/nodejs_26.12.1-1_aarch64.deb",
+        "uv": "u/uv/uv_0.12.15_aarch64.deb",
+    }.items():
+        fixture["packages"][name]["artifacts"]["linux-arm64-bionic"] = {
+            "url": "https://packages.termux.dev/apt/termux-main/pool/main/" + filename,
+            "sha256": "a" * 64,
+        }
+    return fixture
+
+
+def test_shipped_manifests_have_no_deb_archives(shipped_lock):
+    from pm import termux_libs
+    from pm.lock import Lockfile
+
+    table = termux_libs.load_table()
+    assert table["libs"] == {}
+    assert table["licenses"] is None
+    assert termux_libs.pins(table, Lockfile(REPO_ROOT / "pm" / "lock.json")) == []
+    assert ".deb" not in json.dumps(shipped_lock["packages"]).lower()
+
+
+@pytest.mark.parametrize("name", ["python", "node", "uv"])
+def test_missing_bionic_pin_never_stages_a_desktop_binary(name, tmp_path, monkeypatch):
+    from pm import paths
+    from pm.install import stage_only
+    from pm.lock import Lockfile
+    from pm.package import InstallError
+
+    path = REPO_ROOT / "pm" / "lock.json"
+    target = "linux-arm64-bionic"
+    lockfile = Lockfile(path)
+    assert lockfile.artifacts(name, "linux-arm64")
+    assert lockfile.artifacts(name, target) == []
+    monkeypatch.setenv("HGNULL_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setattr(paths, "lockfile_path", lambda: path)
+    with pytest.raises(InstallError, match="no artifact for linux-arm64-bionic"):
+        stage_only(name, target)
+
+
 def _assert_pinned_bionic_row(lock, pkg, url_suffix_re):
-    """The bionic rows are DELIBERATE explicit pins: the version axis follows
+    """The fixture uses independent explicit pins: the version axis follows
     main (the desktop artifacts), while the termux/TUR suppliers rotate or
-    lag, so the bionic row pins whatever the supplier actually ships today.
+    lag, so a bionic row can name another release.
     The stage path consumes the row's url+sha256 directly. The contract:
     the row exists, is https, matches the supplier's filename shape, and
     fetch_url AGREES with the pinned row for this target."""
@@ -47,13 +92,15 @@ def _assert_pinned_bionic_row(lock, pkg, url_suffix_re):
 def test_python_bionic_row_matches_supplier(lock):
     """The Python package definition and lock must agree on the termux-main artifact."""
     _assert_pinned_bionic_row(lock, "python", r"/p/python/python_(?P<ver>[0-9.]+(?:-[0-9]+)?)_aarch64\.deb$")
+
 def test_node_bionic_row_matches_supplier(lock):
     """The node bionic row is an explicit pin of the termux-main nodejs .deb;
     the row and Nodejs.fetch_url(bionic arm) must agree."""
     _assert_pinned_bionic_row(lock, "node", r"nodejs_(?P<ver>[0-9.]+)-1_aarch64\.deb$")
-def test_termux_docker_row_pins_digest(lock):
-    row = lock["packages"]["termux-docker"]["artifacts"]["linux-arm64-bionic"]
-    version = lock["packages"]["termux-docker"]["version"]
+
+def test_termux_docker_row_pins_digest(shipped_lock):
+    row = shipped_lock["packages"]["termux-docker"]["artifacts"]["linux-arm64-bionic"]
+    version = shipped_lock["packages"]["termux-docker"]["version"]
     assert version.startswith("sha256:")
     assert len(version) == 7 + 64
     assert row["url"] == f"docker://termux/termux-docker@{version}"
@@ -72,6 +119,8 @@ def test_uv_bionic_row_matches_supplier(lock):
     """The uv bionic row is an explicit pin of the termux-main pool .deb;
     the row and Uv.fetch_url(bionic arm) must agree."""
     _assert_pinned_bionic_row(lock, "uv", r"/u/uv/uv_(?P<ver>[0-9.]+)_aarch64\.deb$")
+
+
 @pytest.mark.parametrize("name,main,on_path", [
     ("python", None, True), ("uv", "bin/uv", False), ("node", "bin/node", True),
 ])

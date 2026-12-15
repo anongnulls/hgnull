@@ -223,6 +223,14 @@ def _args(**over):
     return argparse.Namespace(**base)
 
 
+def test_termux_pass_without_pins_never_requests_the_index(tmp_path, monkeypatch):
+    lockfile = _lockfile(tmp_path, {})
+    monkeypatch.setattr(cli, "_lockfile", lambda: lockfile)
+    monkeypatch.setattr(termux_libs, "load_table", lambda: {"libs": {}, "licenses": None})
+    monkeypatch.setattr(termux_libs, "index", lambda: pytest.fail("unexpected Termux index request"))
+    assert cli._termux_pass(check=True) == 0
+
+
 def test_termux_pass_check_reports_without_writing(capsys, deployment):
     table_path, _ = deployment
     before = table_path.read_bytes()

@@ -29,7 +29,7 @@ _TAG_RE = re.compile(
 
 
 def _match_tag(tag: str) -> re.Match[str]:
-    m = _TAG_RE.match(tag)
+    m = _TAG_RE.fullmatch(tag) if tag.isascii() else None
     if m is None:
         raise ValueError(
             f"malformed release tag {tag!r}: expected v<MAJOR>.<MINOR>.<PATCH> "

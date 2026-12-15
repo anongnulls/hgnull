@@ -338,11 +338,7 @@ def _configure_tool_category(ts_key: str, cat: dict, config: dict, *, force_fres
 
 
 def _web_tier_matches(provider: dict, config: dict) -> bool:
-    """True when a web picker row's tier matches the configured tier (``web.provider_tier.<backend>``).
-    Tiered rows (Exa/Parallel Free vs Paid) share one ``web_backend`` and differ only in ``web_tier``.
-    No ``web_tier`` on the row → matches; configured tier set → must equal the row's tier; unset →
-    "auto": paid when the row's key is present, free otherwise (highlight the row the runtime would
-    actually use)."""
+    """An explicit tier wins. Auto uses the paid row's declared credentials."""
     row_tier = provider.get("web_tier")
     if not row_tier:
         return True
@@ -351,14 +347,12 @@ def _web_tier_matches(provider: dict, config: dict) -> bool:
     configured = str(tiers.get(provider["web_backend"], "") or "").lower().strip()
     if configured in ("free", "paid"):
         return configured == row_tier
-    # Auto: mirror plugins.web.keyless_mcp.use_keyless — key present → paid.
-    try:
-        from agent.web_search_provider import get_provider_env
+    # The plugin schema declares the keys, including for newly added providers.
+    # An empty env_vars list must not count as a configured paid account.
+    from agent.web_search_provider import get_provider_env
 
-        key_var = {"exa": "EXA_API_KEY", "parallel": "PARALLEL_API_KEY"}.get(provider["web_backend"])
-        has_key = bool(get_provider_env(key_var)) if key_var else False
-    except Exception:
-        has_key = False
+    fields = provider.get("env_vars") or []
+    has_key = bool(fields) and all(get_provider_env(field["key"]) for field in fields)
     return row_tier == ("paid" if has_key else "free")
 
 

@@ -54,11 +54,6 @@ def _load_web_config() -> dict:
         return {}
 
 
-def _configured_backend(key: str = "backend") -> str:
-    """Lower-cased, stripped ``web.<key>`` value ("" when unset/null)."""
-    return (_load_web_config().get(key) or "").lower().strip()
-
-
 def _registry_call(func_name: str, default, *args):
     """``agent.web_search_registry.<func_name>(*args)``, or *default* if it raised (registry never fatal)."""
     try:
@@ -448,55 +443,43 @@ def _provider_is_ready(provider) -> bool:
     return bool(ready or _probe(provider, "is_keyless_available", " during readiness check"))
 
 
-# Credential probes that back other tools but serve no registered web backend: ``xai`` is
-# probed via has_xai_credentials() for TTS/media only, so it must not light this gate. A
-# stored ``web.backend: xai`` still counts since _get_backend returns a configured
-# selection as-is and dispatch surfaces the honest "unknown provider" error.
-_WEB_CHECK_SKIP = frozenset({"xai"})
+def _ready_web_backend(capability: str) -> str | None:
+    """Return only the backend that can serve this capability on its selected route.
+
+    A saved but ineligible choice must never inherit readiness from another
+    vendor or the other capability. Resolve unconfigured routes as dispatch does.
+    """
+    backend = _get_search_backend() if capability == "search" else _get_extract_backend()
+    if not backend or backend == NOUS_MANAGED_PROVIDER:
+        return None
+    provider = _registered_web_provider(backend)
+    if provider is not None and not _probe(provider, f"supports_{capability}"):
+        return None
+    if backend in _LEGACY_WEB_BACKENDS:
+        # Discovery may not yet have populated the registry at startup.
+        if capability == "extract" and backend in {"brave-free", "ddgs", "searxng", "xai"}:
+            return None
+        return backend if _is_backend_available(backend) else None
+
+    if provider is None:
+        _ensure_web_plugins_loaded()
+        provider = _registry_call(f"get_active_{capability}_provider", None)
+        if getattr(provider, "name", None) != backend:
+            return None
+    return backend if _provider_is_ready(provider) else None
 
 
 def check_web_api_key() -> bool:
-    """``check_fn`` gate for web_search / web_extract: is any web backend available?
-
-    A plugin-registered provider reporting ``is_available()`` must light the tools up even with no
-    built-in credentials; resolution funnels through :func:`_is_backend_available`.
-
-    See #28651, #31873.
-    """
-    routes = (_selection("search"), _selection("extract"))
-    if NOUS_MANAGED_PROVIDER in routes:
-        return any(_is_backend_available(name) for name in routes if name and name != NOUS_MANAGED_PROVIDER)
-    # Boolean OR over configured + built-ins — probe order is irrelevant here.
-    candidates = ([c for c in (_configured_backend(),) if c]
-                  + [b for b in _LEGACY_WEB_BACKENDS if b not in _WEB_CHECK_SKIP])
-    if any(_is_backend_available(backend) for backend in candidates):
-        return True
-    # Plugin path. Discovery must run first: check_fn fires at tool-registration time, before any dispatch.
-    try:
-        _ensure_web_plugins_loaded()
-        from agent.web_search_registry import get_active_search_provider, get_active_extract_provider
-        for provider in (get_active_search_provider(), get_active_extract_provider()):
-            if provider is not None and getattr(provider, "name", None) in _WEB_CHECK_SKIP:
-                # The registry's single-eligible / legacy walk picked a built-in that _get_backend
-                # never autodetects (the explicit-config case was handled above): the dispatcher
-                # would route to the keyless tier instead, so gate on exactly that.
-                if _keyless_backend() is not None:
-                    return True
-                continue
-            if _provider_is_ready(provider):
-                return True
-        return False
-    except Exception as exc:
-        logger.debug("web provider registry availability check failed: %s", exc)
-        return False
+    """The web toolset is available if either individual tool can run."""
+    return _web_search_ready() or _web_extract_ready()
 
 
 def _web_search_ready() -> bool:
-    return not _managed_web_search() and check_web_api_key()
+    return _ready_web_backend("search") is not None
 
 
 def _web_extract_ready() -> bool:
-    return _selection("extract") != NOUS_MANAGED_PROVIDER and check_web_api_key()
+    return _ready_web_backend("extract") is not None
 
 
 # ─── Registry ─────────────────────────────────────────────────────────────────

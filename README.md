@@ -8,6 +8,13 @@ Before building, [verify the baseline tag and current commit](SECURITY.md#verify
 
 A local-first Python AI agent with a CLI, an Ink terminal UI, a React browser workspace, and a native macOS WKWebView app.
 
+The supported build targets are macOS and Linux. The optional Android
+packaging scripts require a separately prepared Termux payload. This
+checkout omits Android runtime archives and cannot produce that payload
+from the desktop lockfile. The builder lookup falls back to a pinned
+container on a cache miss. Publishing a derived builder requires an
+explicit `--push` and an authenticated Docker client.
+
 ## Quick start (build from source)
 
 Required toolchain on macOS and Linux:

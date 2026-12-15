@@ -35,7 +35,7 @@ from typing import NoReturn
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.releases.versioning import parse_attempt_ref
+import re
 from scripts.termux.deb_version import _TAG_RE as RELEASE_TAG_RE
 
 ARCH = "aarch64"
@@ -229,9 +229,12 @@ def pool_subdir_suite(pool_subdir: str) -> str | None:
     A stable attempt ref (rc.<N>-vX.Y.Z) stages hermes-stable; a canary claim
     (canary.<stamp>-vX.Y.Z, which is its own release tag) stages hermes-canary.
     """
-    if parse_attempt_ref(pool_subdir) is not None:
+    if not isinstance(pool_subdir, str) or not pool_subdir.isascii():
+        return None
+    attempt = re.fullmatch(r"rc\.[1-9][0-9]*-(v[0-9.]+)", pool_subdir)
+    if attempt and RELEASE_TAG_RE.fullmatch(attempt[1]):
         return "hermes-stable"
-    match = RELEASE_TAG_RE.fullmatch(pool_subdir) if isinstance(pool_subdir, str) else None
+    match = RELEASE_TAG_RE.fullmatch(pool_subdir)
     if match is not None and match.group("kind") == "canary" and "\n" not in pool_subdir:
         return "hermes-canary"
     return None

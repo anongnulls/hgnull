@@ -50,3 +50,43 @@ def test_web_capability_picks_require_explicit_direct_choice(client, monkeypatch
     data = put(provider="Firecrawl", capability="extract")
     assert data["active_search_backend"] == data["active_extract_backend"] == "firecrawl"
     assert fc._get_firecrawl_client("extract").kwargs["api_key"] == "fc-own-key"
+
+
+@pytest.mark.parametrize("web,search,extract", [
+    ({"use_gateway": True, "search_backend": "perplexity"}, "perplexity", None),
+    ({"backend": "nous", "extract_backend": "perplexity"}, None, "perplexity"),
+    ({"backend": "perplexity"}, "perplexity", "perplexity"),
+    ({"backend": "perplexity", "provider_tier": {"perplexity": "auto"}}, "perplexity", "perplexity"),
+    ({"backend": "perplexity", "provider_tier": {"perplexity": "paid"}}, "perplexity", "perplexity"),
+    ({"backend": "perplexity", "provider_tier": {"perplexity": "free"}}, None, None),
+    ({"backend": "tavily", "provider_tier": {"tavily": "free"}}, None, None),
+    ({"backend": "keenable"}, None, None),
+    ({"backend": "parallel"}, None, None),
+    ({"backend": "brave-free"}, "brave-free", None),
+    ({"search_backend": "perplexity", "extract_backend": "tavily"}, "perplexity", "tavily"),
+    ({"search_backend": "perplexity", "extract_backend": "tavily",
+      "provider_tier": {"perplexity": "free"}}, None, "tavily"),
+])
+def test_picker_and_tools_use_only_ready_capabilities(client, monkeypatch, tmp_path, web, search, extract):
+    import json
+    from hermes_cli.tools_config import _toolset_has_keys
+    from tools import web_tools as wt
+
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+    (tmp_path / "config.yaml").write_text(json.dumps({"web": web}))
+    (tmp_path / ".env").write_text(
+        "PERPLEXITY_API_KEY=fixture\nTAVILY_API_KEY=fixture\nBRAVE_SEARCH_API_KEY=fixture\n"
+    )
+    data = client.get("/api/tools/toolsets/web/config").json()
+    assert data["active_search_backend"] == search
+    assert data["active_extract_backend"] == extract
+    assert data["configured_search_backend"] == wt._get_search_backend()
+    assert data["configured_extract_backend"] == wt._get_extract_backend()
+    selected = [row for row in data["providers"] if row["is_active"]]
+    assert {row["web_backend"] for row in selected} == {search, extract} - {None}
+    assert data["active_provider"] == (selected[0]["name"] if selected else None)
+    assert all(row["status"] == "ready" for row in selected)
+    assert wt._web_search_ready() == bool(search)
+    assert wt._web_extract_ready() == bool(extract)
+    assert wt.check_web_api_key() == _toolset_has_keys("web") == bool(search or extract)

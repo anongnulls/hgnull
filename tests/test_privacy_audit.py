@@ -257,6 +257,33 @@ class PrivacyAuditTests(unittest.TestCase):
         self.assertIn("font-license-mismatch", rules)
         self.assertIn("banned-tool-pin", rules)
 
+    def test_tool_pins_and_builder_notices(self):
+        digest = "sha256:" + "a" * 64
+        url = "docker://termux/termux-docker@" + digest
+        def check(value):
+            self.put("pm/lock.json", json.dumps({"packages": {"termux-docker": {
+                "version": digest, "artifacts": {"linux-arm64-bionic": {"url": value}},
+            }}}))
+            findings = []
+            audit.audit_license_and_provenance({}, True, findings)
+            return {f.rule for f in findings}
+
+        for value in ("Microsoft.VC.14.51.CRT.Redist.x64.base.vsix", "libgomp1_14.deb",
+                      "another.DEB?example", "another.rpm", "another.VSIX"):
+            with self.subTest(value=value):
+                self.assertIn("banned-tool-pin", check("https://example.invalid/" + value))
+        self.assertIn("builder-notice", check(url))
+        for name in ("NOTICE", "THIRD_PARTY_LICENSES.txt"):
+            self.put(name, "termux/termux-docker\n" + digest + "\n" + "build environment " * 3)
+        self.assertNotIn("builder-notice", check(url))
+        self.assertNotIn("builder-pin", check(url))
+        for value in (url[:-1] + "b", url.replace("termux/", "another/"), url + ":latest"):
+            self.assertIn("builder-pin", check(value))
+        self.put("pm/termux_runtime_libs.json", '{"libs":{"sample":{"url":"https://example.invalid/a.deb"}}}')
+        self.assertIn("banned-tool-pin", check(url))
+        self.put("pm/termux_runtime_libs.json", '{"libs":{},"licenses":null}')
+        self.assertNotIn("banned-tool-pin", check(url))
+
     def test_unscoped_workspaces_must_be_private(self):
         for private in (False, "true", True):
             with self.subTest(private=private):

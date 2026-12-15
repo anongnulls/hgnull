@@ -91,8 +91,16 @@ if [ -n "$COMMIT_MODE" ] || [ -n "$RELEASE_COMMIT" ]; then
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from scripts.releases.commit_build import version_at
-print(version_at(Path(sys.argv[2]), sys.argv[3]))
+import re
+import subprocess
+import tomllib
+from hermes_cli.release_channels import require_commit
+commit = require_commit(sys.argv[3])
+manifest = subprocess.check_output(["git", "-C", sys.argv[2], "show", commit + ":pyproject.toml"])
+version = tomllib.loads(manifest.decode("utf-8"))["project"]["version"]
+if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+    raise SystemExit("Expected a numeric project version")
+print(version)
 PY
         )" || fail "commit version admission failed"
         DEB_VERSION="${PY_VERSION}+commit${COMMIT_MODE:0:12}"

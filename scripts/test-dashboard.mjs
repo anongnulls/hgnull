@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { constants, closeSync, readSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { constants, closeSync, readSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,10 @@ const env = { PATH: process.env.PATH, HOME: root, TMPDIR: root, LANG: 'en_US.UTF
 let server, browser, fd
 let stage = 'starting'
 try {
+  // Test-only profile. The browser rejects every non-dashboard destination.
+  const profile = join(root, 'profile')
+  mkdirSync(profile)
+  writeFileSync(join(profile, '.env'), 'PERPLEXITY_API_KEY=fixture\nTAVILY_API_KEY=fixture\n')
   // The one-use launch URL stays on a private readiness pipe.
   const fifo = join(root, 'ready')
   execFileSync('mkfifo', [fifo])
@@ -21,7 +25,7 @@ try {
   server = spawn('/bin/sh', ['-c',
     'exec .venv/bin/python -I -m hermes_cli.main dashboard --no-open --isolated --port 0 --skip-build --ready-fd 3 3>"$1"',
     '--', fifo], {
-    env: { ...env, HGNULL_HOME: join(root, 'profile'), HGNULL_DESKTOP_APP: '1',
+    env: { ...env, HGNULL_HOME: profile, HGNULL_DESKTOP_APP: '1',
       HGNULL_STRICT_EGRESS: '1', HGNULL_PARENT_PID: String(process.pid) },
     stdio: 'ignore',
   })
@@ -96,7 +100,29 @@ try {
     await checkPalette(name === 'System' ? 'light' : '')
     assert.equal(errors, 0)
   }
-  console.log('Dashboard routes and persisted palettes passed.')
+  for (const [web, expected] of [
+    [{ use_gateway: true, search_backend: 'perplexity' }, ['Perplexity']],
+    [{ search_backend: 'perplexity', extract_backend: 'tavily' }, ['Perplexity', 'Tavily']],
+    [{ backend: 'perplexity', provider_tier: { perplexity: 'free' } }, []],
+    [{ backend: 'nous' }, []],
+  ]) {
+    stage = 'web provider selection'
+    writeFileSync(join(profile, 'config.yaml'), JSON.stringify({ web }))
+    await page.goto(origin + '/skills')
+    await page.getByRole('button', { name: /Toolsets/i }).first().click()
+    const configure = page.getByRole('button', { name: 'Configure', exact: true })
+    const webCard = page.locator('div').filter({ has: page.getByText('web_search', { exact: true }) })
+      .filter({ has: configure }).last()
+    await webCard.getByRole('button', { name: 'Configure', exact: true }).click()
+    const active = []
+    for (const name of ['Perplexity', 'Tavily']) {
+      const row = page.getByText(name, { exact: true }).locator('../..')
+      if ((await row.innerText()).includes('Selected')) active.push(name)
+    }
+    assert.deepEqual(active, expected)
+    assert.equal(errors, 0)
+  }
+  console.log('Dashboard routes, persisted palettes and provider selections passed.')
 } catch {
   // Browser errors may include a URL containing the one-use launch ticket.
   console.error('Dashboard smoke check failed while checking ' + stage)

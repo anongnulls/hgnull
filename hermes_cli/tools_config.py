@@ -441,7 +441,12 @@ def _toolset_has_keys(
             return resolve_vision_provider_client()[1] is not None
         except Exception:
             return False
-    if ts_key in {"web", "image_gen", "video_gen", "tts", "stt", "browser"}:
+    if ts_key == "web":
+        # Setup-only rows with no env vars do not make a blocked route usable.
+        from tools.web_tools import check_web_api_key
+
+        return check_web_api_key()
+    if ts_key in {"image_gen", "video_gen", "tts", "stt", "browser"}:
         if features is None:
             features = get_nous_subscription_features(config, force_fresh=force_fresh)
         feature = features.features.get(ts_key)
