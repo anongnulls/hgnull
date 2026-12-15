@@ -245,18 +245,10 @@ class TestBackendSelection:
     def setup_method(self):
         for key in self._ENV_KEYS:
             os.environ.pop(key, None)
-        self._managed_patchers = [
-            patch("tools.tool_backend_helpers.managed_nous_tools_enabled", return_value=True),
-            patch("tools.managed_tool_gateway.managed_nous_tools_enabled", return_value=True),
-        ]
-        for p in self._managed_patchers:
-            p.start()
 
     def teardown_method(self):
         for key in self._ENV_KEYS:
             os.environ.pop(key, None)
-        for p in self._managed_patchers:
-            p.stop()
 
     # ── Config-based selection (web.backend in config.yaml) ───────────
 
@@ -991,7 +983,7 @@ class TestSiblingProvidersEnvResolution:
             _tavily_request("search", {"query": "q"})
             headers = mock_post.call_args.kwargs["headers"]
             assert headers["Authorization"] == "Bearer tvly-from-dotenv"
-            assert headers["X-Client-Name"] == "hermes-agent"
+            assert "X-Client-Name" not in headers
             assert "X-Tavily-Access-Mode" not in headers
 
 

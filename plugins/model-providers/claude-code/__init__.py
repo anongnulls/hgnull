@@ -107,10 +107,7 @@ def _auth(action: str, args: Any) -> bool:
     layout = resolve_provider_home("claude")
     env = build_isolated_harness_env(
         "claude",
-        extra_env={
-            "CLAUDE_CONFIG_DIR": str(layout.root),
-            **_CLAUDE_ENV_DEFAULTS,
-        },
+        extra_env=_CLAUDE_ENV_DEFAULTS,
         preserve_macos_user=True,
     )
     if sys.platform == "darwin" and not ensure_isolated_macos_keychain(

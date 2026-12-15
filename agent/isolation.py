@@ -262,6 +262,11 @@ def build_isolated_harness_env(
         for key, value in extra_env.items():
             if value is not None:
                 env[str(key)] = str(value)
+    if driver == "claude":
+        # Claude keys its file-keychain service by the exact config path.
+        # Canonicalize only after the raw paths pass directory and keychain
+        # validation so a link cannot bypass those checks.
+        env["CLAUDE_CONFIG_DIR"] = str(layout.root.resolve(strict=True))
     return env
 
 

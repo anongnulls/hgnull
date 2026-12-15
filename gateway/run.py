@@ -985,8 +985,9 @@ def _warm_turn_machinery_sync() -> int:
     try:
         # Same route/credential/profile rules as the turn itself; primes the process-local catalog
         # caches (codex OAuth, OpenRouter) so AIAgent construction on the first turn is a cache hit.
-        ctx = _resolve_gateway_model_context()
-        logger.info("Model context warmed: %s -> %d tokens (%s)", ctx.model, ctx.context_length, ctx.context_source)
+        if model := _resolve_gateway_model():
+            ctx = _resolve_gateway_model_context(model)
+            logger.info("Model context warmed: %s -> %d tokens (%s)", ctx.model, ctx.context_length, ctx.context_source)
     except Exception:
         logger.debug("model-context warm-up failed (non-fatal)", exc_info=True)
     return len(tool_defs)

@@ -34,3 +34,14 @@ export function classifyLine(line: string): LogLevel {
   if (/\bDEBUG\b/.test(upper)) return "debug";
   return "info";
 }
+
+// Only the structured logger prefix is presentation metadata. Preserve
+// user content, unstructured text and the full raw entry for diagnostics.
+export function displayLogLine(line: string): string {
+  const match = LEVEL_TOKEN_RE.exec(line);
+  if (!match) return line;
+  return match[0] + line.slice(match[0].length).replace(
+    /^(\s+)hermes_cli(?=(?:\.[a-zA-Z_0-9]+)*:)/,
+    "$1cli",
+  );
+}

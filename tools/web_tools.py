@@ -218,8 +218,7 @@ _BUILTIN_AVAILABILITY = {
     "parallel": lambda: _has_env("PARALLEL_API_KEY"),
     "keenable": lambda: _has_env("KEENABLE_API_KEY"),
     "firecrawl": lambda: check_firecrawl_api_key(),
-    "tavily": lambda: _has_env("TAVILY_API_KEY")
-    or any(_configured_backend(k) == "tavily" for k in ("backend", "search_backend", "extract_backend")),
+    "tavily": lambda: _has_env("TAVILY_API_KEY"),
     "perplexity": lambda: _has_env("PERPLEXITY_API_KEY") or _managed_web_search(),
     "searxng": lambda: _has_env("SEARXNG_URL"),
     "brave-free": lambda: _has_env("BRAVE_SEARCH_API_KEY"),

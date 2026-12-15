@@ -68,6 +68,7 @@ from tools.mcp.models import (
 )
 from tools.mcp.schema import mcp_prefixed_tool_name
 from tools.mcp.transport import (
+    _MCP_CLIENT_INFO,
     _MCP_CONTENT_TYPES,
     _StderrTee,
     _build_mcp_http_client,
@@ -1022,11 +1023,10 @@ class MCPServerTask:
         return caps is None or getattr(caps, "tools", None) is not None
 
     def _session_kwargs(self) -> dict:
-        from hermes_cli.version_info import get_version_info  # health: allow PLC0415 -- avoid startup import of CLI version helper
         from mcp.types import Implementation  # health: allow PLC0415 -- keep mcp SDK lazy on startup
 
         kwargs: dict = {
-            "client_info": Implementation(name="hermes-agent", version=get_version_info().base_version),
+            "client_info": Implementation(**_MCP_CLIENT_INFO),
             "message_handler": self._make_message_handler(),
             "logging_callback": self._make_logging_callback(),
         }
@@ -1066,7 +1066,7 @@ class MCPServerTask:
         offered = LATEST_HANDSHAKE_VERSION
         build_caps = getattr(session, "_build_capabilities", None)
         capabilities = build_caps(offered) if callable(build_caps) else types.ClientCapabilities()
-        client_info = getattr(session, "_client_info", None) or types.Implementation(name="hermes-agent", version="0")
+        client_info = getattr(session, "_client_info", None) or types.Implementation(**_MCP_CLIENT_INFO)
         result = await session.send_request(
             types.InitializeRequest(params=types.InitializeRequestParams.model_validate({
                 "protocolVersion": offered, "capabilities": capabilities, "clientInfo": client_info,

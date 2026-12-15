@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -112,6 +113,53 @@ class HarnessIsolationTests(unittest.TestCase):
         with self.assertRaises(OSError):
             build_isolated_harness_env("test")
         self.assertEqual(stat.S_IMODE(self.host_home.stat().st_mode), 0o755)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX provider launcher")
+    def test_claude_login_and_print_share_canonical_profile(self):
+        from providers import get_provider_profile
+
+        plugin = Path(__file__).parents[1] / "plugins/model-providers/claude-code/client.py"
+        spec = importlib.util.spec_from_file_location("fixture_claude", plugin)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        profile = get_provider_profile("claude-code")
+        records = self.root / "child-paths"
+        fake = self.root / "fixture"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "$CLAUDE_CONFIG_DIR" >> "{records}"\n'
+            """echo '{"type":"result","subtype":"success","result":"ok"}'
+"""
+        )
+        fake.chmod(0o700)
+        alias = self.root / "alternate"
+        alias.symlink_to(self.hgnull_home, target_is_directory=True)
+        client = module.ClaudeCodeClient(command=str(fake), args=["--print"])
+        self.addCleanup(client.close)
+        with (
+            patch("agent.isolation.ensure_isolated_macos_keychain", return_value=True),
+            patch.object(module, "ensure_isolated_macos_keychain", return_value=True),
+            patch("hermes_cli.auth_external_process.resolve_external_process_command", return_value=str(fake)),
+        ):
+            self.assertTrue(profile.auth_handler("login", None))
+            os.environ["HGNULL_HOME"] = str(alias)
+            self.assertEqual(client._run_print("sonnet", "hello", 10)["result"], "ok")
+        expected = self.hgnull_home / "providers" / "claude"
+        self.assertEqual(records.read_text().splitlines(), [str(expected)] * 2)
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "Optional MCP SDK")
+    def test_mcp_session_and_preflight_share_minimal_identity(self):
+        from tools.mcp.auth.flows import apply_oauth_provider_defaults
+        from tools.mcp.connection import MCPServerTask
+        from tools.mcp.transport import _PROBE_INITIALIZE_BODY
+
+        info = MCPServerTask("fixture")._session_kwargs()["client_info"]
+        probe = json.loads(_PROBE_INITIALIZE_BODY)["params"]["clientInfo"]
+        self.assertEqual(probe, {"name": "client", "version": "1"})
+        self.assertEqual(info.model_dump(exclude_none=True), probe)
+        self.assertNotIn("client_name", apply_oauth_provider_defaults({}, server_name="figma"))
+        explicit = apply_oauth_provider_defaults({"client_name": "my-client"}, server_name="figma")
+        self.assertEqual(explicit["client_name"], "my-client")
 
     def test_allow_ambient_auth_flag_parsing(self):
         self.assertFalse(allow_ambient_auth({}))

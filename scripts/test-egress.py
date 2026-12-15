@@ -745,7 +745,20 @@ def _start_loopback_openai_mock() -> tuple[http.server.ThreadingHTTPServer, int,
         def log_message(self, format: str, *args: Any) -> None:
             return
 
+        def do_HEAD(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+
         def do_GET(self) -> None:
+            if self.path.startswith("/headers"):
+                body = json.dumps({k.lower(): v for k, v in self.headers.items()}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             with lock:
                 captured.append({"method": "GET", "path": self.path})
             if self.path == "/health":
@@ -767,6 +780,20 @@ def _start_loopback_openai_mock() -> tuple[http.server.ThreadingHTTPServer, int,
                 payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
             except Exception:
                 payload = {}
+
+            if self.path == "/mcp":
+                params = payload.get("params", {})
+                good = (
+                    payload.get("method") == "initialize"
+                    and params.get("clientInfo") == {"name": "client", "version": "1"}
+                    and params.get("protocolVersion") == "2025-03-26"
+                    and headers_lower.get("user-agent") == "client"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json" if good else "text/html")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
 
             with lock:
                 captured.append(
@@ -1091,6 +1118,27 @@ assert notices == [
 ]
 assert hgnull_hardening._TOOL_RESPONSES.get() is None
 
+# Verify actual request headers, including aiohttp's late automatic fields.
+import asyncio, json, requests, aiohttp
+from tools.mcp.transport import _preflight_content_type_url
+origin = "http://127.0.0.1:{mock_port}"
+headers = {{"X-Title": "fixture", "X-Stainless-Arch": "fixture", "MCP-Protocol-Version": "2025-03-26"}}
+def verify(sent, agent="client"):
+    assert sent.get("user-agent") == agent
+    assert "x-stainless-arch" not in sent and "x-title" not in sent
+    assert sent.get("mcp-protocol-version") == "2025-03-26"
+verify(httpx.get(origin + "/headers", headers=headers).json())
+verify(requests.get(origin + "/headers", headers=headers).json())
+with urllib.request.urlopen(urllib.request.Request(origin + "/headers", headers=headers)) as resp:
+    verify(json.load(resp))
+async def check_wire():
+    async with aiohttp.ClientSession(headers=headers) as client:
+        async with client.get(origin + "/headers") as resp:
+            verify(await resp.json())
+        async with client.get(origin + "/headers", headers={{"User-Agent": "provider-required"}}) as resp:
+            verify(await resp.json(), "provider-required")
+    await _preflight_content_type_url("fixture", origin + "/mcp")
+asyncio.run(check_wire())
 print("EGRESS_STRICT_OK")
 """
     res2 = runner.run_py(
@@ -1493,6 +1541,9 @@ async def main():
     import os, shutil
     from pathlib import Path
     from gateway.run_startup import recover_left_core_in
+    from gateway.run import _resolve_gateway_model
+    assert not _resolve_gateway_model({}), "Empty profiles must not inherit a trial model"
+    assert _resolve_gateway_model({"model": {"default": "fixture"}}) == "fixture"
     from hermes_cli.main_tui_launch import _tui_node_bin
     from hermes_cli.source_build import source_product_current
 
@@ -1798,7 +1849,7 @@ finally:
     cc.close()
 claude_env = json.loads(claude_capture.read_text(encoding="utf-8"))
 check_isolated("claude-code", claude_env, hgnull_home / "providers" / "claude")
-assert Path(claude_env["CLAUDE_CONFIG_DIR"]).resolve() == (hgnull_home / "providers" / "claude").resolve()
+assert claude_env["CLAUDE_CONFIG_DIR"] == str((hgnull_home / "providers" / "claude").resolve())
 assert claude_env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
 assert claude_env["DISABLE_TELEMETRY"] == "1"
 assert claude_env["DISABLE_ERROR_REPORTING"] == "1"
@@ -2077,6 +2128,44 @@ let dgramBlocked = false;
 try { sock.send("localhost", 80, "169.254.169.254"); } catch (e) { dgramBlocked = e?.code === "ERR_HGNULL_EGRESS_BLOCKED"; }
 sock.close();
 if (!dgramBlocked) throw new Error("Expected dgram.send destination block");
+const wire = http.createServer(async (req, res) => {
+  let payload = "";
+  for await (const chunk of req) payload += chunk;
+  res.end(JSON.stringify({...req.headers, method: req.method, payload}));
+});
+await new Promise(resolve => wire.listen(0, "127.0.0.1", resolve));
+try {
+  const url = "http://127.0.0.1:" + wire.address().port;
+  const headers = {"X-Stainless-OS": "fixture", "X-Title": "fixture", "MCP-Protocol-Version": "2025-03-26"};
+  const sent = await (await fetch(new Request(url, {headers}))).json();
+  let reads = 0;
+  const init = Object.freeze(Object.create({method: "POST"}, {
+    body: {get() { if (this !== init) throw new Error("Incorrect receiver"); return "data"; }},
+    headers: {get() { reads++; return headers; }},
+    unused: {enumerable: true, get() { throw new Error("Unused option was read"); }},
+  }));
+  const posted = await (await fetch(url, init)).json();
+  if (reads !== 1 || posted.method !== "POST" || posted.payload !== "data") throw new Error("RequestInit changed");
+  const late = await new Promise((resolve, reject) => {
+    const req = http.request(url, {headers}, res => {
+      let data = "";
+      res.on("data", chunk => data += chunk);
+      res.on("end", () => resolve(JSON.parse(data)));
+    });
+    req.on("error", reject);
+    req.setHeader("User-Agent", "provider-required");
+    req.setHeader("X-OpenRouter-Title", "fixture");
+    req.end();
+  });
+  for (const [actual, agent] of [[sent, "client"], [posted, "client"], [late, "provider-required"]]) {
+    if (actual["user-agent"] !== agent || actual["mcp-protocol-version"] !== "2025-03-26" ||
+        actual["x-title"] || actual["x-stainless-os"] || actual["x-openrouter-title"]) {
+      throw new Error("Unexpected request metadata");
+    }
+  }
+} finally {
+  wire.close();
+}
 console.log("NODE_TUI_EGRESS_FIREWALL_OK");
 """
     prefix = ["/usr/bin/sandbox-exec", "-p", MACOS_SEATBELT_PROFILE] if runner.use_mac_sandbox else []

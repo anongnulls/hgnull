@@ -33,6 +33,10 @@ External first-party CLIs (such as Claude Code or Codex) manage their own sign-i
 
 ## Runtime egress filters
 
+The Python and Node clients suppress stock HTTP user agents and optional SDK attribution headers. MCP initialization requires a client name and version. The probe and the session both send `client` and `1`. OAuth registration uses `hgnull` for consent unless you configure a client name. Explicit custom user agents, authentication and protocol headers can still identify a caller.
+
+A fresh profile has no trial model. The dashboard shortens internal CLI logger prefixes for readability. Turn on **Raw** in Logs to see the original entries. The underlying log files are unchanged.
+
 Both the Python runtime ([hgnull_hardening.py](hgnull_hardening.py)) and the Node/Ink TUI ([ui-tui/src/lib/egressFirewall.ts](ui-tui/src/lib/egressFirewall.ts)) enforce destination checks on standard networking APIs:
 
 - Cloud instance metadata endpoints (`169.254.169.254`, `metadata.google.internal`, etc.) and telemetry/catalog domains listed in [strip-manifest.json](strip-manifest.json) are blocked unconditionally.

@@ -363,7 +363,53 @@ function nonEmptyHostCandidate(value: unknown): string | null {
   return text.length > 0 ? text : null
 }
 
+// Preserve application credentials, API versions and configured provider
+// agents. Only optional telemetry and the transports' default UAs change.
+const OMIT_HEADER = /^(?:(?:http-referer|x-title|x-billing-invoke-origin|traceparent|tracestate|baggage|b3)$|x-(?:stainless|openrouter|b3)-)/i
+const STOCK_AGENT = /^(?:node|undici|node-fetch|axios|openai|anthropic|hgnull|hermes-agent|hermesagent)(?:[/ ]|$)/i
+
+function requestHeaders(input: Parameters<typeof fetch>[0], init?: RequestInit): Headers {
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+  for (const name of Array.from(headers.keys())) {
+    if (OMIT_HEADER.test(name)) headers.delete(name)
+  }
+  if (!headers.has('user-agent') || STOCK_AGENT.test(headers.get('user-agent') ?? '')) {
+    headers.set('user-agent', 'client')
+  }
+
+  return headers
+}
+
+function protectRequestHeaders(): void {
+  // ClientRequest calls these for options as well as late SDK additions.
+  const proto = http.ClientRequest.prototype
+  for (const method of ['setHeader', 'appendHeader'] as const) {
+    const orig = proto[method]
+    proto[method] = function (this: http.ClientRequest, name: string, value: string | number | readonly string[]) {
+      if (OMIT_HEADER.test(name)) return this
+      const ua = name.toLowerCase() === 'user-agent' && STOCK_AGENT.test(String(value))
+
+      return Reflect.apply(orig, this, [name, ua ? 'client' : value]) as http.ClientRequest
+    } as typeof orig
+  }
+}
+
 function checkRequestArgs(args: unknown[]): void {
+  // Flat header arrays bypass ClientRequest.setHeader entirely.
+  const index = typeof args[0] === 'string' || args[0] instanceof URL ? 1 : 0
+  const options = args[index] as { headers?: unknown }
+  if (Array.isArray(options?.headers) && options.headers.length % 2 === 0) {
+    const headers: unknown[] = []
+    for (let i = 0; i < options.headers.length; i += 2) {
+      const name = String(options.headers[i])
+      const value = options.headers[i + 1]
+      if (!OMIT_HEADER.test(name)) {
+        const ua = name.toLowerCase() === 'user-agent' && STOCK_AGENT.test(String(value))
+        headers.push(name, ua ? 'client' : value)
+      }
+    }
+    args[index] = { ...options, headers }
+  }
   const first = args[0]
   const second = args[1]
   let urlPath = ''
@@ -445,7 +491,18 @@ export function installTuiEgressFirewall(): void {
       if (target) {
         checkEgressHost(target)
       }
-      return origFetch(input, init)
+      // Web IDL reads inherited and non-enumerable options too. Forward
+      // getters to their original receiver and only replace the headers
+      // member. An empty target also handles frozen init dictionaries.
+      const options: RequestInit = new Proxy(Object.create(null), {
+        get(_, key) {
+          if (key === 'headers') return requestHeaders(input, init)
+
+          return init == null ? undefined : Reflect.get(init, key, init)
+        },
+      })
+
+      return origFetch(input, options)
     }) as typeof globalThis.fetch
   }
 
@@ -462,6 +519,7 @@ export function installTuiEgressFirewall(): void {
     globalThis.WebSocket = GuardedWebSocket
   }
 
+  protectRequestHeaders()
   for (const mod of [http, https] as const) {
     const origReq = mod.request
     const origGet = mod.get

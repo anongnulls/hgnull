@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyLine } from "./log-classify";
+import { classifyLine, displayLogLine } from "./log-classify";
 
 const TS = "2026-07-26 13:07:45,228";
 
@@ -46,5 +46,15 @@ describe("classifyLine", () => {
     expect(classifyLine("errors=0 all good")).toBe("info");
     expect(classifyLine("wrote to errors.log")).toBe("info");
     expect(classifyLine("just a plain line")).toBe("info");
+  });
+});
+
+describe("displayLogLine", () => {
+  it("only shortens a structured CLI logger prefix", () => {
+    const text = "hermes_cli.plugins: custom text";
+    expect(displayLogLine(text)).toBe(text);
+    expect(displayLogLine(`${TS} INFO hermes_cli.plugins: ${text}`)).toBe(
+      `${TS} INFO cli.plugins: ${text}`,
+    );
   });
 });

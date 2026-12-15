@@ -76,6 +76,14 @@ try {
       await checkPalette(colorScheme)
       await page.locator('main').first().waitFor()
       await page.waitForTimeout(500)
+      if (path === 'logs') {
+        const content = page.locator('main').first()
+        await page.locator('#logs-raw').waitFor()
+        assert.doesNotMatch(await content.innerText(), /\bhermes_cli\.|nous\/welcome/)
+        await page.locator('#logs-raw').click()
+        await page.getByText(/hermes_cli\./).first().waitFor()
+        await page.locator('#logs-raw').click()
+      }
       assert.equal(errors, 0)
     }
   }

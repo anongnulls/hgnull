@@ -155,7 +155,8 @@ def own_trial_active(profile_only: bool = False) -> bool:
 
 
 def trial_model() -> str:
-    return GUEST_MODEL
+    """A disabled trial never supplies a fallback model to other routes."""
+    return ""
 
 
 def has_free_tier_account() -> bool:

@@ -52,9 +52,13 @@ _store = get_runtime_store()
 
 _MCP_CONTENT_TYPES = ("application/json", "text/event-stream")
 
-_PROBE_INITIALIZE_BODY = (
-    '{"jsonrpc":"2.0","id":"_probe","method":"initialize","params":{"protocolVersion":"2025-03-26",'
-    '"capabilities":{},"clientInfo":{"name":"hermes-probe","version":"0.1"}}}')
+# MCP requires a client name and version. Keep both independent of the
+# installation, build, and the particular transport used for the handshake.
+_MCP_CLIENT_INFO = {"name": "client", "version": "1"}
+_PROBE_INITIALIZE_BODY = json.dumps({
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO},
+}, separators=(",", ":"))
 
 
 def _content_type_base(resp) -> str:
