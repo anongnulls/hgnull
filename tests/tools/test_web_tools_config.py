@@ -35,15 +35,8 @@ class TestFirecrawlClientConfig:
             "TOOL_GATEWAY_USER_TOKEN",
         ):
             os.environ.pop(key, None)
-        # Enable managed tools by default for these tests — patch both the
-        # tool_backend_helpers definition and the managed_tool_gateway import so the
-        # full firecrawl client init path sees True.
-        self._managed_patchers = [
-            patch("tools.tool_backend_helpers.managed_nous_tools_enabled", return_value=True),
-            patch("tools.managed_tool_gateway.managed_nous_tools_enabled", return_value=True),
-        ]
-        for p in self._managed_patchers:
-            p.start()
+        # The gateway stub never exposes credentials. Direct SDK tests
+        # deliberately opt in only where a shell key is their input.
 
     def teardown_method(self):
         """Reset client after each test."""
@@ -59,8 +52,7 @@ class TestFirecrawlClientConfig:
             "TOOL_GATEWAY_USER_TOKEN",
         ):
             os.environ.pop(key, None)
-        for p in self._managed_patchers:
-            p.stop()
+
 
     # ── Configuration matrix ─────────────────────────────────────────
 
@@ -72,19 +64,26 @@ class TestFirecrawlClientConfig:
                 with pytest.raises(ValueError, match="FIRECRAWL_API_KEY"):
                     _get_firecrawl_client()
 
-    def test_tool_gateway_domain_builds_firecrawl_gateway_origin(self):
-        """Shared gateway domain should derive the Firecrawl vendor hostname."""
-        with patch.dict(os.environ, {"TOOL_GATEWAY_DOMAIN": "nousresearch.com"}):
-            with patch("tools.managed_tool_gateway.read_nous_access_token", return_value="nous-token"):
-                with patch("plugins.web.firecrawl.provider.Firecrawl") as mock_fc:
-                    from plugins.web.firecrawl.provider import _get_firecrawl_client
-                    result = _get_firecrawl_client()
-                    mock_fc.assert_called_once_with(
-                        api_key="nous-token",
-                        api_url="https://firecrawl-gateway.nousresearch.com",
-                    )
-                    assert result is mock_fc.return_value
+    def test_legacy_gateway_does_not_send_requests_or_spend_direct_key(self):
+        from plugins.web.firecrawl.provider import _get_firecrawl_client
+        from tools import managed_tool_gateway as gateway
 
+        with (
+            patch.dict(os.environ, {"TOOL_GATEWAY_DOMAIN": "example.invalid",
+                                    "HGNULL_ALLOW_AMBIENT_AUTH": "1", "FIRECRAWL_API_KEY": "fixture"}),
+            patch("tools.tool_backend_helpers.read_web_capability_selection", return_value="nous"),
+            patch("plugins.web.firecrawl.provider.Firecrawl") as sdk,
+            patch("httpx.post") as post,
+        ):
+            reader = MagicMock(return_value="fixture")
+            assert not gateway.build_vendor_gateway_url("firecrawl")
+            assert gateway.resolve_managed_tool_gateway("firecrawl", token_reader=reader) is None
+            assert gateway.resolve_free_search_gateway(token_reader=reader) is None
+            with pytest.raises(ValueError, match="gateway is disabled"):
+                _get_firecrawl_client("search")
+            reader.assert_not_called()
+            sdk.assert_not_called()
+            post.assert_not_called()
 
     # ── Singleton caching ────────────────────────────────────────────
 
@@ -92,7 +91,7 @@ class TestFirecrawlClientConfig:
     def test_constructor_failure_allows_retry(self):
         """If Firecrawl() raises, next call should retry (not return None)."""
         import tools.web_tools
-        with patch.dict(os.environ, {"FIRECRAWL_API_KEY": "fc-test"}):
+        with patch.dict(os.environ, {"FIRECRAWL_API_KEY": "fc-test", "HGNULL_ALLOW_AMBIENT_AUTH": "1"}):
             with patch("plugins.web.firecrawl.provider.Firecrawl") as mock_fc:
                 mock_fc.side_effect = [RuntimeError("init failed"), MagicMock()]
                 from plugins.web.firecrawl.provider import _get_firecrawl_client
@@ -104,6 +103,33 @@ class TestFirecrawlClientConfig:
                 assert tools.web_tools._firecrawl_client is None
                 result = _get_firecrawl_client()
                 assert result is not None
+                mock_fc.assert_called_with(api_key="fc-test", api_url="https://api.firecrawl.dev")
+                assert _get_firecrawl_client() is result
+                assert mock_fc.call_count == 2
+
+    def test_client_cache_partitions_profiles_and_invalidates_changed_credentials(self, tmp_path):
+        from agent.secret_scope import reset_secret_scope, set_secret_scope
+        from plugins.web.firecrawl.provider import _get_firecrawl_client
+        from tools import web_tools
+
+        def client(profile, value):
+            token = set_secret_scope({"FIRECRAWL_API_KEY": value}, profile_home=str(tmp_path / profile))
+            try:
+                result = _get_firecrawl_client()
+                tag, cached = web_tools._firecrawl_client
+                assert cached is result
+                assert isinstance(tag, bytes) and value.encode() not in tag
+                return result
+            finally:
+                reset_secret_scope(token)
+
+        with patch("plugins.web.firecrawl.provider.Firecrawl", side_effect=lambda **_: object()) as sdk:
+            first = client("one", "fixture-a")
+            assert client("one", "fixture-a") is first
+            second = client("two", "fixture-a")
+            assert second is not first
+            assert client("two", "fixture-b") is not second
+            assert sdk.call_count == 3
 
     # ── Edge cases ───────────────────────────────────────────────────
 
@@ -116,19 +142,23 @@ class TestFirecrawlClientConfig:
                     with pytest.raises(ValueError):
                         _get_firecrawl_client()
 
-    def test_explicit_firecrawl_config_without_creds_uses_keyless_client(self):
-        """Explicit Firecrawl config should build the keyless cloud client."""
-        from plugins.web.firecrawl import provider as firecrawl_provider
+    @pytest.mark.parametrize("endpoint", ["", "https://api.firecrawl.dev", "https://api.firecrawl.dev./"])
+    def test_explicit_firecrawl_config_requires_key_or_self_hosted_url(self, endpoint):
+        from plugins.web.firecrawl import provider
 
-        with patch("tools.web_tools._load_web_config", return_value={"backend": "firecrawl"}):
-            with patch("tools.managed_tool_gateway.read_nous_access_token", return_value=None):
-                with patch("plugins.web.firecrawl.provider.Firecrawl", side_effect=AssertionError("SDK path should not run")):
-                    from plugins.web.firecrawl.provider import _get_firecrawl_client
-
-                    result = _get_firecrawl_client()
-
-        assert isinstance(result, firecrawl_provider._KeylessFirecrawlClient)
-        assert result.api_url == "https://api.firecrawl.dev"
+        with (
+            patch("tools.tool_backend_helpers.read_web_capability_selection", return_value="firecrawl"),
+            patch("hermes_cli.config.get_env_value", side_effect={"FIRECRAWL_API_URL": endpoint}.get),
+            patch.object(provider, "Firecrawl") as sdk,
+            patch("httpx.post") as post,
+        ):
+            assert not provider.check_firecrawl_api_key()
+            with pytest.raises(ValueError, match="FIRECRAWL_API_KEY"):
+                provider.FirecrawlWebSearchProvider().search("fixture")
+            with pytest.raises(ValueError, match="FIRECRAWL_API_URL"):
+                provider._KeylessFirecrawlClient(endpoint)
+            sdk.assert_not_called()
+            post.assert_not_called()
 
     def test_keyless_firecrawl_search_omits_authorization_header(self, monkeypatch):
         """Keyless Firecrawl search must not send a bearer header."""
@@ -152,11 +182,11 @@ class TestFirecrawlClientConfig:
 
         monkeypatch.setattr(firecrawl_provider.httpx, "post", _fake_post)
 
-        client = firecrawl_provider._KeylessFirecrawlClient()
+        client = firecrawl_provider._KeylessFirecrawlClient("http://127.0.0.1:8123")
         result = client.search(query="firecrawl", limit=1)
 
         assert result["success"] is True
-        assert captured["url"] == "https://api.firecrawl.dev/v2/search"
+        assert captured["url"] == "http://127.0.0.1:8123/v2/search"
         assert captured["json"] == {"query": "firecrawl", "limit": 1}
         assert captured["headers"] == {"Content-Type": "application/json"}
         assert "Authorization" not in captured["headers"]
@@ -183,11 +213,11 @@ class TestFirecrawlClientConfig:
 
         monkeypatch.setattr(firecrawl_provider.httpx, "post", _fake_post)
 
-        client = firecrawl_provider._KeylessFirecrawlClient()
+        client = firecrawl_provider._KeylessFirecrawlClient("http://127.0.0.1:8123")
         result = client.scrape(url="https://example.com", formats=["markdown"])
 
         assert result["success"] is True
-        assert captured["url"] == "https://api.firecrawl.dev/v2/scrape"
+        assert captured["url"] == "http://127.0.0.1:8123/v2/scrape"
         assert captured["json"] == {"url": "https://example.com", "formats": ["markdown"]}
         assert captured["headers"] == {"Content-Type": "application/json"}
         assert "Authorization" not in captured["headers"]
@@ -212,7 +242,8 @@ class TestFirecrawlClientConfig:
             return _Response()
 
         monkeypatch.setattr(firecrawl_provider.httpx, "post", _fake_post)
-        monkeypatch.setattr(firecrawl_provider, "_get_firecrawl_client", firecrawl_provider._KeylessFirecrawlClient)
+        monkeypatch.setattr("hermes_cli.config.get_env_value", {"FIRECRAWL_API_URL": "http://127.0.0.1:8123"}.get)
+        assert firecrawl_provider.check_firecrawl_api_key()
         monkeypatch.setattr(firecrawl_provider, "check_website_access", lambda url: None)
 
         entry = asyncio.run(firecrawl_provider._scrape_one("https://example.com", ["markdown"], None))
@@ -445,7 +476,7 @@ class TestParallelClientConfig:
 
     def test_creates_client_with_key(self):
         """PARALLEL_API_KEY set → creates Parallel client."""
-        with patch.dict(os.environ, {"PARALLEL_API_KEY": "test-key"}):
+        with patch.dict(os.environ, {"PARALLEL_API_KEY": "test-key", "HGNULL_ALLOW_AMBIENT_AUTH": "1"}):
             from plugins.web.parallel.provider import _get_sync_client as _get_parallel_client
             from parallel import Parallel
             client = _get_parallel_client()
@@ -460,7 +491,7 @@ class TestParallelClientConfig:
 
     def test_singleton_returns_same_instance(self):
         """Second call returns cached client."""
-        with patch.dict(os.environ, {"PARALLEL_API_KEY": "test-key"}):
+        with patch.dict(os.environ, {"PARALLEL_API_KEY": "test-key", "HGNULL_ALLOW_AMBIENT_AUTH": "1"}):
             from plugins.web.parallel.provider import _get_sync_client as _get_parallel_client
             client1 = _get_parallel_client()
             client2 = _get_parallel_client()
@@ -542,11 +573,14 @@ class TestExaClientConfig:
         assert "EXA_API_KEY" in sent_with("nokey") and "key-launch" not in sent_with("nokey")
         assert sent_with("a") == "key-a"
 
-    def test_single_profile_process_env_still_serves_the_key(self, monkeypatch):
-        """Control: no profile scope bound (plain CLI / systemd-injected env) keeps reading os.environ."""
+    def test_single_profile_process_env_requires_opt_in(self, monkeypatch):
+        """An injected shell credential is usable only with explicit opt-in."""
         from plugins.web.exa.provider import ExaWebSearchProvider
         monkeypatch.setenv("EXA_API_KEY", "key-env")
         monkeypatch.setattr("plugins.web.keyless_mcp.keyless_enabled", lambda: False)
+        monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+        assert "EXA_API_KEY" in ExaWebSearchProvider().search("q")["error"]
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         result = ExaWebSearchProvider().search("q")
         assert result["success"], result
         assert result["data"]["web"][0]["description"] == "key-env"
@@ -640,8 +674,7 @@ class TestCheckWebApiKey:
         for key in self._ENV_KEYS:
             os.environ.pop(key, None)
         self._managed_patchers = [
-            patch("tools.tool_backend_helpers.managed_nous_tools_enabled", return_value=True),
-            patch("tools.managed_tool_gateway.managed_nous_tools_enabled", return_value=True),
+            patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1"}),
             # ddgs availability is package-presence driven and the plugin
             # registry can hold an available ddgs provider. Neutralize both
             # fallback surfaces so this class only exercises env-key/gateway
@@ -661,7 +694,7 @@ class TestCheckWebApiKey:
             p.stop()
 
     def test_parallel_key_only(self):
-        with patch.dict(os.environ, {"PARALLEL_API_KEY": "test-key"}):
+        with patch.dict(os.environ, {"PARALLEL_API_KEY": "test-key", "HGNULL_ALLOW_AMBIENT_AUTH": "1"}):
             from tools.web_tools import check_web_api_key
             assert check_web_api_key() is True
 
@@ -711,12 +744,14 @@ class TestCheckWebApiKey:
             assert names == {"web_search", "web_extract"}
 
 
-    def test_configured_firecrawl_backend_accepts_managed_gateway(self):
-        with patch("tools.web_tools._load_web_config", return_value={"backend": "firecrawl"}):
-            with patch("tools.managed_tool_gateway.peek_nous_access_token", return_value="nous-token"):
-                with patch.dict(os.environ, {"FIRECRAWL_GATEWAY_URL": "http://127.0.0.1:3002"}, clear=False):
-                    from tools.web_tools import check_web_api_key
-                    assert check_web_api_key() is True
+    def test_configured_firecrawl_backend_ignores_disabled_gateway(self):
+        from tools.web_tools import check_web_api_key
+
+        with patch("tools.web_tools._load_web_config", return_value={"backend": "firecrawl"}), \
+             patch.dict(os.environ, {"FIRECRAWL_GATEWAY_URL": "http://127.0.0.1:3002"}):
+            assert not check_web_api_key()
+            os.environ["FIRECRAWL_API_URL"] = "http://127.0.0.1:3002"
+            assert check_web_api_key()
 
     def test_explicit_unavailable_active_provider_is_not_ready(self):
         """#78412: get_active_* may return a configured backend whose
@@ -909,7 +944,8 @@ class TestFirecrawlEnvResolution:
             result = _get_direct_firecrawl_config()
             assert result is not None
             mode, kwargs, _cache_key = result
-            assert mode == "sdk"
+            assert mode == "self-hosted"
+            assert "api_key" not in kwargs
             assert kwargs["api_url"] == fake_url.rstrip("/")
 
 
@@ -1004,6 +1040,7 @@ def test_xai_only_gate_agrees_with_dispatcher_when_web_xai_plugin_loaded(monkeyp
 
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
     monkeypatch.setenv("XAI_API_KEY", "xai-test-key")
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     for k in ("PERPLEXITY_API_KEY", "SEARXNG_URL", "BRAVE_SEARCH_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     with registry._lock:

@@ -157,3 +157,44 @@ def test_ddgs_worker_does_not_inherit_host_modules(monkeypatch, tmp_path):
         assert env["PYTHONPATH"] == provider._plugins_path_entry()
         assert env["PYTHONNOUSERSITE"] == "1"
         assert spawn.call_args.kwargs["cwd"] == env["HOME"]
+
+
+def test_web_cache_partition_and_ambiguous_scopes(tmp_path, monkeypatch):
+    from agent.secret_scope import reset_secret_scope, set_secret_scope
+    from hermes_constants import set_hermes_home_override, reset_hermes_home_override
+    from tools.web_result_cache import SearchMemo, extract_cache_get, extract_cache_put
+
+    monkeypatch.setattr("tools.web_result_cache._web_config", dict)
+    memo = SearchMemo()
+    page = "https://example.invalid/page"
+    query = "same private query"
+    profile_a, profile_b = tmp_path / "a", tmp_path / "b"
+    for home in (profile_a, profile_b):
+        home.mkdir()
+    monkeypatch.setenv("HGNULL_HOME", str(profile_a))
+    memo.store("exa", query, 2, {"success": True, "owner": "a"})
+    assert extract_cache_put(page, "a")
+    lock_a = memo.flight_lock("exa", query, 2)
+    token = set_hermes_home_override(profile_b)
+    try:
+        assert memo.lookup("exa", query, 2) is None
+        assert memo.flight_lock("exa", query, 2) is not lock_a
+        assert extract_cache_get(page) is None
+        memo.store("exa", query, 2, {"success": True, "owner": "b"})
+        assert memo.lookup("exa", query, 2)["owner"] == "b"
+        assert extract_cache_put(page, "b")
+    finally:
+        reset_hermes_home_override(token)
+    for stamp in (None, str(profile_b)):
+        token = set_secret_scope({"EXA_API_KEY": "scope-fixture"}, profile_home=stamp)
+        try:
+            assert memo.lookup("exa", query, 2) is None
+            assert extract_cache_get(page) is None
+            memo.store("exa", query, 2, {"success": True, "owner": "other"})
+            assert not extract_cache_put(page, "other")
+        finally:
+            reset_secret_scope(token)
+    assert memo.lookup("exa", query, 2)["owner"] == "a"
+    assert extract_cache_get(page)["content"] == "a"
+    assert query not in repr(memo._store)
+    assert "scope-fixture" not in repr(memo._store)

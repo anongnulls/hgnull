@@ -7,7 +7,9 @@ slots) lazily at call time so monkeypatching the source module keeps working.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import logging
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -255,6 +257,19 @@ def lazy_ensure(extra: str) -> None:
         raise ImportError(str(exc))
 
 
+_CLIENT_CACHE_SALT = secrets.token_bytes(32)
+
+
+def client_cache_tag(*settings: str) -> bytes:
+    """Process-local comparison tag. Never store raw credentials alongside the client."""
+    from agent.secret_scope import current_secret_scope_home
+    from hermes_constants import hermes_home_key
+
+    home = hermes_home_key(current_secret_scope_home())
+    data = json.dumps([home, *settings]).encode("utf-8")
+    return hashlib.blake2b(data, key=_CLIENT_CACHE_SALT, digest_size=32).digest()
+
+
 def cached_sdk_client(slot: str, env_var: str, missing_key_error: str, feature: str, factory: Callable[[str], Any]) -> Any:
     """Lazy-build + cache a vendor SDK client on ``tools.web_tools.<slot>`` (so tests that
     reset ``tools.web_tools._<vendor>_client = None`` see fresh state). Raises ValueError
@@ -265,14 +280,15 @@ def cached_sdk_client(slot: str, env_var: str, missing_key_error: str, feature: 
     api_key = provider_env(env_var)
     if not api_key:
         raise ValueError(missing_key_error)
-    # (key, client) as one value so concurrent builds under different keys can never leave one
+    # (tag, client) as one value so concurrent builds under different keys can never leave one
     # key recorded beside another key's client.
+    tag = client_cache_tag(slot, api_key)
     cached = getattr(_wt, slot, None)
-    if cached is not None and cached[0] == api_key:
+    if cached is not None and cached[0] == tag:
         return cached[1]
     lazy_ensure(feature)
     client = factory(api_key)
-    setattr(_wt, slot, (api_key, client))
+    setattr(_wt, slot, (tag, client))
     return client
 
 
