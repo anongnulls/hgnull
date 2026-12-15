@@ -119,6 +119,7 @@ jobs:
         run: |
           uv run --locked --group dev python -m pytest -q \
             tests/pm/test_chromium.py \
+            tests/browser/test_browser_pm.py tests/hermes_cli/test_browser_runtime.py \
             tests/pm/test_npm_self_install.py \
             tests/pm/test_pm_core.py::test_runtime_roots_include_node_but_leave_npm_opt_in \
             tests/pm/test_pm_core.py::test_store_path_dirs_include_node_npm_when_installed \

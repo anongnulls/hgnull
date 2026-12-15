@@ -47,7 +47,11 @@ uv audit --locked
 (cd pm && uv audit --locked)
 ```
 
-These checks cover known advisories for the locked dependencies. They do not inspect software bundled inside external tool distributions. The default managed Node runtime omits npm and npx. Plugins that require npm can still request the separate tool. Its bundled dependencies have their own security updates, so review them before using npm with an untrusted plugin or registry.
+These checks cover the locked workspace and packaging dependencies. They cannot see every dependency inside external tools.
+
+The managed Node runtime omits npm and npx by default. Plugins can request npm separately. The optional npm 12.2.2 archive bundles tar 7.5.22, glob 13.0.6 and minimatch 10.2.5, which have published security advisories. Keep npm disabled unless required and avoid using it with untrusted packages, archives or registries. Check the dependencies inside a replacement archive before relying on an npm version change.
+
+After updating the checkout and rebuilding, run `hgnull pm install chromium` if you use the managed browser. This refreshes Chrome for Testing even when the Playwright directory name stays the same. If you configured `browser.executable_path`, update that browser separately.
 
 ## Operational guidance
 

@@ -81,10 +81,23 @@ def test_late_pm_install_is_visible_without_cache_reset(browser_store, monkeypat
     assert launcher._resolve_executable() == str(binary)
 
 
+def _enable_browser_downloads(profile):
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / "config.yaml").write_text("security:\n  allow_lazy_installs: true\n", encoding="utf-8")
+
+
+def test_missing_browser_does_not_download_by_default(browser_store, monkeypatch):
+    monkeypatch.delenv("HGNULL_DISABLE_LAZY_INSTALLS", raising=False)
+    monkeypatch.setattr(launcher, "running_in_docker", lambda: False)
+    assert not pm.lazy_installs_allowed()
+    assert not launcher.chromium_ready()[0]
+
+
 def test_execution_acquires_missing_browser_through_pm(browser_store, monkeypatch):
     import pm.client
 
-    _, _, publish = browser_store
+    home, _, publish = browser_store
+    _enable_browser_downloads(home)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setenv("HGNULL_DISABLE_LAZY_INSTALLS", "0")
     monkeypatch.setattr(launcher, "running_in_docker", lambda: False)
@@ -145,8 +158,12 @@ def test_termux_ownership_policy_never_provisions(browser_store, monkeypatch):
 
 def test_cdp_override_does_not_require_pm_browser(browser_store, monkeypatch):
     from browser import session as browser_session
+    from browser.session_cdp import env_cdp_url
 
+    monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
     monkeypatch.setenv("BROWSER_CDP_URL", "ws://127.0.0.1:9222/devtools/browser/test")
+    assert env_cdp_url() == ""
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setattr(launcher, "launch_chromium",
                         lambda *a, **kw: pytest.fail("a CDP override must not launch a local Chromium"))
     session = browser_session._create_session_for_key("cdp-task", force_local=False)
@@ -171,7 +188,7 @@ def test_a_missing_pinned_browser_is_named_in_the_hint(browser_store, tmp_path):
     ok, hint = launcher.chromium_ready()
     assert ok is False
     assert "browser.executable_path" in hint and str(missing) in hint
-    assert "hermes pm install chromium" not in hint
+    assert "hgnull pm install chromium" not in hint
 
 
 def test_historical_warmer_is_inert(monkeypatch):
@@ -199,7 +216,7 @@ _FAKE_PM_CHROMIUM = """#!{python}
 import json, os, sys, time
 udd = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--user-data-dir="))
 with open(os.path.join(udd, "child.json"), "w") as f:
-    json.dump({{"argv": sys.argv, "env": dict(os.environ)}}, f)
+    json.dump({{"executable": sys.argv[0], "env": sorted(os.environ)}}, f)
 with open(os.path.join(udd, "DevToolsActivePort"), "w") as f:
     f.write("45679\\n/devtools/browser/pm-fixture\\n")
 time.sleep(600)
@@ -229,7 +246,7 @@ def test_exact_pm_child_receives_composed_scrubbed_environment(browser_store, mo
         child = json.loads(child_file.read_text())
     finally:
         launcher.stop_browser("pm-child")
-    assert Path(child["argv"][0]) == chromium
+    assert Path(child["executable"]) == chromium
     assert "OPENAI_API_KEY" not in child["env"]
     assert "BROWSERBASE_API_KEY" not in child["env"]
     assert dict(os.environ) == before
@@ -239,7 +256,8 @@ def test_exact_pm_child_receives_composed_scrubbed_environment(browser_store, mo
 def test_chromium_autoinstall_is_one_shot(browser_store, monkeypatch, fails):
     import pm.client
 
-    _, _, publish = browser_store
+    home, _, publish = browser_store
+    _enable_browser_downloads(home)
     monkeypatch.setenv("HGNULL_DISABLE_LAZY_INSTALLS", "0")
     monkeypatch.setattr(launcher, "running_in_docker", lambda: False)
     calls = []
@@ -260,6 +278,7 @@ def test_chromium_autoinstall_is_one_shot(browser_store, monkeypatch, fails):
 def test_chromium_acquisition_policy(browser_store, monkeypatch, policy, tmp_path):
     import pm.client
 
+    _enable_browser_downloads(browser_store[0])
     monkeypatch.setattr(launcher, "running_in_docker", lambda: policy == "docker")
     monkeypatch.setenv("HGNULL_DISABLE_LAZY_INSTALLS", "1" if policy == "disabled" else "0")
     if policy == "termux":
@@ -334,6 +353,7 @@ def test_sealed_bundle_installs_chromium_into_writable_store_on_first_use(tmp_pa
         monkeypatch.setattr(Path, "home", lambda: home)
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("HGNULL_HOME", str(home / ".hermes"))
+        _enable_browser_downloads(home / ".hermes")
         monkeypatch.setenv("HGNULL_RUNTIME_DIR", str(shipped))
         monkeypatch.setenv("HGNULL_DISABLE_LAZY_INSTALLS", "0" if allow_lazy else "1")
         monkeypatch.setenv("PATH", "")
@@ -360,7 +380,7 @@ def test_sealed_bundle_installs_chromium_into_writable_store_on_first_use(tmp_pa
             assert (writable / fact["entry"] / "INSTALLATION_COMPLETE").is_file()
         else:
             assert ok is False
-            assert "hermes pm install chromium" in hint
+            assert "hgnull pm install chromium" in hint
             assert not (writable / "facts.json").exists()
     finally:
         server.shutdown()
