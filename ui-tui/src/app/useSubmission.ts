@@ -1,5 +1,5 @@
 import type { ShellExecResponse } from '@hermes/shared/gateway-types'
-import { hasInterpolation, INTERPOLATION_RE } from '@hermes/shared/interpolation'
+import { hasInterpolation, interpolations } from '@hermes/shared/interpolation'
 import { looksLikeSlashCommand, parseSlashCommand } from '@hermes/shared/slash'
 import { completionToApplyOnSubmit } from '@hermes/shared/slash-input'
 import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
@@ -28,8 +28,8 @@ import { describeShellExecError } from './userMessages.js'
 
 const DOUBLE_ENTER_MS = 450
 
-const spliceMatches = (text: string, matches: RegExpMatchArray[], results: string[]) =>
-  matches.reduceRight((acc, m, i) => acc.slice(0, m.index!) + results[i] + acc.slice(m.index! + m[0].length), text)
+const spliceMatches = (text: string, matches: { end: number; start: number }[], results: string[]) =>
+  matches.reduceRight((acc, m, i) => acc.slice(0, m.start) + results[i] + acc.slice(m.end), text)
 
 export const expandPasteTokens = (tokens: ComposerToken[]) =>
   expandTokens(tokens.filter(token => token.kind === 'paste'))
@@ -212,12 +212,12 @@ export function useSubmission(opts: UseSubmissionOptions) {
   const interpolate = useCallback(
     (text: string, then: (result: string) => void, destination = captureDestination(), item?: QueueItem) => {
       patchUiState({ status: 'interpolating…' })
-      const matches = [...text.matchAll(new RegExp(INTERPOLATION_RE.source, 'g'))]
+      const matches = [...interpolations(text)]
 
       Promise.all(
         matches.map(m =>
           gw
-            .request<ShellExecResponse>('shell.exec', { command: m[1]!, session_id: destination.sid })
+            .request<ShellExecResponse>('shell.exec', { command: m.command, session_id: destination.sid })
             .then(raw => {
               const r = asRpcResult<ShellExecResponse>(raw)
 

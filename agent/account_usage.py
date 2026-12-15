@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 import httpx
 
 from agent.anthropic_credentials import _is_oauth_token, resolve_anthropic_token
@@ -718,7 +720,7 @@ def fetch_account_usage(
         if logger.hasHandlers():
             logger.log(logging.DEBUG if isinstance(exc, UsageCredentialUnavailable) else logging.WARNING,
                        "Account usage fetch failed for provider %r: %s",
-                       slug or "<configured>", describe_fetch_error(exc))
+                       safe_detail(slug or "<configured>"), safe_detail(describe_fetch_error(exc)))
         if on_error is not None:
             on_error(exc)
         return None

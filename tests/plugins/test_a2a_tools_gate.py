@@ -36,11 +36,10 @@ class TestA2AToolsGate(unittest.TestCase):
         self.assertTrue(self._avail({"platforms": {"a2a": {"enabled": True}}}))
 
     def test_a2a_port_env_serves(self):
-        os.environ["A2A_PORT"] = "9999"
-        try:
+        with patch.dict(os.environ, {"A2A_PORT": "9999", "HGNULL_ALLOW_AMBIENT_AUTH": "0"}):
+            self.assertFalse(self._avail({}))
+            os.environ["HGNULL_ALLOW_AMBIENT_AUTH"] = "1"
             self.assertTrue(self._avail({}))
-        finally:
-            os.environ.pop("A2A_PORT", None)
 
     def test_config_crash_fails_closed(self):
         with patch.object(a2at, "_load_config", side_effect=RuntimeError("boom")):

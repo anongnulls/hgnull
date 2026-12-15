@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from hermes_cli.output_privacy import display_payload, display_text
+
 
 _USAGE_EXIT = 2
 _FAILURE_EXIT = 1
@@ -68,16 +70,16 @@ def _emit_result(result_json: str, *, json_mode: bool, quiet: bool) -> int:
         # Pass the raw string through so the user can still see what went wrong.
         payload = {"error": "invalid JSON from send_message_tool", "raw": result_json}
     if json_mode:
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(display_payload(payload), indent=2))
     elif not quiet:
         for warning in payload.get("warnings") or ():  # the cause behind an error, or a partial send
-            print(f"hgnull send: warning: {warning}", file=sys.stderr)
+            print(display_text(f"hgnull send: warning: {warning}"), file=sys.stderr)
         if payload.get("error"):
-            print(f"hgnull send: {payload['error']}", file=sys.stderr)
+            print(display_text(f"hgnull send: {payload['error']}"), file=sys.stderr)
         elif payload.get("success"):
-            print(payload.get("note") or "sent")
+            print(display_text(payload.get("note") or "sent"))
         else:
-            print(json.dumps(payload, indent=2))  # unknown shape — dump it, drop nothing
+            print(json.dumps(display_payload(payload), indent=2))  # unknown shape — dump it, drop nothing
     if not payload.get("error") and (payload.get("skipped") or payload.get("success")):
         return _SUCCESS_EXIT
     return _FAILURE_EXIT

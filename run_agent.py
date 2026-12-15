@@ -759,7 +759,7 @@ class AIAgent(
             return False
         base = self._base_url_lower
         # Ollama Cloud (hosted service or :cloud proxy) forwards finish_reason faithfully — do not rewrite.
-        if "ollama.com" in base or ":cloud" in model_lower:
+        if base_url_host_matches(base, "ollama.com") or ":cloud" in model_lower:
             return False
         if "ollama" in base or ":11434" in base:
             return True
@@ -1530,7 +1530,8 @@ def _parse_toolset_arg(raw: Optional[str], label: str) -> Optional[list[str]]:
 
 def _save_sample_trajectory(agent: AIAgent, result: dict, user_query: str, model: str) -> None:
     """``--save_sample``: write one trajectory (same format as batch_runner) to a UUID-named JSON file."""
-    sample_filename = f"sample_{str(uuid.uuid4())[:8]}.json"
+    sample_filename = f"sample_{uuid.uuid4().hex}.json"
+    from utils.private_output import open_private_text
     from agent.trajectory import redact_trajectory_value
 
     entry = redact_trajectory_value({
@@ -1538,11 +1539,11 @@ def _save_sample_trajectory(agent: AIAgent, result: dict, user_query: str, model
         "timestamp": datetime.now().isoformat(), "model": model, "completed": result['completed'], "query": user_query,
     })
     try:
-        with open(sample_filename, "w", encoding="utf-8") as f:
+        with open_private_text(sample_filename, "x") as f:
             f.write(json.dumps(entry, ensure_ascii=False, indent=2))
         print(f"\n💾 Sample trajectory saved to: {sample_filename}")
     except Exception as e:
-        print(f"\n⚠️ Failed to save sample: {e}")
+        print(f"\n⚠️ Failed to save sample: {type(e).__name__}")
 
 
 def main(
@@ -1608,7 +1609,9 @@ def main(
 
     user_query = query if query is not None else ("Tell me about the latest developments in Python 3.13 and what new features "
                                                   "developers should know about. Please search for current information and try it out.")
-    print(f"\n📝 User Query: {user_query}")
+    from agent.redact import redact_for_egress
+
+    print(f"\n📝 User Query: {redact_for_egress(user_query, urls=True)}")
     print("\n" + "=" * 50)
 
     result = agent.run_conversation(user_query)
@@ -1616,7 +1619,7 @@ def main(
     print("\n" + "=" * 50 + "\n📋 CONVERSATION SUMMARY\n" + "=" * 50)
     print(f"✅ Completed: {result['completed']}\n📞 API Calls: {result['api_calls']}\n💬 Messages: {len(result['messages'])}")
     if result['final_response']:
-        print("\n🎯 FINAL RESPONSE:\n" + "-" * 30 + "\n" + result['final_response'])
+        print("\n🎯 FINAL RESPONSE:\n" + "-" * 30 + "\n" + redact_for_egress(result['final_response'], urls=True))
     if save_sample:
         _save_sample_trajectory(agent, result, user_query, model)
     print("\n👋 Agent execution completed!")

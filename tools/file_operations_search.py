@@ -643,12 +643,14 @@ class SearchMixin:
                     return resolved
         return None
 
+    # Match the first non-digit in a non-numeric prerelease identifier
+    # unambiguously, even when it contains many hyphens or letters.
     _RG_VERSION_RE = re.compile(
         r"(?m)^ripgrep\s+((?:0|[1-9]\d*))\."
         r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
-        r"(?:-(?:(?:0|[1-9]\d*)|(?:[0-9A-Za-z-]*[A-Za-z-]"
+        r"(?:-(?:(?:0|[1-9]\d*)|(?:[0-9]*[A-Za-z-]"
         r"[0-9A-Za-z-]*))(?:\.(?:(?:0|[1-9]\d*)|"
-        r"(?:[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)))*)?"
+        r"(?:[0-9]*[A-Za-z-][0-9A-Za-z-]*)))*)?"
         r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
         r"(?:\s+\(rev [^)]+\))?\s*$")
 
@@ -658,7 +660,7 @@ class SearchMixin:
             return self._rg_modified_capability[executable]
         result = self._exec(f"{self._quote_executable(executable)} --version", cwd=self._lookup_cwd(), timeout=10)
         match = self._RG_VERSION_RE.search(result.stdout or "")
-        if result.exit_code == 0 and match and int(match.group(1)) >= 14:
+        if result.exit_code == 0 and match and (len(match.group(1)) > 2 or int(match.group(1)) >= 14):
             error = None
         else:
             error = ("Exact modification-time order requires ripgrep 14 or newer; "

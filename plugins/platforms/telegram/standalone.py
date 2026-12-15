@@ -93,7 +93,7 @@ async def _send_telegram_message_with_retry(bot, *, attempts: int = SAME_REQUEST
             if delay is None or attempt >= attempts - 1:
                 raise
             logger.warning("Transient Telegram send failure (attempt %d/%d), retrying in %.1fs: %s",
-                           attempt + 1, attempts, delay, _sanitize_error_text(exc))
+                           attempt + 1, attempts, delay, type(exc).__name__)
             await asyncio.sleep(delay)
 
 
@@ -126,7 +126,7 @@ def _telegram_bot(token, extra=None):
     server actually reached, else the fallback-IP transport on api.telegram.org. Falls back to PTB
     defaults (same URLs) on failure."""
     from telegram import Bot
-    from gateway.platforms.base import describe_proxy_error, resolve_proxy_url, safe_proxy_url_for_log
+    from gateway.platforms.base import resolve_proxy_url
     proxy = None
     extra = extra or {}
     from plugins.platforms.telegram.telegram_network import bot_api_urls
@@ -139,14 +139,12 @@ def _telegram_bot(token, extra=None):
         proxy = resolve_proxy_url("TELEGRAM_PROXY", target_hosts=proxy_target_hosts(base_url, fallback_ips),
                                   configured=extra.get("proxy_url"))
         if proxy:
-            logger.info("send_message: standalone Telegram send routed through proxy %s", safe_proxy_url_for_log(proxy))
+            logger.info("send_message: standalone Telegram send routed through proxy")
         request, updates_request = build_ptb_requests(HTTPXRequest, fallback_ips=fallback_ips, proxy_url=proxy,
                                                       verify=telegram_verify(extra, None))
         return Bot(token=token, request=request, get_updates_request=updates_request, **urls)
     except Exception as request_err:
-        logger.warning("send_message: failed to build the Telegram request (%s), using PTB defaults",
-                       describe_proxy_error(request_err, proxy) or _sanitize_error_text(request_err),
-                       exc_info=describe_proxy_error(request_err, proxy) is None)
+        logger.warning("send_message: failed to build the Telegram request (%s), using PTB defaults", type(request_err).__name__)
     return Bot(token=token, **urls)
 
 
@@ -204,8 +202,7 @@ async def _telegram_send_text_chunk(bot, chat_id, chunk, parse_mode, has_html, t
             return await send(chunk, parse_mode)
         if not _is_telegram_parse_error(md_error):
             raise
-        logger.warning("Parse mode %s failed in _send_telegram, falling back: %s",
-                       parse_mode, _sanitize_error_text(md_error))
+        logger.warning("Telegram parse mode failed in _send_telegram, falling back: %s", type(md_error).__name__)
         if has_html and (mdv2 := _telegram_mdv2(chunk, max_units=4096)) is not None:
             try:
                 return await send(mdv2, "MarkdownV2")
@@ -263,7 +260,7 @@ async def _telegram_send_one_media(bot, chat_id, media_path, is_voice, *, captio
                                    media_kwargs.pop("message_thread_id"))
                 elif media_kwargs.get("parse_mode") and is_entity_parse_error(media_err, ("parse", "caption")):
                     logger.warning("Caption parse failed for media send, retrying plain: %s",
-                                   _sanitize_error_text(media_err))
+                                   type(media_err).__name__)
                     media_kwargs.pop("parse_mode", None)
                     if not has_html and media_kwargs.get("caption"):
                         media_kwargs["caption"] = _strip_mdv2_safe(media_kwargs["caption"])
@@ -348,7 +345,7 @@ def _record_media_failure(error, media_path, warnings, last_msg):
     maybe = request_may_have_delivered(error)
     warnings.append(_sanitize_error_text(
         f"Failed to send media {media_path}: {error}" + (" (Telegram may still deliver it; do not resend)" if maybe else "")))
-    logger.error(warnings[-1])
+    logger.error("Telegram media upload failed (delivery uncertain=%s): %s", maybe, type(error).__name__)
     if maybe:  # delivery unknown, never a hard failure a caller would answer with a resend
         return last_msg or SimpleNamespace(message_id=None)
     return last_msg
@@ -439,7 +436,7 @@ async def _send_telegram(token, chat_id, message, media_files=None, thread_id=No
         for media_path, is_voice in media_files:
             if not os.path.exists(media_path):
                 warnings.append(f"Media file not found, skipping: {media_path}")
-                logger.warning(warnings[-1])
+                logger.warning("Telegram media file not found, skipping")
                 # Caption mode suppressed the text send; the file is gone, so deliver the words alone.
                 if _tg_caption is not None and last_msg is None:
                     try:
@@ -448,7 +445,7 @@ async def _send_telegram(token, chat_id, message, media_files=None, thread_id=No
                         _tg_caption = None  # delivered — don't re-caption a later file
                     except Exception as _cap_err:
                         logger.warning("Telegram caption-fallback send failed for missing media: %s",
-                                       _sanitize_error_text(_cap_err))
+                                       type(_cap_err).__name__)
                 continue
             try:
                 last_msg = await _telegram_send_one_media(

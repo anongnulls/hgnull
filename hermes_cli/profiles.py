@@ -409,7 +409,7 @@ def validate_profile_name(name: str) -> None:
     """
     if name == "default":
         return  # special alias for ~/.hermes
-    if not _PROFILE_ID_RE.match(name):
+    if not _PROFILE_ID_RE.fullmatch(name):
         raise _invalid_profile_name_error(name)
     if name in _RESERVED_NAMES:
         raise ValueError(
@@ -422,7 +422,7 @@ def validate_profile_name(name: str) -> None:
 def validate_alias_name(name: str) -> None:
     """Raise ``ValueError`` unless *name* is a safe wrapper filename: it is used verbatim
     under ``~/.local/bin``, so ``../../.bashrc`` must never escape the wrapper dir."""
-    if not _PROFILE_ID_RE.match(name):
+    if not _PROFILE_ID_RE.fullmatch(name):
         raise ValueError(f"Invalid alias name {name!r}. {_PROFILE_NAME_RULE}.")
 
 
@@ -452,9 +452,11 @@ def get_profile_dir(name: str) -> Path:
     # prefixes, tool args) fails closed instead of escaping the root. The
     # regex only, not _RESERVED_NAMES: a pre-reserved-list dir like
     # profiles/hermes may still exist and must keep resolving.
-    if not _PROFILE_ID_RE.match(canon):
+    if not _PROFILE_ID_RE.fullmatch(canon) or (hasattr(os.path, "isreserved") and os.path.isreserved(canon)):
         raise _invalid_profile_name_error(canon)
-    return _get_profiles_root() / canon
+    # Existing profile directories can be linked by their owner. Keep that
+    # spelling and accept exactly one validated component from the request.
+    return _get_profiles_root() / os.path.basename(canon)
 
 
 def profile_exists(name: str) -> bool:
@@ -1241,8 +1243,7 @@ def _clone_all_into(source_dir: Path, profile_dir: Path, canon: str) -> Optional
     stripped = strip_cloned_single_use_oauth_grants(profile_dir, source_profile_dir=source_dir)
     if any(stripped.values()):
         logger.info(
-            "profile %s: dropped cloned single-use OAuth grants %s "
-            "(inherits the root grant instead)", canon, stripped,
+            "Dropped cloned single-use OAuth grants (inherits the root grant instead)"
         )
     from agent.vault_store import VaultError, VaultStore
     try:  # a keychain-mode vault's copied pointer names the source's entry: the clone gets its own

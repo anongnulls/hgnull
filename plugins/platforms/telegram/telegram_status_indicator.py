@@ -91,7 +91,6 @@ async def set_status_indicator(adapter: TelegramAdapter, online: bool) -> None:
     bot = adapter._bot
     if bot is None:
         return
-    from .adapter import _redact_telegram_error_text
     enabled = bool(getattr(adapter, "_status_indicator_enabled", False))
     try:
         if not enabled:
@@ -105,13 +104,12 @@ async def set_status_indicator(adapter: TelegramAdapter, online: bool) -> None:
             adapter._status_capture_saved = True
     except Exception as e:  # health: allow BLE001 -- best-effort profile text; never blocks connect/disconnect
         logger.debug("[%s] Bot short description capture/restore failed: %s", adapter.name,
-                     _redact_telegram_error_text(e), exc_info=True)
+                     type(e).__name__)
     if not enabled or not getattr(adapter, "_status_capture_saved", False):
         return
     text = _status_text(adapter, online)
     try:
         await bot.set_my_short_description(short_description=text)
-        logger.info("[%s] Set bot status indicator to %r", adapter.name, text)  # health: allow HX017 -- configured status string
+        logger.info("[%s] Set bot status indicator", adapter.name)
     except Exception as e:  # health: allow BLE001 -- best-effort profile text; never blocks connect/disconnect
-        logger.debug("[%s] Failed to set bot status indicator to %r: %s", adapter.name, text,
-                     _redact_telegram_error_text(e), exc_info=True)
+        logger.debug("[%s] Failed to set bot status indicator: %s", adapter.name, type(e).__name__)

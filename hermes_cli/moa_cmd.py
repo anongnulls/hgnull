@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.config import load_config, save_config
 from hermes_cli.inventory import build_models_payload, load_picker_context
 from hermes_cli.moa_config import DEFAULT_MOA_PRESET_NAME, normalize_moa_config
@@ -15,7 +16,7 @@ def _prompt_choice(title: str, rows: list[str], default: int = 0) -> int:
         return curses_radiolist(title, rows, selected=default, cancel_returns=default)
     except Exception:
         for idx, row in enumerate(rows, start=1):
-            print(f"{idx}. {row}")
+            print(display_text(f"{idx}. {row}"))
         raw = input(f"{title} [{default + 1}]: ").strip()
         if not raw:
             return default
@@ -149,7 +150,7 @@ def _cmd_configure(cfg: dict, args) -> None:
     moa.setdefault("default_preset", preset_name)
     notice = _provider_mismatch_notice(cfg, current["aggregator"])
     if notice:
-        print(notice)
+        print(display_text(notice))
     _save(cfg, moa)
     print(f"Saved MoA preset: {preset_name}")
     _print_config(cfg)

@@ -219,7 +219,7 @@ def _strip_userinfo(url: Optional[str]) -> Optional[str]:
 
 
 # ``hgnull <verb>`` at the start of a command (not ``-p``/``--profile`` already, not a path or unit name).
-_BARE_COMMAND = re.compile(r"(?<![\w./-])hgnull (?!-p |--profile)")
+_BARE_COMMAND = re.compile(r"(?<![\w./-])hgnull (?=[a-z])")
 
 
 def qualify(text: Any, profile: Optional[str]) -> Any:
@@ -584,8 +584,8 @@ async def backend_migration_plan(address: Optional[str] = None, keep_webapp_addr
     ``--backends`` report, and the last run's status. Changes nothing."""
     try:
         target = await _target(profile)
-    except UnknownProfile as exc:
-        return _unknown_profile(str(exc))
+    except UnknownProfile:
+        return _unknown_profile(profile or "")
     host = _host(target.home)
     body = ApplyBody(address=address, keep_webapp_address=keep_webapp_address, force_interrupt=force_interrupt)
     plan, items, run = await _off_loop(target, lambda: _plan_read(host, body, target.profile))
@@ -602,8 +602,8 @@ async def backend_migration_apply(body: Optional[ApplyBody] = None, profile: Opt
     body = body or ApplyBody()
     try:
         target = await _target(profile)
-    except UnknownProfile as exc:
-        return _unknown_profile(str(exc))
+    except UnknownProfile:
+        return _unknown_profile(profile or "")
     host = _host(target.home)
     if _launcher_busy(target.home):
         return _refuse(host, 409, "already_running", "A move is already starting.",
@@ -630,8 +630,8 @@ async def backend_migration_apply(body: Optional[ApplyBody] = None, profile: Opt
     requested_at = time.time()
     try:
         launch = await asyncio.to_thread(_launch, _apply_argv(body), target)
-    except (OSError, RuntimeError) as exc:
-        return _refuse(host, 500, "spawn_failed", f"Could not start the move: {exc}")
+    except (OSError, RuntimeError):
+        return _refuse(host, 500, "spawn_failed", "Could not start the move.")
     if launch.outcome == "unsupported":
         # Exit 6: the backend became manual-only between this route's plan and the launcher's (nothing
         # started). The same answer as the pre-check above, its steps from a fresh plan (sanitized and
@@ -656,8 +656,8 @@ async def backend_migration_restore(profile: Optional[str] = None):
     from hermes_cli.gateway_migrate_backends_apply import read_manifest
     try:
         target = await _target(profile)
-    except UnknownProfile as exc:
-        return _unknown_profile(str(exc))
+    except UnknownProfile:
+        return _unknown_profile(profile or "")
     host = _host(target.home)
     if _launcher_busy(target.home):
         return _refuse(host, 409, "already_running", "A move is already starting.",
@@ -670,8 +670,8 @@ async def backend_migration_restore(profile: Optional[str] = None):
     requested_at = time.time()
     try:
         launch = await asyncio.to_thread(_launch, list(RESTORE_ARGV), target)
-    except (OSError, RuntimeError) as exc:
-        return _refuse(host, 500, "spawn_failed", f"Could not start the undo: {exc}")
+    except (OSError, RuntimeError):
+        return _refuse(host, 500, "spawn_failed", "Could not start the undo.")
     return _launched(host, target, launch, "move or undo", requested_at=requested_at)
 
 
@@ -681,7 +681,7 @@ async def backend_migration_status(request: Request, profile: Optional[str] = No
     the run log's tail, the launcher this process started, and which server answered (``served_by``)."""
     try:
         target = await _target(profile)
-    except UnknownProfile as exc:
-        return _unknown_profile(str(exc))
+    except UnknownProfile:
+        return _unknown_profile(profile or "")
     host = _host(target.home)
     return _respond(await _off_loop(target, lambda: _status_view(host, target, request)), host)

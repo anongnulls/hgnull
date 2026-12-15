@@ -91,3 +91,27 @@ def test_user_dir_symlink_into_the_bundled_root_is_not_bundled(tmp_path):
     escape = root / "escape"  # spelled as a child, resolves outside the root
     escape.symlink_to(link.parent, target_is_directory=True)
     assert not plugin_loader.is_direct_child(escape, root)
+
+
+@pytest.mark.platforms("posix")
+@pytest.mark.parametrize("module,finder,root_attr,body", _KINDS)
+@pytest.mark.parametrize("redirect", ["directory", "__init__.py", "helper.py"])
+def test_discovery_rejects_redirected_packages(tmp_path, monkeypatch, module, finder, root_attr, body, redirect):
+    from plugins import plugin_loader
+
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    root = tmp_path / "plugins"
+    root.mkdir()
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "__init__.py").write_text(body)
+    candidate = root / "redirected"
+    if redirect == "directory":
+        candidate.symlink_to(target, target_is_directory=True)
+    else:
+        candidate.mkdir()
+        (candidate / redirect).symlink_to(target / "__init__.py")
+        if redirect != "__init__.py":
+            (candidate / "__init__.py").write_text(body)
+    assert getattr(module, finder)("redirected") is None
+    assert candidate not in plugin_loader.iter_plugin_dirs(root)

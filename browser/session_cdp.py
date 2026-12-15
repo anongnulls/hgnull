@@ -8,7 +8,6 @@ import threading
 from typing import Optional
 
 from agent.proxy_bypass import loopback_request_kwargs
-from agent.redaction.cdp_path import redact_cdp_url
 
 logger = logging.getLogger(__name__)
 
@@ -45,15 +44,13 @@ def resolve_cdp_override(cdp_url: str) -> str:
         response.raise_for_status()
         payload = response.json()
     except Exception as exc:  # health: allow BLE001 -- any discovery failure falls back to the raw endpoint
-        logger.warning("Failed to resolve CDP endpoint %s via %s: %s", redact_cdp_url(raw),
-                       redact_cdp_url(version_url), redact_cdp_url(str(exc)))
+        logger.warning("Failed to resolve CDP endpoint (%s)", type(exc).__name__)
         return raw
     ws_url = str(payload.get("webSocketDebuggerUrl") or "").strip()
     if ws_url:
-        logger.info("Resolved CDP endpoint %s -> %s", redact_cdp_url(raw), redact_cdp_url(ws_url))
+        logger.info("Resolved CDP endpoint")
         return ws_url
-    logger.warning("CDP discovery at %s did not return webSocketDebuggerUrl; using raw endpoint",
-                   redact_cdp_url(version_url))
+    logger.warning("CDP discovery did not return webSocketDebuggerUrl; using configured endpoint")
     return raw
 
 

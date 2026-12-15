@@ -435,31 +435,29 @@ def is_always_blocked_url(url: str) -> bool:
         if not hostname:
             return False
         if hostname in _BLOCKED_HOSTNAMES:
-            logger.warning("Blocked request to internal hostname (always-blocked floor): %s", hostname)
+            logger.warning("Blocked request to internal hostname (always-blocked floor)")
             return True
         ip = _parse_ip(hostname)
         if ip is not None:
             if _is_always_blocked_ip(ip):
-                logger.warning("Blocked request to cloud metadata address (always-blocked floor): %s", hostname)
+                logger.warning("Blocked request to cloud metadata address (always-blocked floor)")
                 return True
             return False
         try:
             addr_info = _getaddrinfo(hostname)
         except socket.gaierror:
             return False  # DNS failure is not part of the floor; caller's path handles it
-        for raw, ip_str, resolved in _iter_resolved_ips(addr_info):
+        for _, _, resolved in _iter_resolved_ips(addr_info):
             if resolved is None:
-                logger.warning("Unparseable IP address %r for hostname %s — skipping address", raw, hostname)
+                logger.warning("Unparseable DNS answer — skipping address")
                 continue
             if _is_always_blocked_ip(resolved):
-                logger.warning(
-                    "Blocked request to cloud metadata address (always-blocked floor): %s -> %s", hostname, ip_str
-                )
+                logger.warning("Blocked request to cloud metadata address (always-blocked floor)")
                 return True
         return False
     except Exception as exc:
         # Parse/unexpected errors are not "always blocked"; caller decides fail-open/closed.
-        logger.debug("is_always_blocked_url error for %s: %s", url, exc)
+        logger.debug("is_always_blocked_url error (%s)", type(exc).__name__)
         return False
 
 
@@ -499,7 +497,7 @@ def is_safe_url(url: str) -> bool:
 
         # Metadata hostnames are blocked BEFORE consulting the toggle.
         if hostname in _BLOCKED_HOSTNAMES:
-            logger.warning("Blocked request to internal hostname: %s", hostname)
+            logger.warning("Blocked request to internal hostname")
             return False
         allow_all_private = _global_allow_private_urls()
         allow_private_ip = _allows_private_ip_resolution(hostname, scheme)
@@ -513,27 +511,26 @@ def is_safe_url(url: str) -> bool:
             # proxy symptom — keep them fail-closed.
             if _parse_ip(hostname) is None and _proxy_is_configured():
                 logger.debug(
-                    "DNS resolution failed for %s — proxy configured, allowing through for proxy-side resolution",
-                    hostname)
+                    "DNS resolution failed — proxy configured, allowing through for proxy-side resolution")
                 return True
-            logger.warning("Blocked request — DNS resolution failed for: %s", hostname)
+            logger.warning("Blocked request — DNS resolution failed")
             return False
-        for raw, ip_str, ip in _iter_resolved_ips(addr_info):
+        for _, _, ip in _iter_resolved_ips(addr_info):
             if ip is None:
-                logger.warning("Blocked request — unparseable IP address %r for hostname %s", raw, hostname)
+                logger.warning("Blocked request — unparseable IP address")
                 return False
             reason = _resolved_ip_block_reason(ip, allow_private)
             if reason is not None:
-                logger.warning("Blocked request to %s: %s -> %s", reason, hostname, ip_str)
+                logger.warning("Blocked request to %s", reason)
                 return False
         if allow_all_private:
-            logger.debug("Allowing private/internal resolution (security.allow_private_urls=true): %s", hostname)
+            logger.debug("Allowing private/internal resolution (security.allow_private_urls=true)")
         elif allow_private_ip:
-            logger.debug("Allowing trusted hostname despite private/internal resolution: %s", hostname)
+            logger.debug("Allowing trusted hostname despite private/internal resolution")
         return True
     except Exception as exc:
         # Fail closed: parsing edge cases must not become SSRF bypass vectors.
-        logger.warning("Blocked request — URL safety check error for %s: %s", url, exc)
+        logger.warning("Blocked request — URL safety check error (%s)", type(exc).__name__)
         return False
 
 

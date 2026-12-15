@@ -14,6 +14,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.lazy_forward import forward_static as _forward_static
 from session_rules.turns import _is_multimodal_tool_result, _multimodal_text_summary
 from utils import base_url_host_matches, base_url_hostname
@@ -230,7 +232,7 @@ class VisionMessagePrepMixin:
                 logger.debug(
                     "Tool %s: model %s/%s known to reject list-type tool "
                     "content this session — sending text summary",
-                    tool_name, key[0], key[1],
+                    safe_detail(tool_name), safe_detail(key[0]), safe_detail(key[1]),
                 )
                 return _multimodal_text_summary(result)
             return content
@@ -250,7 +252,7 @@ class VisionMessagePrepMixin:
         logger.warning(
             "Tool %s returned image content for non-vision model %s/%s; "
             "falling back to text summary",
-            tool_name, self.provider, self.model,
+            safe_detail(tool_name), safe_detail(self.provider), safe_detail(self.model),
         )
         return summary
 

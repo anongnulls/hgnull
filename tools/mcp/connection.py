@@ -393,7 +393,7 @@ class MCPServerTask:
 
     def mark_suspect(self, reason: str) -> None:
         if self._suspect_reason is None and reason:
-            logger.warning("MCP server '%s': connection marked suspect (%s)", self.name, reason)
+            logger.warning("MCP server: connection marked suspect")
         self._suspect_reason = reason or None
 
     def _fail_inflight_calls(self, reason: str) -> None:
@@ -571,27 +571,20 @@ class MCPServerTask:
                 return True
             if outcome == "self-probe" and not self._still_configured_enabled():
                 (logger.debug if paused else logger.info)(
-                    "MCP server '%s': parked entry is disabled or gone from mcp_servers; pausing the "
-                    "self-probe until it is re-enabled",
-                    self.name,
+                    "MCP server: parked entry is disabled or gone from mcp_servers; pausing the "
+                    "self-probe until it is re-enabled"
                 )
                 paused = True
                 continue
             if outcome == "self-probe" and await self._header_auth_probe_gated():
                 logger.debug(
-                    "MCP server '%s': parked on rejected credentials; connection inputs unchanged, skipping self-probe",
-                    self.name,
+                    "MCP server: parked on rejected credentials; connection inputs unchanged, skipping self-probe"
                 )
                 continue
             self._oauth_suppressed_for_revival = outcome == "self-probe"
             self._parked_probe_failures += 1
             self._park_quiet = False
-            logger.debug(
-                "MCP server '%s': attempting revival %s (%s); rebuilding transport.",
-                self.name,
-                revival_reason,
-                outcome,
-            )
+            logger.debug("MCP server: attempting revival (%s); rebuilding transport.", outcome)
             return False
 
     def _still_configured_enabled(self) -> bool:
@@ -601,7 +594,7 @@ class MCPServerTask:
                 return False
             return mcp_server_enabled(entry)
         except Exception:
-            logger.debug("MCP server '%s': failed to check config enabled state", self.name, exc_info=True)
+            logger.debug("MCP server: failed to check config enabled state")
             return True
 
     def _next_park_probe_timeout(self) -> float:
@@ -637,9 +630,8 @@ class MCPServerTask:
         )
         if "url" in config and "command" in config:
             logger.warning(
-                "MCP server '%s' has both 'url' and 'command' in config. Using HTTP transport ('url'). "
-                "Remove 'command' to silence this warning.",
-                self.name,
+                "MCP server has both 'url' and 'command' in config. Using HTTP transport ('url'). "
+                "Remove 'command' to silence this warning."
             )
         if not self._is_http():
             return True
@@ -677,12 +669,7 @@ class MCPServerTask:
             fresh.get(k) == config.get(k) for k in self._REMOTE_REBIND_KEYS
         ):
             return config
-        logger.info(
-            "MCP server '%s': definition changed in config.yaml (%s -> %s); rebuilding with the new one",
-            self.name,
-            config.get("url"),
-            fresh.get("url"),
-        )
+        logger.info("MCP server: definition changed in config.yaml; rebuilding with the new one")
         self._config = fresh
         self._auth_type = (fresh.get("auth") or "").lower().strip()
         self._sse_fallback = False
@@ -740,19 +727,14 @@ class MCPServerTask:
         if self._shutdown_event.is_set():
             return False
         if lifecycle_reason == "recycle":
-            logger.info(
-                "MCP server '%s': stdio session recycled after %s; waiting for lazy reconnect",
-                self.name,
-                self._recycled_reason,
-            )
+            logger.info("MCP server: stdio session recycled; waiting for lazy reconnect")
             self.session = None
             return await self._wait_for_reconnect_or_shutdown() != "shutdown"
-        logger.debug("MCP server '%s': reconnecting (OAuth recovery or manual refresh)", self.name)
+        logger.debug("MCP server: reconnecting (OAuth recovery or manual refresh)")
         if self._teardown_race and not self._session_proven:
             logger.info(
-                "MCP server '%s': reconnect after teardown race (in-flight calls were failed); "
-                "not charging the rapid-drop budget",
-                self.name,
+                "MCP server: reconnect after teardown race (in-flight calls were failed); "
+                "not charging the rapid-drop budget"
             )
             self._teardown_race, budget.backoff = False, 1.0
         elif self._session_proven:
@@ -761,10 +743,9 @@ class MCPServerTask:
             self._reconnect_retries += 1
             if self._reconnect_retries > _models._MAX_RECONNECT_RETRIES:
                 self._log_park(
-                    "MCP server '%s': %d consecutive reconnects without a healthy session (rapid-drop budget "
+                    "MCP server: %d consecutive reconnects without a healthy session (rapid-drop budget "
                     "exhausted), parking; will self-probe after %ds, backing off to 1h, until it recovers "
                     "(state: degraded → parked)",
-                    self.name,
                     _models._MAX_RECONNECT_RETRIES,
                     _models._PARKED_RETRY_INTERVAL,
                 )
@@ -805,40 +786,31 @@ class MCPServerTask:
         failure_class = _errors._classify_mcp_failure(root)
         if self._is_recycled_stdio():
             logger.warning(
-                "MCP server '%s': lazy reconnect after stdio recycle failed, marking unavailable while retrying: %s: %s",
-                self.name,
+                "MCP server: lazy reconnect after stdio recycle failed, marking unavailable while retrying: %s",
                 type(root).__name__,
-                root,
             )
             self._recycled_reason = None
         if not self._ever_connected:
             return await self._on_initial_connect_error(exc, root, failure_class, budget)
         self._ready.clear()
         if self._shutdown_event.is_set():
-            logger.debug("MCP server '%s' disconnected during shutdown: %s: %s", self.name, type(root).__name__, root)
+            logger.debug("MCP server disconnected during shutdown: %s", type(root).__name__)
             return False
         if failure_class == "permanent":
             return await self._on_permanent_error(root, budget)
         self._reconnect_retries += 1
         if self._reconnect_retries > _models._MAX_RECONNECT_RETRIES:
             self._log_park(
-                "MCP server '%s' failed after %d reconnection attempts, parking; will self-probe after %ds, "
-                "backing off to 1h, until it recovers (state: degraded → parked): %s: %s",
-                self.name,
+                "MCP server failed after %d reconnection attempts, parking; will self-probe after %ds, "
+                "backing off to 1h, until it recovers (state: degraded → parked): %s",
                 _models._MAX_RECONNECT_RETRIES,
                 _models._PARKED_RETRY_INTERVAL,
                 type(root).__name__,
-                root,
             )
             return await self._park_and_rearm("from parked state", budget)
         logger.debug(
-            "MCP server '%s' connection lost (attempt %d/%d), reconnecting in %.0fs: %s: %s",
-            self.name,
-            self._reconnect_retries,
-            _models._MAX_RECONNECT_RETRIES,
-            budget.backoff,
-            type(root).__name__,
-            root,
+            "MCP server connection lost (attempt %d/%d), reconnecting in %.0fs: %s",
+            self._reconnect_retries, _models._MAX_RECONNECT_RETRIES, budget.backoff, type(root).__name__,
         )
         await self._backoff_sleep(budget)
         return not self._shutdown_event.is_set()
@@ -849,19 +821,17 @@ class MCPServerTask:
         if failure_class == "permanent":
             if _errors._is_auth_error(root):
                 detail = (
-                    f"authentication, parking until credentials change; re-authenticate with "
-                    f"`hgnull mcp login {self.name}`"
+                    "authentication, parking until credentials change; re-authenticate with "
+                    "`hgnull mcp login <server>`"
                 )
             elif isinstance(root, _errors.McpCredentialsRejectedError):
                 detail = "connection: credentials rejected, parking until they change"
             else:
                 detail = "connection with a permanent error, parking without retries"
             self._log_park(
-                "MCP server '%s' failed initial %s (state: connecting → parked): %s: %s",
-                self.name,
+                "MCP server failed initial %s (state: connecting → parked): %s",
                 detail,
                 type(root).__name__,
-                root,
             )
             self._arm_auth_park(root)
             self._arm_header_auth_park(root)
@@ -870,34 +840,24 @@ class MCPServerTask:
         if budget.initial_retries > _models._MAX_INITIAL_CONNECT_RETRIES:
             if self._single_instance and not self._is_http():
                 logger.warning(
-                    "MCP server '%s' failed initial connection after %d attempts and is marked single_instance; "
-                    "another process likely holds its resource, parking quietly "
-                    "(no self-probe; an explicit `hgnull mcp` refresh or reconnect revives it): %s: %s",
-                    self.name,
-                    _models._MAX_INITIAL_CONNECT_RETRIES,
-                    type(root).__name__,
-                    root,
+                    "MCP server failed initial connection after %d attempts and is marked single_instance; "
+                    "another process likely holds its resource, parking quietly (no self-probe; "
+                    "an explicit `hgnull mcp` refresh or reconnect revives it): %s",
+                    _models._MAX_INITIAL_CONNECT_RETRIES, type(root).__name__,
                 )
                 return await self._park_initial_failure(
                     exc, "after single-instance resource conflict", budget, quiet=True
                 )
             self._log_park(
-                "MCP server '%s' failed initial connection after %d attempts, parking until a reconnect is "
-                "requested (state: connecting → parked): %s: %s",
-                self.name,
+                "MCP server failed initial connection after %d attempts, parking until a reconnect is "
+                "requested (state: connecting → parked): %s",
                 _models._MAX_INITIAL_CONNECT_RETRIES,
                 type(root).__name__,
-                root,
             )
             return await self._park_initial_failure(exc, "after initial connection failures", budget)
         logger.debug(
-            "MCP server '%s' initial connection failed (attempt %d/%d), retrying in %.0fs: %s: %s",
-            self.name,
-            budget.initial_retries,
-            _models._MAX_INITIAL_CONNECT_RETRIES,
-            budget.backoff,
-            type(root).__name__,
-            root,
+            "MCP server initial connection failed (attempt %d/%d), retrying in %.0fs: %s",
+            budget.initial_retries, _models._MAX_INITIAL_CONNECT_RETRIES, budget.backoff, type(root).__name__,
         )
         await self._backoff_sleep(budget)
         if self._shutdown_event.is_set():
@@ -909,31 +869,24 @@ class MCPServerTask:
             self._permanent_grace_used = True
             self.mark_suspect(f"auth error on proven session: {root}")
             logger.warning(
-                "MCP server '%s': auth error on a previously healthy session — marking suspect and forcing "
-                "one reconnect instead of parking (state: connected → suspect): %s: %s",
-                self.name,
-                type(root).__name__,
-                root,
+                "MCP server: auth error on a previously healthy session — marking suspect and forcing "
+                "one reconnect instead of parking (state: connected → suspect): %s", type(root).__name__,
             )
             self._reconnect_retries, budget.backoff = 0, 1.0
             await asyncio.sleep(_jittered(1.0))
             return not self._shutdown_event.is_set()
         if isinstance(root, _errors.McpCredentialsRejectedError):
             self._log_park(
-                "MCP server '%s' hit a permanent error, parking until its credentials change (state: connected → "
-                "parked): %s: %s",
-                self.name,
+                "MCP server hit a permanent error, parking until its credentials change (state: connected → "
+                "parked): %s",
                 type(root).__name__,
-                root,
             )
         else:
             self._log_park(
-                "MCP server '%s' hit a permanent error, parking without retries; will self-probe after %ds, backing "
-                "off to 1h (state: connected → parked): %s: %s",
-                self.name,
+                "MCP server hit a permanent error, parking without retries; will self-probe after %ds, backing "
+                "off to 1h (state: connected → parked): %s",
                 _models._PARKED_RETRY_INTERVAL,
                 type(root).__name__,
-                root,
             )
         self._arm_auth_park(root)
         self._arm_header_auth_park(root)
@@ -956,11 +909,7 @@ class MCPServerTask:
             inputs, _names = _transport._connect_inputs(self.name, fresh)
             key = _header_auth_park_key(_registration._identity_digest(inputs), fresh)
         except Exception:
-            logger.debug(
-                "MCP server '%s': cannot resolve its connection inputs; letting the parked probe run",
-                self.name,
-                exc_info=True,
-            )
+            logger.debug("MCP server: cannot resolve its connection inputs; letting the parked probe run")
             return False
         return key == self._header_auth_park
 
@@ -994,7 +943,7 @@ class MCPServerTask:
             try:
                 await asyncio.wait_for(self._task, timeout=10)
             except TimeoutError:
-                logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
+                logger.warning("MCP server shutdown timed out, cancelling task")
                 self._task.cancel()
                 try:
                     await self._task
@@ -1286,7 +1235,7 @@ class MCPServerTask:
         self._resolved_identity = _registration._identity_digest(inputs)
         self._sends_header_credentials = bool(configured_header_names)
         url, headers = inputs
-        logger.debug("MCP server '%s': connecting to %s", self.name, url)
+        logger.debug("MCP server: connecting over HTTP")
         self._http_rejection = {}
         mode = str(config.get("protocol", "auto")).lower().strip()
         if mode in ("legacy", "handshake") and not any(key.lower() == "mcp-protocol-version" for key in headers):

@@ -4,7 +4,8 @@ password cache, /dev/tty prompt, the quote-aware shell scanner behind the real-s
 Split out of ``tools/terminal_tool.py``; every public/patched name is re-imported there so
 ``tools.terminal_tool.<name>`` keeps resolving (and monkeypatching) as before."""
 
-import hashlib
+import hmac
+import secrets
 import logging
 import os
 import platform
@@ -30,6 +31,8 @@ logger = logging.getLogger("tools.terminal_tool")
 # cached password in a long-lived process.
 _sudo_password_cache: dict[str, str] = {}
 _sudo_password_cache_lock = threading.Lock()
+# Mask origins only need to be stable within this process.
+_ORIGIN_KEY = secrets.token_bytes(32)
 
 # Only populated while invoking a UI callback; preserve the zero-argument callback API.
 _sudo_prompt_command: ContextVar[str] = ContextVar("sudo_prompt_command", default="")
@@ -86,7 +89,7 @@ def _register_piped_sudo_password(password: str) -> None:
     One origin per distinct password, never unregistered: a wrong password is usually one typo off
     the real one, and a background process can still print a leftover line after the cache entry
     is dropped. Repeats of the same password publish the same origin, so nothing grows per call."""
-    origin = "sudo-password:" + hashlib.sha256(password.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    origin = "sudo-password:" + hmac.digest(_ORIGIN_KEY, password.encode("utf-8", "surrogatepass"), "sha256").hex()[:32]
     # A typed sudo password is a known credential, often under the 8-character vault-value floor.
     publish_secret_source_values(get_hermes_home(), {"SUDO_PASSWORD": password}, origin=origin,
                                  min_chars=MIN_KNOWN_SECRET_CHARS)
@@ -521,12 +524,12 @@ def _transform_sudo_command(
         return command, None
 
     # Scope-aware read: under multiplex the process env may hold another profile's SUDO_PASSWORD;
-    # unscoped callers (UnscopedSecretError) keep the os.environ read.
+    # never fall back to another profile if credential resolution fails.
     try:
         from agent.secret_scope import get_secret
         _configured_password = get_secret("SUDO_PASSWORD")
     except Exception:
-        _configured_password = os.environ.get("SUDO_PASSWORD")
+        return command, None
     has_configured_password = _configured_password is not None
     sudo_password = _configured_password if has_configured_password else _get_cached_sudo_password()
 

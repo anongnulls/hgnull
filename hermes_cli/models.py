@@ -27,6 +27,7 @@ from typing import Any, Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import TypeGuard
 
+from utils.safe_diagnostics import safe_detail
 from agent.proxy_bypass import is_loopback_host
 from agent.bedrock_service_tiers import BEDROCK_ULTRAFAST_ROUTES, bedrock_fast_mode_overrides
 from hermes_cli.route_identity import normalize_route_base_url
@@ -1541,7 +1542,7 @@ def _profile_live_catalog(normalized: str) -> Optional[list[str]]:
         try:
             live = profile.fetch_models()
         except Exception as exc:  # a failed subprocess launch degrades to the curated list, like api_key below
-            logger.debug("external_process catalog fetch failed for %s: %s", normalized, exc)
+            logger.debug("external_process catalog fetch failed for %s: %s", safe_detail(normalized), type(exc).__name__)
             live = None
         # Same merge as setup (`_model_flow_plugin_provider`) so /model, the Desktop picker and
         # `hermes model` offer one list: live ids plus any pinned id the probe omitted.
@@ -1822,7 +1823,7 @@ def _credential_fingerprint(provider: str) -> str:
     stable principal selected by its read-only resolver: routine token and pool-state writes must
     not discard an account-scoped catalog, while a real account switch must invalidate it.
     """
-    import hashlib
+    from agent.fingerprints import persistent_digest
 
     parts: list[str] = []
     try:
@@ -1934,10 +1935,7 @@ def _credential_fingerprint(provider: str) -> str:
             for path in _isolated_or_ambient(rel):
                 _mtime_part(str(path), path)
 
-    blob = "|".join(parts).encode("utf-8", errors="replace")
-    # blake2b, not sha256: fingerprint only (collisions = a harmless cache miss), and CodeQL's
-    # weak-sensitive-data-hashing rule flags sha256 over env vars named *API_KEY*/*TOKEN*.
-    return hashlib.blake2b(blob, digest_size=8).hexdigest()
+    return persistent_digest(json.dumps(parts), purpose="provider-catalog")
 
 
 def _load_provider_models_cache() -> dict:
@@ -2518,13 +2516,13 @@ def _custom_endpoint_fingerprint(
     api_key: Any, api_mode: Optional[str], headers: Optional[dict[str, str]]) -> str:
     """Custom endpoints have no ``PROVIDER_REGISTRY`` slug, so hash exactly what callers pass to
     :func:`fetch_api_models`: a rotated ``api_key``, changed ``api_mode`` or edited ``extra_headers``
-    each bust the cache entry. blake2b for the same CodeQL rationale as ``_credential_fingerprint``."""
-    import hashlib
+    each bust the cache entry."""
+    from agent.fingerprints import persistent_digest
 
     from agent.command_token_source import CommandTokenSource
     identity = api_key.cache_identity if isinstance(api_key, CommandTokenSource) else api_key
-    blob = "|".join((identity or "", api_mode or "", json.dumps(headers or {}, sort_keys=True)))
-    return hashlib.blake2b(blob.encode("utf-8", errors="replace"), digest_size=8).hexdigest()
+    blob = json.dumps([identity or "", api_mode or "", headers or {}], sort_keys=True)
+    return persistent_digest(blob, purpose="custom-catalog")
 
 
 def _cache_entry_valid(

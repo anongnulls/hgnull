@@ -163,9 +163,9 @@ def begin_provider_setup(surface: str, provider: Any, *, hermes_home: Any = None
                 "pid": pid, "start_time": get_process_start_time(pid), "started_at": time.time(),
                 "surface": surface, "provider": fields["provider"],
             }
-            tmp = marker.with_name(f".{marker.name}.tmp")
-            tmp.write_text(json.dumps(record), encoding="utf-8")
-            os.replace(tmp, marker)
+            from utils.files import atomic_write_text
+
+            atomic_write_text(marker, json.dumps(record), mode=0o600)
             _save_row(fields)
             return SetupFlow(home=str(home), surface=surface, provider=fields["provider"], marker=marker)
     except Exception:

@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from utils import atomic_json_write, atomic_write_text
 
 from hermes_constants import openrouter_variant_base
@@ -210,7 +212,7 @@ def _models_dev_id(
             if (key, alias) not in _UNKNOWN_CATALOG_PROVIDER_WARNED:
                 _UNKNOWN_CATALOG_PROVIDER_WARNED.add((key, alias))
                 logger.warning("providers.%s: catalog_provider %r is neither a hgnull provider id nor a "
-                               "models_dev id; ignoring", key, alias)
+                               "models_dev id; ignoring", safe_detail(key), safe_detail(alias))
             mdev_id = None
     return mdev_id
 

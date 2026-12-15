@@ -205,10 +205,8 @@ async def test_mcp_server(name: str, profile: Optional[str] = None, refresh: boo
 
     try:  # probe blocks on a dedicated MCP event loop — keep it off the FastAPI loop
         result = await asyncio.to_thread(_secret_scoped(profile, _probe))
-    except Exception as exc:
-        from hermes_cli.mcp_config import redact_mcp_probe_text
-
-        return {"ok": False, "error": redact_mcp_probe_text(exc), "tools": []}
+    except Exception:
+        return {"ok": False, "error": "MCP server probe failed.", "tools": []}
     if not result["ok"]:
         return {"ok": False, "error": result.get("error", ""), "tools": []}
     payload: dict[str, Any] = {"ok": True, "tools": result["tools"]}
@@ -224,7 +222,7 @@ async def auth_mcp_server(name: str, request: Request, profile: Optional[str] = 
     """Start MCP OAuth and hand the authorization URL to the dashboard browser."""
     from hermes_cli.mcp_config import _get_mcp_servers
     from hermes_constants import get_hermes_home
-    from tools.mcp.auth.flows import DashboardOAuthFlow, exception_message
+    from tools.mcp.auth.flows import DashboardOAuthFlow
 
     _require_token(request)
     _gc_mcp_oauth_flows()
@@ -277,8 +275,8 @@ async def auth_mcp_server(name: str, request: Request, profile: Optional[str] = 
     threading.Thread(target=_run_dashboard_mcp_oauth, args=(flow, cfg), daemon=True, name=f"mcp-oauth-{name}").start()
     try:
         await flow.wait_for_authorization_url(timeout=30)
-    except Exception as exc:
-        flow.mark_error(exception_message(exc))
+    except Exception:
+        flow.mark_error("Could not start MCP sign-in.")
     return flow.snapshot()
 
 

@@ -1,9 +1,9 @@
-"""``hermes dashboard password``: set the dashboard sign-in without the TTY prompt ``hermes dashboard`` offers.
+"""``hgnull dashboard password``: set the dashboard sign-in without the TTY prompt ``hgnull dashboard`` offers.
 
 The command writes what that prompt writes (``dashboard.basic_auth``: username, an scrypt hash, a signing
 secret when ``config.yaml`` has none; see ``test_dashboard_auth_prompt.py``), reads the password from
 standard input with ``--password-stdin``, never from argv, and never prints or stores it. The same
-credentials then sign in on an old ``hermes serve`` bound to a wildcard address and on the gateway's own
+credentials then sign in on an old ``hgnull serve`` bound to a wildcard address and on the gateway's own
 Webapp listener, each started after the change; a listener restarted after a change ends the sign-ins
 made with the old password.
 """
@@ -85,7 +85,7 @@ def test_the_password_is_stored_as_a_hash_with_a_signing_secret_and_never_shown(
     assert _files_holding(home, PASSWORD) == []
     assert stat.S_IMODE((home / "config.yaml").stat().st_mode) == 0o600
     assert "The gateway is running" not in result.stdout  # no gateway in this home
-    assert "A gateway or hermes dashboard / hermes serve started from now on uses it." in result.stdout
+    assert "A gateway or hgnull dashboard / hgnull serve started from now on uses it." in result.stdout
 
 
 def test_with_the_secret_in_the_environment_a_secret_is_still_written_like_the_prompt_does(tmp_path):
@@ -225,7 +225,7 @@ def test_a_username_template_on_an_override_it_removes_is_refused_before_any_wri
 
 def test_a_named_profile_gets_its_own_sign_in(tmp_path):
     _, env = _home(tmp_path)
-    default_root = tmp_path / "user" / ".hermes"
+    default_root = tmp_path / "user" / ".hgnull"
     profile = default_root / "profiles" / "work"
     profile.mkdir(parents=True)
     write_config(default_root)
@@ -237,7 +237,7 @@ def test_a_named_profile_gets_its_own_sign_in(tmp_path):
     assert _verify_password(PASSWORD, _basic_auth(profile)["password_hash"])
     assert _basic_auth(default_root) == {}
     assert "This is profile 'work''s own sign-in" in result.stdout
-    assert "set those with hermes -p default dashboard password." in result.stdout  # the shared listeners'
+    assert "set those with hgnull -p default dashboard password." in result.stdout  # the shared listeners'
 
 
 def _wait_ready(proc) -> list[str]:
@@ -296,16 +296,20 @@ def test_a_restart_keeps_sign_ins_and_one_after_a_change_ends_them(tmp_path):
             assert _sign_in(base, PASSWORD)[0] == 401
 
 
-def test_an_override_in_the_checkouts_dotenv_is_named_and_refused(tmp_path):
-    """The CLI and ``gateway.run`` both load ``<checkout>/.env`` after the home's, so a sign-in key there
+def test_an_override_in_the_checkouts_dotenv_is_named_and_refused(tmp_path, monkeypatch):
+    """With ambient auth enabled, both the CLI and ``gateway.run`` load ``<checkout>/.env`` after the home's, so a sign-in key there
     comes back on every restart. Checked in-process against a real file: the shared checkout's own
     ``.env`` would leak into every other test the runner starts."""
     from hermes_cli.dashboard_password import _checkout_refusal
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     project_env = tmp_path / ".env"
     assert _checkout_refusal(project_env) is None  # absent
     project_env.write_text("OTHER_KEY=x\nHGNULL_DASHBOARD_BASIC_AUTH_USERNAME=\n")
     assert _checkout_refusal(project_env) is None  # empty values override nothing
     project_env.write_text("export HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD='throwaway-checkout-pw'\n")
+    monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH")
+    assert _checkout_refusal(project_env) is None
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     refusal = _checkout_refusal(project_env)
     assert refusal is not None
     assert "HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD" in refusal and str(project_env) in refusal
@@ -317,6 +321,7 @@ def test_a_checkout_override_counts_only_when_the_loader_would_supply_it(tmp_pat
     """``${VAR}`` in the checkout's ``.env`` is expanded like ``load_hermes_dotenv`` does, against the
     environment as it is after the cleanup; an empty result overrides nothing."""
     from hermes_cli.dashboard_password import _checkout_refusal
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.delenv("PR4_UNSET_REF", raising=False)
     project_env = tmp_path / ".env"
     project_env.write_text("HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD=${PR4_UNSET_REF}\n")
@@ -331,6 +336,7 @@ def test_a_checkout_override_follows_the_loaders_precedence(tmp_path, monkeypatc
     environment already sets (warned about separately) wins over it; without one the checkout layer
     overrides that value too. A key in the home's ``.env`` the cleanup removes is no gap-filler."""
     from hermes_cli.dashboard_password import _checkout_refusal
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     home = tmp_path / "home"
     home.mkdir()
     project_env = tmp_path / ".env"
@@ -434,7 +440,7 @@ def test_a_profile_password_never_claims_the_shared_gateway_that_serves_the_prof
 
 
 def test_with_a_sticky_profile_every_printed_command_names_its_home(tmp_path):
-    """After ``hermes profile use work`` a bare ``hermes ...`` runs as ``work``: the commands printed for
+    """After ``hgnull profile use work`` a bare ``hgnull ...`` runs as ``work``: the commands printed for
     the default home's shared gateway must say ``-p default``, or following them rotates ``work`` again."""
     def prepare(home, _env):
         config = json.loads((home / "config.yaml").read_text())
@@ -448,9 +454,9 @@ def test_with_a_sticky_profile_every_printed_command_names_its_home(tmp_path):
         result = gateway.cli("dashboard", "password", "--username", USER, "--password-stdin", stdin=PASSWORD + "\n")
         assert result.returncode == 0, result.stdout
         assert _verify_password(PASSWORD, _basic_auth(gateway.home / "profiles" / "work")["password_hash"])
-        assert "change them with hermes -p default dashboard password." in result.stdout
-        assert "set those with hermes -p default dashboard password." in result.stdout
-        bare = [line for line in result.stdout.splitlines() if " hermes dashboard password" in line]
+        assert "change them with hgnull -p default dashboard password." in result.stdout
+        assert "set those with hgnull -p default dashboard password." in result.stdout
+        bare = [line for line in result.stdout.splitlines() if " hgnull dashboard password" in line]
         assert bare == [], bare
 
 
@@ -464,4 +470,4 @@ def test_the_new_password_signs_in_on_the_gateways_webapp(tmp_path):
         assert _sign_in(base, "wrong-password")[0] == 401
         again = gateway.cli("dashboard", "password", "--username", USER, "--password-stdin", stdin=PASSWORD + "\n")
         assert again.returncode == 0, again.stdout
-        assert "The gateway is running: restart it to use the new sign-in (hermes -p default gateway restart)." in again.stdout
+        assert "The gateway is running: restart it to use the new sign-in (hgnull -p default gateway restart)." in again.stdout

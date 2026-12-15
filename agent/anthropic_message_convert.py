@@ -10,6 +10,8 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.image_eviction_policy import images_all_within_many_image_limit, outbound_image_retire_count
 from agent.anthropic_thinking_policy import anthropic_thinking_route, route_replays_prior_thinking
 
@@ -712,7 +714,7 @@ def _fix_blank_text_blocks_in_list(
         logger.warning(
             "Pre-call sanitizer: dropped blank text content block "
             "(message_index=%d role=%s location=%s block_index=%d block_type=text)",
-            msg_index, role, location, block_index,
+            msg_index, safe_detail(role), safe_detail(location), block_index,
         )
     kept = kept or [_text_block(placeholder_text)]
     _apply_assistant_cache_control_to_last_cacheable_block(kept, relocated_cache_control)

@@ -318,8 +318,9 @@ async def post_agent_plugin_activate(request: Request):
         body = {}
     name = _validate_plugin_name(str((body or {}).get("name") or ""))
     from hermes_constants import get_hermes_home, hermes_home_key, profile_name_for_home
-    home = Path(str((body or {}).get("home") or "")).expanduser()
-    profile = profile_name_for_home(home) if str(home) not in ("", ".") else None
+    from hermes_cli.web_paths import local_path
+    home = local_path(str((body or {}).get("home") or ""))
+    profile = profile_name_for_home(home) if home.is_absolute() else None
     if profile is None:
         raise HTTPException(status_code=400, detail="Not a hgnull profile home.")
     from hermes_cli.plugins_activation import go_live_outcome
@@ -436,12 +437,9 @@ async def serve_plugin_asset(plugin_name: str, file_path: str, profile: Optional
     if plugin is None:
         raise HTTPException(status_code=404, detail="Plugin not found")
 
-    base = Path(plugin["_dir"])
-    target = (base / file_path).resolve()
-
-    if not target.is_relative_to(base.resolve()):
-        raise HTTPException(status_code=403, detail="Path traversal blocked")
-    if not target.exists() or not target.is_file():
+    from hermes_cli.web_paths import asset_path
+    target = asset_path(Path(plugin["_dir"]), file_path)
+    if not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
 
     media_type = _PLUGIN_ASSET_CONTENT_TYPES.get(target.suffix.lower())

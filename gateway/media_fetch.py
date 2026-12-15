@@ -99,7 +99,6 @@ def fetch_remote_media(path: str) -> Optional[str]:
     if env is None:
         return None
     from gateway.platforms.base import DOCUMENT_CACHE_DIR, _normalize_media_tag_path, validate_media_delivery_path
-    from gateway.platforms.base_log_safety import _log_safe_path
     from terminal_backends.environment import FileFetchError
 
     remote_home = getattr(env, "_remote_home", None)
@@ -123,14 +122,14 @@ def fetch_remote_media(path: str) -> Optional[str]:
         dest.parent.mkdir(parents=True, exist_ok=True)
         env.fetch_file(resolved, dest, max_bytes=_FETCH_MAX_BYTES)
     except FileFetchError as exc:
-        logger.warning("Remote media fetch of %s skipped: %s", _log_safe_path(candidate), exc)
+        logger.warning("Remote media fetch skipped (%s)", type(exc).__name__)
         return None
     except Exception:
-        logger.warning("Remote media fetch of %s failed", _log_safe_path(candidate), exc_info=True)
+        logger.warning("Remote media fetch failed")
         return None
     validated = validate_media_delivery_path(str(dest))
     if not validated:
         dest.unlink(missing_ok=True)
         return None
-    logger.info("Fetched remote media %s from the %s sandbox", _log_safe_path(candidate), type(env).__name__)
+    logger.info("Fetched remote media from the sandbox")
     return validated

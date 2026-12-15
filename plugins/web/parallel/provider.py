@@ -57,7 +57,7 @@ class ParallelWebSearchProvider(BaseWebSearchProvider):
             if use_keyless("parallel", provider_env("PARALLEL_API_KEY"), "search"):
                 return keyless_search("Parallel", "parallel", query, limit, logger)
             mode = _resolve_search_mode()
-            logger.info("Parallel search: '%s' (mode=%s, limit=%d)", query, mode, limit)
+            logger.info("Parallel search (limit=%d)", limit)
             response = _get_sync_client().beta.search(search_queries=[query], objective=query, mode=mode, max_results=min(limit, SEARCH_LIMIT_CAP))
             return search_ok([
                 web_hit(r.url or "", r.title or "", " ".join(r.excerpts or []), i + 1)

@@ -469,8 +469,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
         browser call for the task starts a fresh supervisor via ``get_or_start``."""
         if failures < MAX_POST_ATTACH_RECONNECT_FAILURES:
             return False
-        logger.warning("CDP supervisor %s: stopped after %s failed reconnect attempts: %s",
-                       self.task_id, failures, _redact_cdp_error_text(e))
+        logger.warning("CDP supervisor: stopped after %s failed reconnect attempts: %s", failures, type(e).__name__)
         if SUPERVISOR_REGISTRY.get(self.task_id) is self:
             SUPERVISOR_REGISTRY._pop(self.task_id)
         return True
@@ -493,9 +492,9 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                 reconnect_failures += 1
                 if self._reconnect_budget_spent(reconnect_failures, e):
                     return
-                logger.warning("CDP supervisor %s: connect failed (attempt %s/%s): %s",
-                               self.task_id, reconnect_failures, MAX_POST_ATTACH_RECONNECT_FAILURES,
-                               _redact_cdp_error_text(e))
+                logger.warning(
+                    "CDP supervisor: connect failed (attempt %s/%s): %s",
+                    reconnect_failures, MAX_POST_ATTACH_RECONNECT_FAILURES, type(e).__name__)
                 await asyncio.sleep(min(backoff, 10.0))
                 backoff = min(backoff * 2, 10.0)
                 continue
@@ -519,9 +518,9 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                 reconnect_failures += 1
                 if self._reconnect_budget_spent(reconnect_failures, e):
                     return
-                logger.warning("CDP supervisor %s: session dropped after %.1fs (attempt %s/%s): %s",
-                               self.task_id, time.time() - last_success_at, reconnect_failures,
-                               MAX_POST_ATTACH_RECONNECT_FAILURES, _redact_cdp_error_text(e))
+                logger.warning(
+                    "CDP supervisor: session dropped after %.1fs (attempt %s/%s): %s",
+                    time.time() - last_success_at, reconnect_failures, MAX_POST_ATTACH_RECONNECT_FAILURES, type(e).__name__)
             finally:
                 self._set_active(False)
                 if not reader_task.done():

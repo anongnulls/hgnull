@@ -213,7 +213,7 @@ class WhatsAppBehaviorMixin(OwnAccessPolicyMixin):
             try:
                 compiled.append(re.compile(pattern, re.IGNORECASE))
             except re.error as exc:
-                logger.warning("[%s] Invalid WhatsApp mention pattern %r: %s", self.name, pattern, exc)
+                logger.warning("Invalid WhatsApp mention pattern (%s)", type(exc).__name__)
         if compiled:
             logger.info("[%s] Loaded %d WhatsApp mention pattern(s)", self.name, len(compiled))
         return compiled

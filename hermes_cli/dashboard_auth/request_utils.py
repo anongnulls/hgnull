@@ -127,7 +127,10 @@ def access_token_max_age(session) -> int:
 
 def unreachable_response(provider_name: str) -> JSONResponse:
     """503 for a transient IDP/backing-store outage (never a forced re-login)."""
-    return JSONResponse({"detail": f"Auth provider {provider_name!r} unreachable"}, status_code=503)
+    # Callers may hold an exception message. Only publish an actual registered name.
+    name = next((p.name for p in list_session_providers() if p.name == provider_name), None)
+    detail = f"Auth provider {name!r} unreachable" if name else "Auth provider unreachable"
+    return JSONResponse({"detail": detail}, status_code=503)
 
 
 def scan_session_providers(

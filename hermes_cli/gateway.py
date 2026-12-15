@@ -5,6 +5,7 @@ Handles: hgnull gateway [run|start|stop|restart|status|install|uninstall|setup]
 
 import asyncio
 import contextlib
+from hermes_cli.output_privacy import display_text
 from hermes_cli.cli_output import line_input
 from hermes_cli.gateway_host_record import _discard_dead_host_record, _forget_host_gateway_probe
 import json
@@ -1609,7 +1610,7 @@ def kill_gateway_processes(force: bool = False, exclude_pids: set | None = None,
         from hermes_cli.update_fleet_scope import partition_gateway_pids_by_scope
         pids, foreign = partition_gateway_pids_by_scope(pids)
         for pid, home in foreign:
-            print(f"↷ PID {pid}: gateway of {'another hgnull home (' + home + ')' if home else 'an unreadable home'} — left alone")
+            print(display_text(f"↷ PID {pid}: gateway of {'another hgnull home (' + home + ')' if home else 'an unreadable home'} — left alone"))
     for pid in pids:
         try:
             expected_start_time = None
@@ -3033,6 +3034,22 @@ def _prepare_service_launcher(*, system: bool = False, run_as_user: str | None =
         reset_hermes_home_override(token)
 
 
+def _write_systemd_unit(path: Path, unit: str) -> None:
+    """Only non-credential runtime pointers belong in a service definition."""
+    from hermes_cli.gateway_bundled_env import BUNDLED_RESOURCE_ENV_VARS
+    from utils.files import atomic_write_text
+
+    allowed = {"HOME", "USER", "LOGNAME", "LD_LIBRARY_PATH", "PATH", "HGNULL_HOME",
+               "HGNULL_SUPERVISED_CHILD", *BUNDLED_RESOURCE_ENV_VARS}
+    for line in unit.splitlines():
+        field, _, value = line.strip().partition("=")
+        if field.strip() == "Environment":
+            assignments = shlex.split(value)
+            if not assignments or any(pair.partition("=")[0] not in allowed for pair in assignments):
+                raise ValueError("Unexpected environment setting in service definition")
+    atomic_write_text(path, unit, mode=0o600)
+
+
 def generate_systemd_unit(system: bool = False, run_as_user: str | None = None) -> str:
     from hermes_cli._launchers import installation_command
 
@@ -3228,7 +3245,7 @@ def refresh_systemd_unit_if_needed(system: bool = False) -> bool:
         return False
 
     _prepare_service_launcher(system=system, run_as_user=expected_user)
-    unit_path.write_text(new_unit, encoding="utf-8")
+    _write_systemd_unit(unit_path, new_unit)
     _run_systemctl(["daemon-reload"], system=system, check=True, timeout=30)
     print(f"↻ Updated gateway {_service_scope_label(system)} service definition to match the current hgnull install")
     return True
@@ -3461,7 +3478,7 @@ def systemd_install(
         sys.exit(1)
     print(f"Installing {scope_label} systemd service to: {unit_path}")
     _prepare_service_launcher(system=system, run_as_user=run_as_user)
-    unit_path.write_text(new_unit, encoding="utf-8")
+    _write_systemd_unit(unit_path, new_unit)
 
     _run_systemctl(["daemon-reload"], system=system, check=True, timeout=30)
     if enable_on_startup:

@@ -56,7 +56,7 @@ async def _send_one(adapter: Any, chat_id: str, url: str, alt: Optional[str], me
         return await adapter.send_image(chat_id=chat_id, image_url=url, caption=alt or None, metadata=metadata)
     except Exception as exc:  # a per-photo failure is reported, never fatal to the batch
         from plugins.platforms.telegram.adapter import _redact_telegram_error_text
-        logger.warning("[%s] Photo send failed: %s", adapter.name, _redact_telegram_error_text(exc), exc_info=True)
+        logger.warning("[%s] Photo send failed: %s", adapter.name, type(exc).__name__)
         return SendResult(success=False, error=_redact_telegram_error_text(exc))
 
 
@@ -78,12 +78,11 @@ async def send_animations(adapter: Any, chat_id: str, animations: list[tuple], m
             result = await adapter.send_animation(
                 chat_id=chat_id, animation_url=image_url, caption=alt_text or None, metadata=metadata)
         except Exception as exc:  # a per-GIF failure is reported, never fatal to the batch
-            from plugins.platforms.telegram.adapter import _redact_telegram_error_text
-            logger.error("[%s] Error sending image: %s", adapter.name, _redact_telegram_error_text(exc), exc_info=True)
+            logger.error("[%s] Error sending image: %s", adapter.name, type(exc).__name__)
             continue
         uncertain = _uncertain(result)
         if not result.success and not uncertain:
-            logger.error("[%s] Failed to send image: %s", adapter.name, result.error)
+            logger.error("[%s] Failed to send image", adapter.name)
         ambiguous = ambiguous or uncertain
         delivered = delivered or (result.success and not result.link_fallback) or uncertain
     return delivered, ambiguous
@@ -122,7 +121,7 @@ def _open_chunk(adapter: Any, stack: contextlib.ExitStack, chunk: list[tuple], i
         source: Any = image_url
         if (local_path := _local_path(image_url)) is not None:
             if not os.path.exists(local_path):
-                logger.warning("[%s] Skipping missing image in media group: %s", adapter.name, local_path)
+                logger.warning("[%s] Skipping missing image in media group", adapter.name)
                 failed.append((local_path, "file not found"))
                 continue
             # Pre-compress large rasters so the upload stays under media_write_timeout.
@@ -145,7 +144,6 @@ async def _send_chunk(adapter: Any, chat_id: str, media: list, opened: list, met
     budget), plus one retry without a stale forum topic. Returns the metadata the rest of the batch
     should use; raises the send's error."""
     from plugins.platforms.telegram import telegram_send_errors as kinds
-    from plugins.platforms.telegram.adapter import _redact_telegram_error_text as redact
 
     def reset() -> None:
         for fh in opened:
@@ -169,7 +167,7 @@ async def _send_chunk(adapter: Any, chat_id: str, media: list, opened: list, met
                     raise
                 delay = kinds.same_request_backoff(attempt)
                 logger.warning("[%s] Telegram 5xx on media group (attempt %d/%d), resending it in %.1fs: %s",
-                               adapter.name, attempt + 1, kinds.SAME_REQUEST_ATTEMPTS, delay, redact(err))
+                               adapter.name, attempt + 1, kinds.SAME_REQUEST_ATTEMPTS, delay, type(err).__name__)
                 await asyncio.sleep(delay)
                 reset()
 
@@ -199,7 +197,6 @@ async def send_photo_album(
     ``per_photo_fallback`` is off: the first refused chunk's photos and every later one, in order,
     for the caller to send its own way) and
     ``ambiguous`` (a chunk was sent but never confirmed) whenever any applies."""
-    from plugins.platforms.telegram.adapter import _redact_telegram_error_text as redact
     failed: list[tuple[str, str]] = []
     deferred: list[str] = []
     linked: list[str] = []
@@ -227,11 +224,11 @@ async def send_photo_album(
                 if reply_lost(err):
                     logger.warning(
                         "[%s] send_media_group reply lost (chunk %d/%d); not resending, it may have been posted: %s",
-                        adapter.name, chunk_idx + 1, len(chunks), redact(err), exc_info=True)
+                        adapter.name, chunk_idx + 1, len(chunks), type(err).__name__)
                     ambiguous = delivered = True
                     continue
                 logger.warning("[%s] send_media_group refused (chunk %d/%d), falling back to per-image: %s",
-                               adapter.name, chunk_idx + 1, len(chunks), redact(err), exc_info=True)
+                               adapter.name, chunk_idx + 1, len(chunks), type(err).__name__)
         if per_photo_fallback:
             each_delivered, each_ambiguous = await _send_each(adapter, chat_id, sent, metadata, human_delay, failed, deferred, linked)
             delivered, ambiguous = delivered or each_delivered, ambiguous or each_ambiguous

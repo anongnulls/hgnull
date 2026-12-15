@@ -12,6 +12,7 @@ import contextlib
 import subprocess
 from urllib.parse import urlparse
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.cli_output import line_input
 from hermes_cli.config import clear_model_endpoint_credentials
 
@@ -27,7 +28,7 @@ def _note_setup_failure(failure_class: str) -> None:
 
 def _say(*lines: str) -> None:
     """``print`` each line (``""`` = blank line); one call per banner block."""
-    print("\n".join(lines))
+    print(display_text("\n".join(lines)))
 
 
 def _ask(prompt: str, *, secret: bool = False, raw: bool = False, cancel_msg: str | None = "\nCancelled.",
@@ -124,7 +125,7 @@ def _finish_model(selected, provider: str, done: str, *, no_change: str = "No ch
         print(no_change)
         return None
     model = _persist_model(selected, provider, **persist_kw)
-    print(done)
+    print(display_text(done))
     return model
 
 
@@ -311,7 +312,7 @@ def _print_numbered(title: str, rows: list, default_idx: int) -> None:
     print(title)
     for i, row in enumerate(rows, 1):
         marker = "→" if (i - 1) == default_idx else " "
-        print(f"  {marker} {i}. {row}")
+        print(display_text(f"  {marker} {i}. {row}"))
 
 
 def _prompt_auth_credentials_choice(title: str) -> str:

@@ -7,6 +7,8 @@ Prompt strings and config write order are behavior.
 
 from __future__ import annotations
 
+from hermes_cli.output_privacy import display_endpoint, display_text
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.model_setup_flows_common import (
     _ask, _ensure_dict_section, _finish_model, _note_setup_failure, _pick_model_or_prompt, _say)
 
@@ -58,9 +60,9 @@ def _model_flow_bedrock_api_key(config, region, current_model=""):
     if existing_key:
         from hermes_cli.env_loader import format_secret_source_suffix
         source_suffix = format_secret_source_suffix(existing_source or "AWS_BEARER_TOKEN_BEDROCK")
-        print(f"  Bedrock API Key: {existing_key[:12]}... ✓{source_suffix}")
+        print(f"  Bedrock API Key: configured ✓{safe_detail(source_suffix)}")
     else:
-        _say(f"  Endpoint: {mantle_base_url}", "")
+        _say(f"  Endpoint: {display_endpoint(mantle_base_url)}", "")
         api_key = _ask("  Bedrock API Key: ", secret=True, cancel_msg="")
         if api_key is None:
             return
@@ -96,7 +98,7 @@ def _model_flow_bedrock_api_key(config, region, current_model=""):
     # Saved as a custom provider pointing to bedrock-mantle (no inline endpoint fields).
     if _finish_model(selected, "custom:bedrock-mantle", f"  Default model set to: {selected} (via Bedrock API Key, {region})",
                      no_change="  No change.", drop_base_url=True, drop_api_mode=True, finish=_finish) is not None:
-        print(f"  Endpoint: {mantle_base_url}")
+        print(f"  Endpoint: {display_endpoint(mantle_base_url)}")
 
 
 _BEDROCK_EXCLUDE_PREFIXES = ("stability.", "cohere.embed", "twelvelabs.", "us.stability.", "us.cohere.embed",
@@ -184,7 +186,7 @@ def _model_flow_bedrock(config, current_model=""):
         return
 
     # 3. Model discovery — try live API first, fall back to static list
-    print(f"  Discovering models in {region}...")
+    print(display_text(f"  Discovering models in {region}..."))
     live_models = discover_bedrock_models(region)
     if live_models:
         model_list = _bedrock_text_model_ids(live_models, region)

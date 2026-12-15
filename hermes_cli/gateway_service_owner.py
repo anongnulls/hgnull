@@ -383,7 +383,7 @@ def refuse_temp_home_service_write(definition: str, kind: str) -> bool:
     temp_home = temp_home_in_service_definition(definition)
     if temp_home is None:
         return False
-    print(f"✗ Refusing to write the gateway {kind}: HGNULL_HOME resolves to a temporary directory ({temp_home}).")
+    print(f"✗ Refusing to write the gateway {kind}: HGNULL_HOME resolves to a temporary directory.")
     print(
         "  This usually means a test/E2E environment exported HGNULL_HOME. "
         "Unset it (or run from a clean shell) and retry."

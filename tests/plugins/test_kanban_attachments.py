@@ -323,3 +323,126 @@ def test_cli_attach_attachments_and_rm(kanban_home, tmp_path):
         assert kb.list_attachments(conn, task_id) == []
     finally:
         conn.close()
+
+
+@pytest.mark.platforms("posix")
+def test_upload_refuses_symlinked_task_directory(client, tmp_path):
+    task_id = _create_task_via_api(client)
+    path = kb.task_attachments_dir(task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    path.symlink_to(outside, target_is_directory=True)
+    response = client.post(
+        f"/api/plugins/kanban/tasks/{task_id}/attachments",
+        files={"file": ("sample.txt", b"sample", "text/plain")},
+    )
+    assert response.status_code == 400
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.platforms("posix")
+def test_upload_skips_dangling_link_and_does_not_replace_existing_files(client, tmp_path):
+    task_id = _create_task_via_api(client)
+    path = kb.task_attachments_dir(task_id)
+    path.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (path / "sample.txt").symlink_to(outside)
+    (path / "sample (1).txt").write_bytes(b"old")
+    response = client.post(
+        f"/api/plugins/kanban/tasks/{task_id}/attachments",
+        files={"file": ("sample.txt", b"sample", "text/plain")},
+    )
+    assert response.status_code == 200
+    assert response.json()["attachment"]["filename"] == "sample (2).txt"
+    assert not outside.exists()
+    assert (path / "sample (1).txt").read_bytes() == b"old"
+
+
+@pytest.mark.platforms("posix")
+def test_worker_log_refuses_links_and_tails_regular_files(client, tmp_path):
+    task_id = _create_task_via_api(client)
+    log = kb.worker_log_path(task_id)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"forbidden")
+    log.symlink_to(outside)
+    endpoint = f"/api/plugins/kanban/tasks/{task_id}/log"
+    response = client.get(endpoint)
+    assert response.status_code == 200
+    assert not response.json()["exists"]
+    assert response.json()["size_bytes"] == 0
+    assert not response.json()["content"]
+    log.unlink()
+    log.write_bytes(b"one\ntwo")
+    response = client.get(endpoint + "?tail=5").json()
+    assert response["size_bytes"] == 7
+    assert response["content"] == "two"
+
+
+def test_board_directory_honors_dashboard_root(client, tmp_path, monkeypatch):
+    root = tmp_path / "allowed"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    endpoint = "/api/plugins/kanban/boards"
+    denied = client.post(endpoint, json={"slug": "one", "default_workdir": str(outside)})
+    assert denied.status_code == 403
+    allowed = client.post(endpoint, json={"slug": "two", "default_workdir": str(root)})
+    assert allowed.status_code == 200
+
+
+@pytest.mark.platforms("posix")
+def test_profile_description_cannot_follow_profile_link(client, tmp_path, monkeypatch):
+    from hermes_cli import profiles
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    monkeypatch.setattr(profiles, "_get_profiles_root", lambda: root)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.yaml").write_text("{}")
+    (root / "alias").symlink_to(outside, target_is_directory=True)
+    response = client.patch("/api/plugins/kanban/profiles/alias", json={"description": "test"})
+    assert response.status_code == 404
+    assert not (outside / "profile.yaml").exists()
+    local = root / "local"
+    local.mkdir()
+    (local / "config.yaml").write_text("{}")
+    response = client.patch("/api/plugins/kanban/profiles/Local", json={"description": "local profile"})
+    assert response.status_code == 200
+    assert profiles.read_profile_meta(local)["description"] == "local profile"
+
+
+@pytest.mark.platforms("posix")
+def test_failed_upload_rolls_back_in_the_original_directory(kanban_home, tmp_path):
+    from hermes_cli.kanban_task_files import new_attachment
+
+    directory = kb.task_attachments_dir("t_12345678")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "item").write_bytes(b"untouched")
+    moved = directory.with_name("moved")
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with new_attachment(directory, "item") as (_, stream):
+            directory.rename(moved)
+            directory.symlink_to(outside, target_is_directory=True)
+            stream.write(b"partial")
+            raise RuntimeError("cancelled")
+    assert not list(moved.iterdir())
+    assert (outside / "item").read_bytes() == b"untouched"
+
+
+@pytest.mark.platforms("posix")
+def test_cancelled_upload_preserves_replacement(kanban_home):
+    from hermes_cli.kanban_task_files import new_attachment
+
+    directory = kb.task_attachments_dir("t_12345678")
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with new_attachment(directory, "item") as (dest, stream):
+            stream.write(b"partial")
+            dest.unlink()
+            dest.write_bytes(b"replacement")
+            raise RuntimeError("cancelled")
+    assert (directory / "item").read_bytes() == b"replacement"

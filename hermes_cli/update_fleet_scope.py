@@ -27,6 +27,8 @@ import shlex
 from contextlib import suppress
 from pathlib import Path
 
+from hermes_cli.output_privacy import display_text
+
 
 def _resolved(path) -> Path | None:
     try:
@@ -308,5 +310,5 @@ def announce_skipped_runtime(kind: str, name: str, home: str | None, *, checkout
     announced = list((current.data if current is not None else {}).get("runtimes_left_alone") or [])
     if entry in announced:
         return
-    print(describe_skipped_runtime(kind, name, home, checkout=checkout))
+    print(display_text(describe_skipped_runtime(kind, name, home, checkout=checkout)))
     update_receipt.record_fact("runtimes_left_alone", [*announced, entry])

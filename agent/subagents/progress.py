@@ -27,7 +27,7 @@ def _quiet(log_message: Optional[str], *log_args: Any, exc_info: bool = False):
         if log_message is None:
             return
         if log_message.count("%") > len(log_args):
-            log_args = log_args + (exc,)
+            log_args = log_args + (type(exc).__name__,)
         logger.debug(log_message, *log_args, exc_info=exc_info)
 
 def _safe_progress(cb: Any, event_type: Any, *args: Any, **kwargs: Any) -> None:
@@ -36,11 +36,17 @@ def _safe_progress(cb: Any, event_type: Any, *args: Any, **kwargs: Any) -> None:
         with _quiet("Progress callback %s failed: %s", event_type):
             cb(event_type, *args, **kwargs)
 
+def _display_text(text: str) -> str:
+    """Scrub before clipping, while the whole credential is still available."""
+    from agent.redact import redact_for_egress
+    return redact_for_egress(text, urls=True)
+
+
 def _clean_error_text(error: Any, max_chars: int = 200) -> str:
     """Reduce an error payload (traceback / JSON wall) to one clean line: the exception message (last line of a
     traceback) or the first non-empty line, hard-capped in length."""
     from agent.subagents.redaction import redact_child_text
-    lines = [ln.strip() for ln in redact_child_text(str(error or ""), force=False).strip().splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in redact_child_text(_display_text(str(error or "")), force=True).strip().splitlines() if ln.strip()]
     if not lines:
         return ""
     line = lines[-1] if lines[0].startswith("Traceback") else lines[0]
@@ -72,7 +78,7 @@ def format_subagent_failure_line(
     child loop classified the failure, e.g.
     ``⚠️ Subagent failed — "research competitor pricing" after 12s: the model it was given was not found at the
     AI model service. Details: /agents, or ask me to retry with a smaller task.``"""
-    goal_label = (goal or "").strip().replace("\n", " ")
+    goal_label = _display_text(goal or "").strip().replace("\n", " ")
     if len(goal_label) > 60:
         goal_label = goal_label[:57] + "..."
     goal_part = f' — "{goal_label}"' if goal_label else ""
@@ -298,6 +304,7 @@ def _batch_prefix(delegation_id: Optional[str], task_index: int, task_count: int
 def _emit_parent_console(parent_agent, line: str) -> None:
     """Emit a progress line through ``parent_agent._safe_print`` when available so headless stdio hosts (ACP, gateway
     API) can redirect it to stderr; a bare ``print()`` would land on stdout and corrupt JSON-RPC framing."""
+    line = _display_text(line)
     printer = getattr(parent_agent, "_safe_print", None)
     if callable(printer):
         with _quiet(None):
@@ -310,11 +317,12 @@ def _print_completion_line(parent_agent: Any, spinner_ref: Any, line: str, conso
     (``console_line`` when given, else the line indented two spaces)."""
     if spinner_ref:
         with _quiet(None):
-            spinner_ref.print_above(line)
+            spinner_ref.print_above(_display_text(line))
             return
     _emit_parent_console(parent_agent, f"  {line}" if console_line is None else console_line)
 
 def _short(text: str, n: int) -> str:
+    text = _display_text(text)
     return (text[:n] + "...") if len(text) > n else text
 
 
@@ -372,7 +380,7 @@ class _ChildProgressRelay:
         """Print one tree-view line above the CLI spinner (no-op without a spinner)."""
         if self.spinner:
             with _quiet("Spinner print_above failed: %s"):
-                self.spinner.print_above(f" {self._prefix()}├─ {text}")
+                self.spinner.print_above(_display_text(f" {self._prefix()}├─ {text}"))
 
     def _flush(self) -> None:
         """Flush remaining batched tool names to the gateway."""

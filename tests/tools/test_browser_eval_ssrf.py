@@ -1,7 +1,7 @@
 """Page-driven JS must not bypass the browser SSRF guard via URL literals.
 
 ``fetch('http://127.0.0.1/secret')`` never updates ``location.href``, so no page-URL recheck can see it.
-``browser_exec`` pre-scans every URL literal in the code it runs (``_code_url_verdict``) and
+``browser_exec`` forbids arbitrary JS, checks navigation destinations (``_code_url_verdict``) and
 ``browser_cdp`` pre-scans ``Runtime.evaluate`` expressions (``expression_targets_private_url``): a
 private-host literal is refused before anything reaches the browser.
 
@@ -43,7 +43,7 @@ class TestExpressionPreScan:
         monkeypatch.setattr(browser_use_cli, "_find_cli", _never_spawn)
 
         result = json.loads(browser_use_cli.browser_exec(f"js(\"fetch('{PRIVATE_URL}').then(r => r.text())\")"))
-        assert "private or internal address" in result["error"]
+        assert "arbitrary scripts are unavailable" in result["error"]
 
     def test_blocks_metadata_fetch_literal(self, monkeypatch):
         self._guard_on(monkeypatch)

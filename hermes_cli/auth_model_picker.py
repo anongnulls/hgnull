@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import subprocess
 from typing import Dict, List, Optional
+from hermes_cli.output_privacy import display_text
 from hermes_cli.auth_constants import DEFAULT_NOUS_PORTAL_URL
 
 logger = logging.getLogger("hermes_cli.auth")
@@ -352,7 +353,7 @@ def _prompt_model_selection(
             f"Unavailable models (requires paid tier — upgrade at {_upgrade_url})"
         )
         print()
-        print(f"  {_DIM}── {unavailable_footer} ──{_RESET}")
+        print(display_text(f"  {_DIM}── {unavailable_footer} ──{_RESET}"))
         for mid in _unavailable:
             print(f"  {'':>{num_width}}  {_DIM}{rows.label(mid)}{_RESET}")
     print()

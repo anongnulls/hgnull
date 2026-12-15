@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hermes_cli.config import cfg_get, get_process_hermes_home
+from hermes_cli.web_paths import asset_path
 from utils import env_var_enabled
 
 # Serve assets with explicit MIME types: the host's map (on Windows the
@@ -243,8 +244,8 @@ def mount_spa(application: FastAPI, *, initial_dist: Path | None = None):
     @application.get("/assets/{filename}.css")
     async def serve_css(filename: str, request: Request):
         dist = web_dist()
-        css_path = dist / "assets" / f"{filename}.css"
-        if not css_path.is_file() or not css_path.resolve().is_relative_to(dist.resolve()):
+        css_path = asset_path(dist, f"assets/{filename}.css")
+        if not css_path.is_file() or css_path.suffix.lower() != ".css":
             return JSONResponse({"error": "not found"}, status_code=404)
         prefix = _normalise_prefix(request.headers.get("x-forwarded-prefix"))
         css = css_path.read_text(encoding="utf-8-sig")
@@ -286,19 +287,13 @@ def mount_spa(application: FastAPI, *, initial_dist: Path | None = None):
         if full_path == "api" or full_path.startswith("api/"):
             return JSONResponse({"detail": f"No such API endpoint: /{full_path}"}, status_code=404)
         dist = web_dist()
-        file_path = dist / full_path
+        file_path = asset_path(dist, full_path)
         index = dist / "index.html"
         if (file_path.is_file() and index.is_file()
                 and file_path.samefile(index)):
             # No spelling of the entry document may bypass bootstrap or policy.
             return _serve_index(request, prefix)
-        # Prevent path traversal via url-encoded sequences (%2e%2e/)
-        if (
-            full_path
-            and file_path.resolve().is_relative_to(dist.resolve())
-            and file_path.exists()
-            and file_path.is_file()
-        ):
+        if full_path and file_path.is_file():
             headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
             return FileResponse(file_path, headers=headers)
         if is_static_asset_path(full_path):

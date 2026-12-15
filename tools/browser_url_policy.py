@@ -114,16 +114,17 @@ def _secret_url_error(url: str) -> Optional[dict]:
     return None
 
 
-def _url_policy_error(url: str, *, auto_local: bool = False) -> Optional[dict]:
+def _url_policy_error(url: str, *, auto_local: bool = False, guard_private: bool | None = None) -> Optional[dict]:
     """Backend-aware checks on a normalized URL; None if allowed.
 
     Credential-NAMED query params (``?token=``, ``?signature=``) are deliberately not a floor: magic links,
     OAuth callbacks and signed CDN assets are how the agent signs in, and a cloud browser already sees every
     cookie of the session. hgnull' own secrets in a URL are caught by ``_secret_url_error``."""
-    from browser.session_cloud import allow_private_urls, is_local_backend
     if is_always_blocked_url(url):  # unconditional: IMDS via any browser exfiltrates host credentials (#16234)
         return _err("Blocked: URL targets a cloud metadata endpoint")
-    if not is_local_backend() and not auto_local and not allow_private_urls() and not is_safe_url(url):
+    if guard_private is None:
+        guard_private = not auto_local and eval_ssrf_guard_active()
+    if guard_private and not is_safe_url(url):
         return _err("Blocked: URL targets a private or internal address")
     blocked = check_website_access(url)
     if blocked:
@@ -132,14 +133,15 @@ def _url_policy_error(url: str, *, auto_local: bool = False) -> Optional[dict]:
     return None
 
 
-def evaluate_url_safety(url: str, *, auto_local: bool = False) -> Optional[dict]:
+def evaluate_url_safety(url: str, *, auto_local: bool = False, guard_private: bool | None = None) -> Optional[dict]:
     """None if ``url`` is safe to open, else an error dict. ``auto_local`` (served by the hybrid local
-    sidecar) relaxes only the private-address floor, never the cloud-metadata one."""
+    sidecar) relaxes only the private-address floor, never the cloud-metadata one.
+    A child without the parent session context receives the resolved guard in ``guard_private``."""
     err = _secret_url_error(url)
     if err is None:
         url = normalize_url_for_request(url)
         err = _secret_url_error(url)
-    return err or _url_policy_error(url, auto_local=auto_local)
+    return err or _url_policy_error(url, auto_local=auto_local, guard_private=guard_private)
 
 
 def eval_ssrf_guard_active() -> bool:

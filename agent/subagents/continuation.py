@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.subagents import config as delegate_tool_config
 from agent.subagents.config import _get_max_concurrent_children, _get_max_spawn_depth
 from tools.registry import tool_error
@@ -246,7 +248,7 @@ def continue_subagent(subagent_id: Optional[str], message: Optional[str], parent
     try:
         result, err = _start(sid, text, spec, parent_agent, background, record, "auto" if auto else "continue")
     except Exception as exc:
-        logger.warning("delegate_task continue of %s failed before dispatch", sid, exc_info=True)
+        logger.warning("delegate_task continue of %s failed before dispatch", safe_detail(sid))
         result, err = None, f"Could not continue subagent '{sid}': {exc}"
     if result is None:
         _release_resume(sid, spec)

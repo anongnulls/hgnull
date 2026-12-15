@@ -112,8 +112,10 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
     # Redact before any user-visible rendering; the original `command` still executes after approval. Same redactor as
     # memory/log sanitization so tokens mask consistently across surfaces.
     from agent.redact import redact_approval_display
-    display_command = redact_approval_display(command)
-    display_description = redact_approval_display(description)
+    display_command = redact_approval_display(command, force=True)
+    display_description = redact_approval_display(description, force=True)
+    if title:
+        title = redact_approval_display(title, force=True, prose=True)
     # Smart DENY and a session-less gate both reduce the menu to once/deny.
     once_only = smart_denied or not allow_session
 
@@ -141,9 +143,8 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         # pattern). See #15216.
         from prompt_toolkit.application.current import get_app_or_none
         if get_app_or_none() is not None:
-            logger.warning("Dangerous-command approval requested on a thread with no "
-                           "approval callback while prompt_toolkit is active; failing closed "
-                           "to avoid stdin deadlock. command=%r description=%r", command, description)
+            logger.warning(
+                "Dangerous-command approval requested without an approval callback while prompt_toolkit is active; failing closed to avoid stdin deadlock.")
             return Unanswered("no approval callback is registered on this thread while prompt_toolkit owns "
                               "the terminal, so the prompt could not be shown")
     except Exception:

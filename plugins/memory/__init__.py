@@ -57,7 +57,7 @@ def _get_project_plugins_dir() -> Optional[Path]:
         if not _env_enabled("HGNULL_ENABLE_PROJECT_PLUGINS"):
             return None
         d = Path.cwd() / ".hermes" / "plugins"
-        return d if d.is_dir() else None
+        return d if not d.parent.is_symlink() and d.is_dir() else None
     except Exception:
         return None
 
@@ -106,7 +106,7 @@ def _module_name(provider_dir: Path, name: str) -> str:
     if _is_bundled(provider_dir):
         return f"{__package__}.{name}"
     # Separate package trees, including relative imports, across homes/sources.
-    digest = hashlib.sha256(str(provider_dir.resolve()).encode()).hexdigest()[:16]
+    digest = hashlib.sha256(str(provider_dir.absolute()).encode()).hexdigest()[:16]
     return f"{_USER_NAMESPACE}.{name}__source_{digest}"
 
 
@@ -120,13 +120,8 @@ def _iter_provider_dirs() -> list[tuple[str, Path]]:
     dirs = [(child.name, child) for child in _loader.iter_plugin_dirs(_MEMORY_PLUGINS_DIR)]
     seen = {name for name, _ in dirs}
     for source_dir in _external_source_dirs():
-        for child in sorted(source_dir.iterdir()):
-            if (
-                child.is_dir()
-                and not child.name.startswith(("_", "."))
-                and child.name not in seen
-                and _is_memory_provider_dir(child)
-            ):
+        for child in _loader.iter_plugin_dirs(source_dir):
+            if child.name not in seen and _is_memory_provider_dir(child):
                 seen.add(child.name)
                 dirs.append((child.name, child))
     return dirs
@@ -151,12 +146,11 @@ def find_provider_dir(name: str) -> Optional[Path]:
     provider silently loses its dashboard panel and ``hermes <provider>`` commands."""
     bundled = _loader.plugin_child_dir(_MEMORY_PLUGINS_DIR, name)
     if bundled is not None:
-        if bundled.is_dir() and (bundled / "__init__.py").exists():
-            return bundled
-        for source_dir in _external_source_dirs():
-            candidate = source_dir / name
-            if candidate.is_dir() and _is_memory_provider_dir(candidate):
-                return candidate
+        return bundled
+    for source_dir in _external_source_dirs():
+        candidate = _loader.plugin_child_dir(source_dir, name)
+        if candidate is not None and _is_memory_provider_dir(candidate):
+            return candidate
     return _entry_point_package_dir(find_provider_entry_point(name))
 
 

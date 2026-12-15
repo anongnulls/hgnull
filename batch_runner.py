@@ -31,6 +31,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn
 
 from agent.conversation_compression_checkpoint import checkpoint_required_from_config
 from agent.trajectory import redact_trajectory_value
+from utils.private_output import open_private_text
 from tools.schemas import get_all_tool_names
 from run_agent import AIAgent
 from toolset_distributions import (
@@ -308,8 +309,9 @@ def _process_single_prompt(
 
 def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
     """Append one JSON row and fsync so a crash never loses an acknowledged prompt."""
-    with open(path, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    # Discarded prompts and metadata need the same protection as conversations.
+    with open_private_text(path) as f:
+        f.write(json.dumps(redact_trajectory_value(row), ensure_ascii=False) + "\n")
         f.flush()
         os.fsync(f.fileno())
 
@@ -362,9 +364,7 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
             }
             _append_jsonl(batch_output_file, {
                 "prompt_index": prompt_index,
-                # Same persistence boundary as agent.trajectory.save_trajectory: tool args and
-                # outputs land in the exported dataset, so redact leaf-wise before serializing.
-                "conversations": redact_trajectory_value(result["trajectory"]),
+                "conversations": result["trajectory"],
                 "metadata": result["metadata"],
                 "completed": result["completed"],
                 "partial": result.get("partial", False),  # True if stopped due to invalid tool calls

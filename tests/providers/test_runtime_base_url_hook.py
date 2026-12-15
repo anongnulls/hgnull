@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import subprocess
@@ -7,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from agent.fingerprints import persistent_digest
 from hermes_cli.auth import get_api_key_provider_status, resolve_api_key_provider_credentials
 KIMI_CODE_BASE_URL = "https://api.kimi.com/coding"
 from providers.base import ProviderProfile
@@ -72,7 +72,7 @@ def test_zai_success_is_persisted_and_reused(monkeypatch):
     stored = json.loads((get_hermes_home() / "auth.json").read_text())
     assert stored["providers"]["zai"]["detected_endpoint"] == {
         "base_url": detected["base_url"], "endpoint_id": "cn", "model": "glm-test", "label": "China",
-        "key_hash": hashlib.sha256(b"glm-cache-test").hexdigest()[:16], "probe_order": auth_zai_kimi._ZAI_PROBE_ORDER,
+        "key_hash": persistent_digest("glm-cache-test", purpose="zai-endpoint"), "probe_order": auth_zai_kimi._ZAI_PROBE_ORDER,
     }
     assert resolve_api_key_provider_credentials("zai")["base_url"] == detected["base_url"]
     assert calls == ["glm-cache-test"]

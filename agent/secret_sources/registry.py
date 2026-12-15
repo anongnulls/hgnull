@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, MutableMapping, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.provider_registry import ProviderRegistry, exact_key
 from agent.secret_sources.base import (
     SECRET_SOURCE_API_VERSION, ErrorKind, FetchResult, SecretSource, is_valid_env_name,
@@ -120,7 +122,7 @@ def register_source(source: SecretSource, *, replace: bool = False, builtin: boo
     collisions across *different* names are always rejected."""
     problem = _validate_source(source)
     if problem:
-        logger.warning(problem)
+        logger.warning("%s", safe_detail(problem))
         return False
     scope = normalize_scope(scope)
     name = source.name
@@ -295,7 +297,7 @@ def _ordered_enabled_sources(secrets_cfg: dict, *, scope: Optional[str] = None) 
     unknown = [n for n in names if n not in sources]
     if unknown:
         logger.warning("secrets.sources names unknown source(s): %s (known: %s)",
-                       ", ".join(unknown), ", ".join(sources) or "none")
+                       safe_detail(", ".join(unknown)), safe_detail(", ".join(sources) or "none"))
     order = dict.fromkeys([n for n in names if n in sources] + list(sources))  # insertion-ordered set
 
     enabled: list[SecretSource] = []

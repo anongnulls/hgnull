@@ -239,9 +239,7 @@ def register(ctx) -> None:
     LAST_SKIP_REASON = ""
     kwargs, LAST_SKIP_REASON = register_provider(ctx, logger, _TAG, NousDashboardAuthProvider, _settings)
     if kwargs is not None:
-        logger.info(
-            "dashboard-auth-nous: registered provider (client_id=%s, portal=%s, token_leeway=%ss)",
-            kwargs["client_id"], kwargs["portal_url"], kwargs["token_leeway"])
+        logger.info("dashboard-auth-nous: registered provider")
 
 
 def _swap_provider() -> Callable[[], None]:

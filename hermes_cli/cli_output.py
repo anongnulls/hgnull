@@ -2,29 +2,30 @@
 
 import sys
 
+from hermes_cli.output_privacy import display_text
 from agent.i18n import t
 from hermes_cli.colors import Colors, color
 from hermes_cli.secret_prompt import masked_secret_prompt
 
 
 def print_info(text: str) -> None:
-    print(color(f"  {text}", Colors.DIM))
+    print(display_text(color(f"  {text}", Colors.DIM)))
 
 
 def print_success(text: str) -> None:
-    print(color(f"✓ {text}", Colors.GREEN))
+    print(display_text(color(f"✓ {text}", Colors.GREEN)))
 
 
 def print_warning(text: str) -> None:
-    print(color(f"! {text}", Colors.YELLOW))
+    print(display_text(color(f"! {text}", Colors.YELLOW)))
 
 
 def print_error(text: str) -> None:
-    print(color(f"✗ {text}", Colors.RED))
+    print(display_text(color(f"✗ {text}", Colors.RED)))
 
 
 def print_header(text: str) -> None:
-    print(color(f"\n  {text}", Colors.YELLOW))
+    print(display_text(color(f"\n  {text}", Colors.YELLOW)))
 
 
 def print_truncated(more: int | None, hint: str = "") -> None:

@@ -213,6 +213,12 @@ async def _send(request: Request, row: reach.Target, method: str, target: str, h
 RELAY_REFUSAL_HEADER = "X-Hermes-Relay-Refusal"
 
 
+def _reconnect_message(exc: reach.Unreachable) -> str:
+    if getattr(exc.__cause__, "kind", None) == "unsupported-platform":
+        return "Gateway SSH connections need OpenSSH ControlMaster, which Windows does not support."
+    return "Could not connect. Check the saved connection in Settings → Gateways."
+
+
 def _refusal(error: str, connection_id: str, detail: str, status: int, **extra: str) -> JSONResponse:
     return JSONResponse({"error": error, "connection_id": connection_id, "detail": detail, **extra},
                         status_code=status, headers={RELAY_REFUSAL_HEADER: error})
@@ -226,12 +232,12 @@ async def relay_http(request: Request, connection_id: str, path: str):
     _signed_in(request)
     try:
         row = await _resolve(state, connection_id, background=_background(request), actor_token=_actor(request))
-    except reach.Asleep as exc:
-        return _refusal("machine_asleep", connection_id, str(exc), 409)
+    except reach.Asleep:
+        return _refusal("machine_asleep", connection_id, "The machine is asleep.", 409)
     except reach.SignInRequired as exc:
-        return _refusal("cloud_signin_required", connection_id, str(exc), 409, reason=exc.reason)
+        return _refusal("cloud_signin_required", connection_id, "Sign in again to continue.", 409, reason=exc.reason)
     except reach.Unreachable as exc:
-        return _refusal("relay_reconnect", connection_id, str(exc), 409)
+        return _refusal("relay_reconnect", connection_id, _reconnect_message(exc), 409)
     if row is None:
         raise HTTPException(404, "No such connection")
     target = _target(request.scope, connection_id)
@@ -244,9 +250,9 @@ async def relay_http(request: Request, connection_id: str, path: str):
     try:
         sent = await _send(request, row, method, target, headers, has_body)
     except reach.SignInRequired as exc:
-        return _refusal("cloud_signin_required", connection_id, str(exc), 409, reason=exc.reason)
+        return _refusal("cloud_signin_required", connection_id, "Sign in again to continue.", 409, reason=exc.reason)
     except reach.Unreachable as exc:
-        return _refusal("relay_reconnect", connection_id, str(exc), 409)
+        return _refusal("relay_reconnect", connection_id, _reconnect_message(exc), 409)
     except httpx.HTTPError as exc:  # transport failure: the gateway is unreachable from here
         _log.info("Gateway relay to %s failed: %s", row.base_url, exc)
         return _refusal("relay_unreachable", connection_id, f"{row.label} is not reachable from this gateway.", 502)

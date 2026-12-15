@@ -6,6 +6,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger("run_agent")
 
 
@@ -113,11 +115,11 @@ def bind_init_fallback_runtime(agent) -> None:
                 "Fallback %s/%s: its key is not in the %s credential pool, so that pool is not used for "
                 "rotation. Run `%s` with this key, or remove the fallback entry's own api_key / key_env "
                 "to use the pool's keys.",
-                agent.provider, agent.model, pool_provider, auth_add_command(pool_provider, auth_type="api-key"))
+                safe_detail(agent.provider), safe_detail(agent.model), safe_detail(pool_provider), auth_add_command(pool_provider, auth_type="api-key"))
         else:
             logger.warning(
                 "Fallback %s/%s does not use a static key (e.g. it mints a per-request token), so the %s "
-                "credential pool is not used for rotation.", agent.provider, agent.model, pool_provider)
+                "credential pool is not used for rotation.", safe_detail(agent.provider), safe_detail(agent.model), safe_detail(pool_provider))
         agent._credential_pool = agent._credential_pool_entry_id = None
     agent._use_prompt_caching, agent._use_native_cache_layout = agent._anthropic_prompt_cache_policy()
 

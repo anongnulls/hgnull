@@ -198,8 +198,7 @@ def bundled_profile(name: str) -> ProviderProfile | None:
         _discover_providers()
     if (_discovering and _discovery_thread != threading.get_ident()
             and not _DISCOVERY_DONE.wait(_DISCOVERY_WAIT_S)):
-        logger.warning("Provider discovery still running after %.0fs; %s resolved without waiting for it",
-                       _DISCOVERY_WAIT_S, name)
+        logger.warning("Provider discovery still running after %.0fs; resolved without waiting for it", _DISCOVERY_WAIT_S)
     return _BUNDLED.get(name)
 
 

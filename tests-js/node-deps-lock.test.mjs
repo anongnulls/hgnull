@@ -143,9 +143,13 @@ test.skipIf(process.platform === 'win32').each([
       globalThis.setInterval = (fn, ms, ...args) => setInterval(fn, Math.max(ms, 600_000), ...args)
     }`
   )
+  // The takeover runs synchronously. An independent process must record the exit before it returns.
   const owner = spawn(
-    '/bin/sh',
-    ['-c', '"$@"; echo $? > "$EXIT_FILE"', 'sh', process.execPath, '--require', slow, ...cli(source, '--workspace', 'web', '--reuse', '--native-toolchain', 'third')],
+    process.execPath,
+    ['-e', `
+      const { status } = require('node:child_process').spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit' })
+      require('node:fs').writeFileSync(process.env.EXIT_FILE, String(status ?? 1))
+    `, '--', '--require', slow, ...cli(source, '--workspace', 'web', '--reuse', '--native-toolchain', 'third')],
     { detached: true, env: { ...ownerEnv, EXIT_FILE: join(dir, 'owner.exit') }, stdio: 'pipe' }
   )
   let output = ''

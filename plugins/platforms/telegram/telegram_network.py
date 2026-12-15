@@ -25,13 +25,9 @@ _TELEGRAM_API_HOST = "api.telegram.org"
 
 
 def _describe_transport_error(error: Exception) -> str:
-    """Return a non-empty, secret-safe exception representation for diagnostics."""
-    try:
-        from agent.redact import redact_sensitive_text
+    """A transport exception can include a URL, request headers and proxy credentials."""
+    return type(error).__name__
 
-        return redact_sensitive_text(repr(error), force=True)
-    except Exception:
-        return type(error).__name__
 
 def _warn_walk_failed(reason: str, failures: list[tuple[str, str]]) -> None:
     """The one WARNING a failed request owes: per-path failures log at INFO while the walk can still
@@ -424,7 +420,7 @@ def _normalize_fallback_ips(values: Iterable[str]) -> list[str]:
         try:
             addr = ipaddress.ip_address(raw)
         except ValueError:
-            logger.warning("Ignoring invalid Telegram fallback IP: %r", raw)
+            logger.warning("Ignoring invalid Telegram fallback IP")
             continue
         if addr.version != 4:
             logger.warning("Ignoring non-IPv4 Telegram fallback IP: %s", raw)
@@ -486,7 +482,7 @@ async def _query_doh_provider(client: httpx.AsyncClient, provider: dict) -> list
             ips.append(raw)
         return ips
     except Exception as exc:
-        logger.debug("DoH query to %s failed: %s", provider["url"], exc)
+        logger.debug("Telegram DoH query failed: %s", type(exc).__name__)
         return []
 
 

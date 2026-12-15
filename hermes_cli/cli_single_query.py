@@ -12,6 +12,8 @@ import logging
 import os
 import sys
 import time
+from hermes_cli.output_privacy import display_text
+from utils.safe_diagnostics import safe_detail
 from agent.i18n import t
 from agent.interrupt_compat import request_hard_interrupt
 from contextlib import suppress
@@ -91,7 +93,7 @@ def _run_kanban_goal_loop_q(cli: HermesCLI, first_response: str, run_turn=None, 
         report_undelivered_steers(_steers)
         resp = result.get("final_response", "") if isinstance(result, dict) else str(result)
         if resp:
-            print(resp)
+            print(display_text(resp))
         # Carry failed/failure_reason so run_kanban_goal_loop can stop on a failed
         # worker turn instead of grinding out empty continuation turns (#91264).
         return {
@@ -112,7 +114,7 @@ def _run_kanban_goal_loop_q(cli: HermesCLI, first_response: str, run_turn=None, 
         task_id=task_id, goal_text=goal_text, run_turn=run_turn or _quiet_turn,
         task_status_fn=_task_status, block_fn=_block,
         max_turns=task.goal_max_turns or _DEF_TURNS, first_response=first_response or "",
-        log=log or (lambda m: logger.info("%s", m)),
+        log=log or (lambda m: logger.info("%s", safe_detail(m))),
     )
 
 
@@ -123,8 +125,8 @@ def _run_kanban_goal_loop_chat(cli: HermesCLI, first_response: str) -> None:
     from cli import _run_kanban_goal_loop_q
 
     def _log(msg: str) -> None:
-        logger.info("%s", msg)
-        print(msg, flush=True)
+        logger.info("%s", safe_detail(msg))
+        print(display_text(msg), flush=True)
 
     _run_kanban_goal_loop_q(cli, first_response, run_turn=lambda p: cli.chat(p) or "", log=_log)
 
@@ -323,9 +325,9 @@ def _run_quiet_single_query(cli, effective_query, emitter=None):
         not response and isinstance(result, dict) and result.get("error")
         and (result.get("failed") or result.get("partial"))
     ):
-        print(t("gateway.model.error_prefix", error=result["error"]), file=sys.stderr)
+        print(t("gateway.model.error_prefix", error=display_text(result["error"])), file=sys.stderr)
     elif response:
-        print(response)
+        print(display_text(response))
 
     # ONE exit-code decision point for this driver, shared with the non-quiet one-shot
     # path via _single_query_exit_code: a quota/billing wall keeps the EX_TEMPFAIL

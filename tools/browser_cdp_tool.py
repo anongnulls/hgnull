@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import traceback
 from typing import Any, Callable, Dict, Optional
 
 from agent.redaction.cdp_path import redact_cdp_url
@@ -187,7 +186,7 @@ def _current_page_private_url(endpoint: str, target_id: Optional[str]) -> Option
     try:
         infos = _run_async(_cdp_call(endpoint, "Target.getTargets", {}, None, 5.0)).get("targetInfos") or []
     except (TimeoutError, RuntimeError, OSError, ValueError, WebSocketException) as exc:
-        logger.debug("browser_cdp: page-URL probe failed: %s", redact_cdp_url(exc))
+        logger.debug("browser_cdp: page-URL probe failed: %s", type(exc).__name__)
         return _PAGE_URL_UNVERIFIED
     acted = next((t for t in infos if t.get("targetId") == target_id), None) if target_id else None
     url = str((acted or {}).get("url") or "")
@@ -425,11 +424,9 @@ def browser_cdp(method: str, params: Optional[dict[str, Any]] = None, target_id:
         # The endpoint can carry a gateway token in its path (#158758): every echo goes through redact_cdp_url.
         return tool_error(f"WebSocket error talking to CDP at {redact_cdp_url(endpoint)}: {redact_cdp_url(exc)}. The browser may have "
                           "disconnected — try '/browser connect' again.", method=method)
-    except Exception as exc:  # health: allow BLE001 -- traceback logged below, redacted; exc_info would leak CDP path tokens
-        # The log formatter does not mask CDP path tokens, so the traceback is redacted here
-        # instead of handing the raw exception to exc_info.
-        logger.error("browser_cdp unexpected error:\n%s",
-                     redact_cdp_url("".join(traceback.format_exception(exc))).rstrip())
+    except Exception as exc:  # health: allow BLE001 -- translate unexpected errors at the tool boundary
+        # Tracebacks can include the endpoint and its gateway credentials.
+        logger.error("browser_cdp unexpected error: %s", type(exc).__name__)
         return tool_error(f"Unexpected error: {type(exc).__name__}: {redact_cdp_url(exc)}", method=method)
 
     payload: dict[str, Any] = {"success": True, "method": method, "result": _redact_cdp_method_result(method, result)}

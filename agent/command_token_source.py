@@ -16,6 +16,8 @@ import logging
 import subprocess
 import threading
 import time
+
+from utils.safe_diagnostics import safe_detail
 import hermes_time
 from typing import Optional
 
@@ -155,7 +157,7 @@ class CommandTokenSource:
             self._expires_at = expires_at
             logger.debug(
                 "Minted key_cmd token for provider %s (ttl=%s)",
-                self._label, f"{int(ttl)}s" if ttl else "unknown",
+                safe_detail(self._label), f"{int(ttl)}s" if ttl else "unknown",
             )
             return token
 

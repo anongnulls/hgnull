@@ -6,6 +6,7 @@ Split out of ``hermes_cli.config``; config names are read through the module at 
 
 from typing import Any, Dict
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli import config as _cfg
 from hermes_cli import managed_scope
 from hermes_cli.colors import Colors, color
@@ -29,7 +30,7 @@ def _show_managed_banner() -> None:
         f"and cannot be changed", Colors.YELLOW, Colors.BOLD))
     for label, keys in (("config", managed_keys), ("env", managed_env)):
         if keys:
-            print(color(f"    Managed {label} keys: {', '.join(sorted(keys))}", Colors.YELLOW))
+            print(display_text(color(f"    Managed {label} keys: {', '.join(sorted(keys))}", Colors.YELLOW)))
 
 
 _SHOW_CONFIG_API_KEYS = (
@@ -57,7 +58,7 @@ def _show_model_section(config: dict[str, Any]) -> None:
     except Exception:
         env_ghost = None
     if env_ghost is not None and str(env_ghost).strip() != str(cfg_max_turns).strip():
-        print(color(f"                ⚠ .env has stale HGNULL_MAX_ITERATIONS={env_ghost} "
+        print(color(f"                ⚠ .env has stale HGNULL_MAX_ITERATIONS "
                     f"(run 'hgnull doctor --fix' to remove)", Colors.YELLOW))
 
 
@@ -181,9 +182,9 @@ def show_config():
 
     _section("API Keys")
     for env_key, name in _SHOW_CONFIG_API_KEYS:
-        print(f"  {name:<14} {_cfg.redact_key(_cfg.get_env_value(env_key))}")
+        print(f"  {name:<14} {'configured' if _cfg.get_env_value(env_key) else '(not set)'}")
     from hermes_cli.auth import get_anthropic_key
-    print(f"  {'Anthropic':<14} {_cfg.redact_key(get_anthropic_key())}")
+    print(f"  {'Anthropic':<14} {'configured' if get_anthropic_key() else '(not set)'}")
 
     _show_model_section(config)
     _show_display_section(config)

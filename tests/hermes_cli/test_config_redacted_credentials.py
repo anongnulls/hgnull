@@ -225,8 +225,9 @@ def test_password_with_whitespace_refuses_a_mask_of_itself(home):
     cfg = read_raw_config()
     cfg["dashboard"] = {"basic_auth": {"username": "op", "password": stored}}
     save_config(cfg)
+    assert " " in mask_secret(stored)
+    assert _mask_token(stored) == "***"
     for mask in (mask_secret(stored), _mask_token(stored)):
-        assert " " in mask
         with pytest.raises(ValueError, match="redacted display mask"):
             save_env_value("SUDO_PASSWORD", mask)
         cfg["dashboard"]["basic_auth"]["password"] = mask

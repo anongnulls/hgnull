@@ -212,12 +212,11 @@ class BotLoopGuard:
             resets_at = result.get("failure_resets_at")
             if not isinstance(resets_at, (int, float)) or isinstance(resets_at, bool):
                 self.hold(conversation)
-                logger.info("Bot loop guard is holding %r after a %s failure: bot messages start no turn until a "
-                            "human message arrives.", conversation, result.get("failure_reason"))
+                logger.info(
+                    "Bot loop guard is holding a conversation: bot messages start no turn until a human message arrives")
             elif (remaining := resets_at - time.time()) > 0:
                 self.hold(conversation, seconds=remaining)
-                logger.info("Bot loop guard is holding %r for %.0fs, until its %s limit resets.",
-                            conversation, remaining, result.get("failure_reason"))
+                logger.info("Bot loop guard is holding a conversation for %.0fs until the limit resets", remaining)
 
     def hold(self, conversation: Hashable, *, seconds: float | None = None) -> None:
         """A turn in ``conversation`` failed on billing or authentication: bot messages start no turn

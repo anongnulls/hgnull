@@ -1877,8 +1877,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         thread_id = watcher.get("thread_id", "")
         agent_notify = watcher.get("notify_on_complete", False)
         notify_mode = self._load_background_notifications_mode()  # the owning profile's (scope bound above)
-        logger.debug("Process watcher started: %s (every %ss, notify=%s, agent_notify=%s)",
-                      session_id, interval, notify_mode, agent_notify)
+        logger.debug("Process watcher started (every %ss, agent_notify=%s)", interval, bool(agent_notify))
         silent = notify_mode == "off" and not agent_notify
         last_output_len = 0
         completion_attempts = 0
@@ -1951,9 +1950,8 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
                         if committed:
                             break  # The last refusal was a lost ACK: the turn is committed.
                     logger.warning(
-                        "Process watcher: completion for %s was refused %d times; falling back to the "
-                        "notify_mode=%s notice", session_id, completion_attempts, notify_mode,
-                    )
+                        "Process watcher: completion refused %d times; falling back to notification",
+                        completion_attempts)
                 # Text-only notification; skip when already consumed via wait/log (the agent_notify branch
                 # FALLS THROUGH here, hence the re-check).
                 if process_registry.is_completion_consumed(session_id):

@@ -12,6 +12,7 @@ import contextlib
 import argparse
 import os
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.config import clear_model_endpoint_credentials
 from hermes_cli.model_setup_flows_common import (
     _HTTP, _activate_provider_model, _ask, _commit_model_config, _curses_choice,
@@ -584,7 +585,7 @@ def _model_flow_vertex(config, current_model=""):
     # 1. Credential source detection (fast, no network / no google-auth import).
     sa_path = (get_env_value("VERTEX_CREDENTIALS_PATH") or get_env_value("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
     if sa_path:
-        print(f"  Vertex credentials: service account JSON ({sa_path}) ✓")
+        print(display_text(f"  Vertex credentials: service account JSON ({sa_path}) ✓"))
     else:
         _say("  Vertex credentials: Application Default Credentials (ADC)",
              "    Vertex uses OAuth2, not a static API key. Either:",

@@ -228,17 +228,14 @@ _UNSUPPORTED_DISPLAY_WARNED: set[tuple[str, str, str]] = set()
 
 
 def _warn_unsupported_value(platform_key: str, setting: str, value: Any) -> None:
-    """Name an unsupported display value once. Resolution then treats it as unset (#142368)."""
+    """Report an unsupported display setting once without logging its value. Resolution then treats it as unset (#142368)."""
     key = (platform_key, setting, str(value).strip().lower())
     if key in _UNSUPPORTED_DISPLAY_WARNED:
         return
     _UNSUPPORTED_DISPLAY_WARNED.add(key)
     logger.warning(
-        "display.%s for platform %r is set to unsupported value %r; ignoring it and inheriting the "
-        "platform default (accepted values are listed in "
-        "apps/docs/content/en/user-guide/messaging/index.md)",
-        setting, platform_key, value,
-    )
+        "Unsupported display.%s value; inheriting the platform default (see apps/docs/content/en/user-guide/messaging/index.md)",
+        setting)
 
 
 # LOCAL's per-platform config key (``_platform_config_key(Platform.LOCAL)``): where a local session's

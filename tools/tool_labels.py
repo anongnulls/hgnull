@@ -91,7 +91,7 @@ def _arg_preview(name: str, arguments: Any) -> str:
         from agent.display import build_tool_preview
         return build_tool_preview(name, arguments) or ""
     except Exception:
-        logger.debug("argument preview failed for %s", name, exc_info=True)
+        logger.debug("Argument preview failed")
         return ""
 
 
@@ -101,7 +101,7 @@ def _local_tool_label(name: str, arguments: Any) -> ToolLabel:
         from agent.display import get_tool_verb
         verb = get_tool_verb(name) or ""
     except Exception:
-        logger.debug("friendly verb lookup failed for %s", name, exc_info=True)
+        logger.debug("Friendly verb lookup failed")
     return ToolLabel(kind="tool", app=verb or app_title(name), action="",
                      emoji=_registry_emoji(name), name=name, preview=_arg_preview(name, arguments))
 

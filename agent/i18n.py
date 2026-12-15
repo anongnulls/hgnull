@@ -23,6 +23,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from utils.safe_diagnostics import safe_detail
+
 from agent import i18n_layers
 from agent.i18n_languages import language_options
 
@@ -155,12 +157,12 @@ def _load_bundled(lang: str) -> dict[str, str]:
     """One bundled locale YAML flattened to dotted keys (empty dict on any failure — never crashes)."""
     path = _locales_dir() / f"{lang}.yaml"
     if not path.is_file():
-        logger.debug("i18n catalog missing for %s at %s", lang, path)
+        logger.debug("i18n catalog missing for %s at %s", safe_detail(lang), safe_detail(str(path)))
         return {}
     try:
         return i18n_layers.parse_locale_file(path)
     except Exception as exc:
-        logger.warning("Failed to load i18n catalog %s: %s", path, exc)
+        logger.warning("Failed to load i18n catalog %s: %s", safe_detail(str(path)), type(exc).__name__)
         return {}
 
 
@@ -253,14 +255,14 @@ def t(key: str, lang: str | None = None, **format_kwargs: Any) -> str:
     if value is None and target != DEFAULT_LANGUAGE:
         value = _load_catalog(DEFAULT_LANGUAGE, home).get(key)
     if value is None:
-        logger.debug("i18n miss: key=%r lang=%r", key, target)
+        logger.debug("i18n miss: key=%r lang=%r", safe_detail(key), safe_detail(target))
         value = key
     if not format_kwargs:
         return value
     try:
         return value.format(**format_kwargs)
     except (KeyError, IndexError, ValueError) as exc:
-        logger.warning("i18n format failed for key=%r lang=%r kwargs=%r: %s", key, target, format_kwargs, exc)
+        logger.warning("i18n format failed for key=%r lang=%r: %s", safe_detail(key), safe_detail(target), type(exc).__name__)
         return value
 
 

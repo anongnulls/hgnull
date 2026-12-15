@@ -31,6 +31,10 @@ def _multiplex_off():
 def test_env_enablement_reads_only_through_scoped_getter(plugin, monkeypatch):
     """A secondary profile is seeded only from its own scope: every var the hook consults must go through
     ``_shared.get_scoped_secret`` (a fake scope answers them) and never through a raw env read."""
+    if plugin == "photon":
+        # The source distribution excludes this adapter and its dependencies.
+        assert importlib.util.find_spec("plugins.platforms.photon") is None
+        return
     mod = importlib.import_module(f"plugins.platforms.{plugin}.adapter")
     # Anything the plugin resolves through raw env would be visible here; the scoped reader hides it.
     for var in list(os.environ):
@@ -42,7 +46,6 @@ def test_env_enablement_reads_only_through_scoped_getter(plugin, monkeypatch):
         "IRC_SERVER": "irc.example", "IRC_CHANNEL": "#h", "IRC_PORT": "6697",
         "LINE_CHANNEL_ACCESS_TOKEN": "t", "LINE_CHANNEL_SECRET": "s", "LINE_PORT": "8081",
         "NTFY_TOPIC": "topic", "NTFY_TOKEN": "tok",
-        "PHOTON_PROJECT_ID": "pid", "PHOTON_PROJECT_SECRET": "sec", "PHOTON_HOME_CHANNEL": "line-1",
         "SIMPLEX_WS_URL": "ws://x", "SIMPLEX_GROUP_ALLOWED": "g",
         "TEAMS_CLIENT_ID": "c", "TEAMS_CLIENT_SECRET": "s", "TEAMS_TENANT_ID": "t", "TEAMS_PORT": "3979",
     }
@@ -134,8 +137,11 @@ def test_extra_or_secret_scoped_miss_never_reads_launch_env(monkeypatch):
         assert shared.extra_or_secret({}, "flag", "X_FLAG", "dflt") == "dflt"
     finally:
         ss.reset_secret_scope(token)
-    # Unscoped (single-profile / default profile): env-over-YAML exactly as documented.
+    # Ambient environment overrides only apply with explicit opt-in.
     ss.set_multiplex_active(False)
+    monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+    assert shared.extra_or_secret({"flag": "yaml-value"}, "flag", "X_FLAG", "dflt") == "yaml-value"
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     assert shared.extra_or_secret({"flag": "yaml-value"}, "flag", "X_FLAG", "dflt") == "launch-value"
 
 
@@ -143,7 +149,7 @@ def test_external_fallback_consults_profile_scope_only_when_unscoped(monkeypatch
     """Buzz's startup gate rung: a Bitwarden-managed key is visible through ``external_fallback`` before any
     scope exists, but never overrides an installed (authoritative) scope."""
     monkeypatch.delenv("K", raising=False)
-    monkeypatch.setattr(shared, "_UNSCOPED_PROFILE_SECRETS", {"K": "external"})
+    monkeypatch.setattr(shared, "_unscoped_profile_secrets", lambda: {"K": "external"})
     assert shared.get_scoped_secret("K") is None
     assert shared.get_scoped_secret("K", external_fallback=True) == "external"
     ss.set_multiplex_active(True)

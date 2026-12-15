@@ -154,15 +154,19 @@ def kanban_path_is_fenced(path: os.PathLike[str] | str) -> bool:
     if marker == "1":
         return True
     from pathlib import Path
-    target = Path(path).expanduser().resolve()
-    pinned = os.environ.get("HGNULL_KANBAN_DB", "").strip()
-    if pinned and target == Path(pinned).expanduser().resolve():
+    candidate = Path(path)
+    # A relative or traversing path has no stable board identity. Deny it
+    # before consulting the filesystem, as for a legacy fence marker.
+    if not candidate.is_absolute() or ".." in candidate.parts:
         return True
     try:
-        target.relative_to(Path(marker).expanduser().resolve())
-    except ValueError:
-        return False
-    return True
+        target = candidate.resolve()
+        pinned = os.environ.get("HGNULL_KANBAN_DB", "").strip()
+        if pinned and target == Path(pinned).expanduser().resolve():
+            return True
+        return target.is_relative_to(Path(marker).expanduser().resolve())
+    except (OSError, RuntimeError, ValueError):
+        return True
 
 
 @overload

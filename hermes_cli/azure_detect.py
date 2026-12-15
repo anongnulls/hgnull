@@ -16,6 +16,7 @@ from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.urllib_security import open_credentialed_url
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ def _resolve_credential(api_key: Any, token_provider: TokenProvider = None) -> t
                 token = provider()
                 return (str(token) if token else None), "entra_id"
             except Exception as exc:
-                logger.debug("azure_detect: %s failed: %s", label, exc)
+                logger.debug("azure_detect: %s failed: %s", safe_detail(label), type(exc).__name__)
                 return None, "entra_id"
     if isinstance(api_key, str) and api_key:
         return api_key, "api_key"

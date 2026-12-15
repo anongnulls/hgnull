@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Literal, Mapping, MutableMapping, Optional, 
 
 import hermes_yaml as yaml
 
+from hermes_cli.output_privacy import display_fields, display_text
 from hermes_cli.cli_output import line_input
 from hermes_cli.colors import Colors, color
 from hermes_cli import managed_scope
@@ -1098,7 +1099,7 @@ def warn_deprecated_cwd_env_vars() -> None:
     for name in ("MESSAGING_CWD", "TERMINAL_CWD"):
         val = str(env_map.get(name) or "").strip()
         if val:
-            lines.append(f"  \033[1m⚠\033[0m {name}={val} found in .env — this is deprecated.")
+            lines.append(f"  \033[1m⚠\033[0m {name} found in .env — this is deprecated.")
     if lines:
         from hermes_constants import display_hermes_home
 
@@ -1107,7 +1108,7 @@ def warn_deprecated_cwd_env_vars() -> None:
         lines.append(
             "  \033[2mMove to config.yaml instead:  "
             "terminal:\\n    cwd: /your/project/path\033[0m")
-        lines.append(f"  \033[2mThen remove the old entries from {hint_path}/.env\033[0m")
+        lines.append(f"  \033[2mThen remove the old entries from {display_text(str(hint_path))}/.env\033[0m")
         sys.stderr.write("\n".join(lines) + "\n\n")
 
 
@@ -1571,11 +1572,11 @@ def resolve_turn_limit(raw: Any, default: int = TURN_LIMIT_UNLIMITED) -> int:
             try:
                 n = int(float(s))
             except ValueError:
-                logger.debug("resolve_turn_limit: unparseable value %r → default %d", raw, default)
+                logger.debug("resolve_turn_limit: unparseable value → default %d", default)
                 return default
     else:
         # Unknown type (list, dict, …) — don't crash the agent over a bad config.
-        logger.debug("resolve_turn_limit: unsupported type %s (%r) → default %d", type(raw).__name__, raw, default)
+        logger.debug("resolve_turn_limit: unsupported type %s → default %d", type(raw).__name__, default)
         return default
     return TURN_LIMIT_UNLIMITED if n <= 0 else n
 
@@ -2107,8 +2108,8 @@ def _strip_managed_keys_for_save(config: dict[str, Any]) -> dict[str, Any]:
     config, _stripped = _strip_dotted_keys(copy.deepcopy(config), managed_keys)
     if _stripped:
         print(
-            f"Note: {len(_stripped)} managed setting(s) were not saved "
-            f"(managed by your administrator): {', '.join(sorted(_stripped))}", file=sys.stderr)
+            display_text(f"Note: {len(_stripped)} managed setting(s) were not saved "
+            f"(managed by your administrator): {', '.join(sorted(_stripped))}"), file=sys.stderr)
     return config
 
 
@@ -2398,7 +2399,7 @@ def _env_write_blocked(key: str, action: str) -> bool:
     """Shared write-lock check for ``.env`` writers; prints the refusal and returns True when blocked."""
     refusal = env_write_refusal(key, action)
     if refusal:
-        print(refusal, file=sys.stderr)
+        print(display_text(refusal), file=sys.stderr)
     return refusal is not None
 
 
@@ -2968,7 +2969,7 @@ def _touch_skin_file(key: str, value: Any) -> None:
 
 
 def _exit_invalid(msg: str) -> None:
-    print(msg, file=sys.stderr)
+    print(display_text(msg), file=sys.stderr)
     sys.exit(1)
 
 
@@ -3119,9 +3120,9 @@ def set_config_value(key: str, value: str, force: bool = False):
         from agent.i18n import reset_language_cache
         reset_language_cache()
 
-    print(f"✓ Set {key} = {masked_display_value(key, value)} in {config_destination(config_path)}")
+    print(display_text(f"✓ Set {key} = {masked_display_value(key, value)} in {config_destination(config_path)}"))
     if _route_notice:
-        print(_route_notice)
+        print(display_text(_route_notice))
 
     # Post-write unknown-key notice (#34067): value IS saved, but tell the user the runtime may never read
     # it and suggest the likely-intended path.
@@ -3162,6 +3163,7 @@ def get_config_value(key: str, *, as_json: bool = False, raw: bool = False):
         else:
             value = redact_config_value(value)
 
+        value = display_fields(value)
     print(_format_config_get_value(value, as_json=as_json), flush=True)
 
     # Phantom-key notice (#112348): a nested path under a KNOWN section that the schema does not

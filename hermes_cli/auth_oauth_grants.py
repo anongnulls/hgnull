@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.auth_constants import _decode_jwt_claims
 from utils import file_signature
 
@@ -36,7 +37,7 @@ def uses_single_use_refresh_grants(provider: str) -> bool:
 
         return bool(getattr(get_provider_profile(provider), "single_use_refresh_token", False))
     except Exception:
-        logger.debug("Could not read provider profile for %s", provider, exc_info=True)
+        logger.debug("Could not read provider profile for %s", safe_detail(provider))
         return False
 
 # Singleton credential files holding the same single-use grants outside ``auth.json``. Copying one
@@ -431,7 +432,7 @@ def _persist_oauth_heal_clean_mark(provider_id: str, fingerprint: tuple) -> None
         atomic_json_write(path, marks, mode=0o600)
     except Exception:
         logger.debug(
-            "%s: could not persist the forked-OAuth clean mark", provider_id, exc_info=True)
+            "%s: could not persist the forked-OAuth clean mark", safe_detail(provider_id))
 
 
 def _mark_oauth_heal_clean(provider_id: str, fingerprint: tuple) -> None:
@@ -566,7 +567,7 @@ def heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str, 
     try:
         return _heal_forked_single_use_oauth_grants(provider_id)
     except Exception:
-        logger.debug("%s: forked-OAuth heal skipped", provider_id, exc_info=True)
+        logger.debug("%s: forked-OAuth heal skipped", safe_detail(provider_id))
         return None
 
 
@@ -840,7 +841,7 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
         # Nothing to consolidate; the mtime mark keeps this off the per-call hot path.
         _mark_oauth_heal_clean(provider_id, fingerprint)
         # See #101356.
-        logger.debug("%s: forked-OAuth heal skipped, %s is the root store", provider_id, profile_path)
+        logger.debug("%s: forked-OAuth heal skipped, %s is the root store", safe_detail(provider_id), safe_detail(str(profile_path)))
         return None
 
     # Lock order: active (profile) store first, then the root source store — the same order
@@ -874,6 +875,6 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
             if run.profile_changed and profile_path.exists():
                 _save_auth_store(profile_store, target_path=profile_path)
     message = run.notice(profile_home.name)
-    logger.info(message)
+    logger.info(safe_detail(message))
     _oauth_heal_notices.append(message)
     return summary

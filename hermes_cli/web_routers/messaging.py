@@ -962,7 +962,10 @@ async def apply_telegram_onboarding(pairing_id: str, body: TelegramOnboardingApp
         if not bot_token:
             raise HTTPException(status_code=409, detail="Telegram setup is not ready yet.")
 
+    from hermes_cli.web_server_profiles import _is_current_profile, checked_profile_id
     effective_profile = body.profile or profile
+    if not _is_current_profile(effective_profile):
+        effective_profile = checked_profile_id(effective_profile.strip())
 
     def _apply():
         with _profile_scope(effective_profile):

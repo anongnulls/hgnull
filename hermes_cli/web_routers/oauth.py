@@ -123,7 +123,7 @@ async def _httpx_call(fn: Callable[[Any], Any], timeout: float = 15.0, **client_
 def _codex_cancelled(sess: dict[str, Any], session_id: str, stage: str = "") -> bool:
     if not sess.get("cancelled"):
         return False
-    _log.info("oauth/device: openai-codex login cancelled%s (session=%s)", stage, session_id)
+    _log.info("oauth/device: openai-codex login cancelled%s", stage)
     return True
 
 
@@ -210,7 +210,7 @@ def _codex_poll_authorization(httpx, sess: dict[str, Any], session_id: str) -> A
                     raise RuntimeError(
                         f"deviceauth/token poll failed after {consecutive_blips} consecutive"
                         f" transport errors: {exc}") from exc
-                _log.info("oauth/device: openai-codex poll transport blip, retrying (session=%s)", session_id)
+                _log.info("oauth/device: openai-codex poll transport blip, retrying")
                 continue
             consecutive_blips = 0
             if poll.status_code == 200:
@@ -290,10 +290,10 @@ def _codex_full_login_worker(session_id: str) -> None:
             _save_codex_tokens(tokens, set_active=False)
             mark_provider_active_if_unset("openai-codex")
             sess["status"] = "approved"
-        _log.info("oauth/device: openai-codex login completed (session=%s)", session_id)
+        _log.info("oauth/device: openai-codex login completed")
     except Exception as e:
         from hermes_cli.observability.shared_metrics_setup import note_oauth_failure
-        _log.warning("codex device-code worker failed (session=%s): %s", session_id, e)
+        _log.warning("codex device-code worker failed (%s)", type(e).__name__)
         with _oauth_sessions_lock:
             s = _oauth_sessions.get(session_id)
             note_oauth_failure(s, e)

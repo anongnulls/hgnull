@@ -93,7 +93,7 @@ class XAIWebSearchProvider(BaseWebSearchProvider):
             import httpx
         except ImportError:
             return _fail("httpx is not installed (required for xAI web search)")
-        logger.info("xAI web search via %s: '%s' (limit=%d, model=%s)", base_url, query, limit, model)
+        logger.info("xAI web search (limit=%d)", limit)
         data, error = self._post_responses(
             base_url, payload, api_key, _coerce(float, cfg.get("timeout", DEFAULT_TIMEOUT), DEFAULT_TIMEOUT),
             is_oauth_path=(creds.get("provider") == "xai-oauth"),

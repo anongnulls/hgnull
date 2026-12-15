@@ -18,6 +18,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.i18n import t
 from agent.prompt_cache_scope import conversation_id, resolve_prompt_cache_scope_safe
 from agent.thread_scoped_output import thread_scoped_silence
@@ -374,7 +376,7 @@ def _warn_review_routing_fallback(agent: Any, task_provider: str, task_model: st
     error_line = str(error).splitlines()[0] if str(error) else ""
     logger.warning(
         "auxiliary.background_review.provider=%r (model %r) could not be resolved: %s — background reviews "
-        "run on the main model %s/%s instead.", task_provider, task_model, error_line, agent.provider, agent.model)
+        "run on the main model %s/%s instead.", safe_detail(task_provider), safe_detail(task_model), type(error).__name__, safe_detail(agent.provider), safe_detail(agent.model))
     message = t("display.review.routing_fallback_warning", task_provider=task_provider, task_model=task_model,
                 error=error_line, provider=agent.provider, model=agent.model)
     if getattr(agent, "_warned_bg_review_routing", False):
@@ -1174,7 +1176,7 @@ def build_cache_parity_fork(
 def _bg_review_auto_deny(command, description, **kwargs):
     """Non-interactive approval: dangerous-command guards resolve to "deny" instead of input(),
     which would deadlock against the parent's TUI."""
-    logger.warning("Background review auto-denied dangerous command: %s (%s)", command, description)
+    logger.warning("Background review auto-denied dangerous command")
     return "deny"
 
 

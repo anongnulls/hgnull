@@ -225,7 +225,8 @@ function assetVars(assets: ThemeAssets | undefined): Record<string, string> {
       return trimmed;
     }
     // Bare path / http(s) URL / data: URL → wrap in url().
-    return `url("${trimmed.replace(/"/g, '\\"')}")`;
+    const escaped = trimmed.replace(/["\\\r\n\f]/g, c => `\\${c.charCodeAt(0).toString(16)} `);
+    return `url("${escaped}")`;
   };
   for (const key of NAMED_ASSET_KEYS) {
     const val = assets[key];

@@ -5,7 +5,7 @@ import json
 import logging
 from dataclasses import asdict
 
-from agent.credential_persistence import fingerprint_secret_value
+from agent.credential_persistence import fingerprint_secret_value, matches_secret_fingerprint
 from persistence.core.errors import AuthorityRefusal
 
 logger = logging.getLogger(__name__)
@@ -110,8 +110,16 @@ def _legacy_identities(policy):
             for size in range(len(unset) + 1) for dropped in combinations(unset, size)}
 
 
+def _credential_text(value):
+    return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
 def _fingerprint(value):
-    return fingerprint_secret_value(value if isinstance(value, str) else json.dumps(value, sort_keys=True))
+    return fingerprint_secret_value(_credential_text(value))
+
+
+def _matches(value, fingerprint):
+    return matches_secret_fingerprint(_credential_text(value), fingerprint)
 
 
 # What a frozen secret authenticates: the endpoint fields of the block that holds it (``model:``, a
@@ -357,7 +365,8 @@ def secrets_moved(ref, secrets, sections):
         return False
     entries = json.loads(ref[len(PREFIX):])['entries'] if ref else []
     frozen = {tuple(path): fingerprint for path, fingerprint in entries if path[0] in sections}
-    return frozen != {path: _fingerprint(value) for path, value in secrets.items()}
+    return frozen.keys() != secrets.keys() or any(
+        not _matches(value, frozen[path]) for path, value in secrets.items())
 
 
 def _refuse_or_drop(path, value, route, session, dropped, reported_as):
@@ -421,8 +430,7 @@ def recover_config_secrets(authority, policy, skip=None):
                 from terminal_backends.terminal_scope import build_profile_terminal_scope
                 value, lookup = build_profile_terminal_scope(home), path[1:]
             value = _defined(value, lookup)
-            actual = None if value is _ABSENT else _fingerprint(value)
-            if actual is None or not hmac.compare_digest(actual, fingerprint):
+            if value is _ABSENT or not _matches(value, fingerprint):
                 if route is None:
                     route = _route_paths(policy)
                 _refuse_or_drop(path, value, route, source.get('session'), dropped, reported_as)

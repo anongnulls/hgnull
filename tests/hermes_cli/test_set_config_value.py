@@ -80,7 +80,9 @@ class TestGatewayPlatformsPrefixRedirect:
     """#115212: ``gateway.platforms.<p>.<field>`` lands on the top-level ``platforms.<p>.<field>``
     the gateway prefers, instead of a nested key that an existing top-level value shadows."""
 
-    def test_set_lands_on_top_level_platforms_block_the_loader_reads(self, _isolated_hermes_home, capsys):
+    def test_set_lands_on_top_level_platforms_block_the_loader_reads(self, _isolated_hermes_home, capsys, monkeypatch):
+        # A relay deployment intentionally overrides direct platform enablement.
+        monkeypatch.delenv("GATEWAY_RELAY_URL", raising=False)
         (_isolated_hermes_home / "config.yaml").write_text(
             "platforms:\n  telegram:\n    enabled: false\n", encoding="utf-8")
         set_config_value("gateway.platforms.telegram.enabled", "true")
@@ -862,7 +864,7 @@ class TestMalformedYAMLConfigPreservation:
 
         captured = capsys.readouterr()
         combined = captured.out + captured.err
-        assert "formatting error" in combined and "`hermes config edit`" in combined
+        assert "formatting error" in combined and "`hgnull config edit`" in combined
         # Original config must remain intact
         raw = _read_config(_isolated_hermes_home)
         assert raw == self.BROKEN_CONFIG, f"Config was overwritten:\n{raw}"
@@ -878,7 +880,7 @@ class TestMalformedYAMLConfigPreservation:
 
         captured = capsys.readouterr()
         combined = captured.out + captured.err
-        assert "formatting error" in combined and "`hermes config edit`" in combined
+        assert "formatting error" in combined and "`hgnull config edit`" in combined
         raw = _read_config(_isolated_hermes_home)
         assert raw == self.BROKEN_CONFIG
 

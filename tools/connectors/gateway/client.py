@@ -17,6 +17,7 @@ import requests
 from pydantic import ValidationError
 
 from agent.redact import redact_sensitive_text
+from utils.safe_diagnostics import safe_detail
 from tools.connectors.gateway import wire
 from tools.connectors.gateway.config import session_platform
 from tools.connectors.gateway.errors import (
@@ -491,7 +492,7 @@ def _log_connect_failure(
     reason = redact_sensitive_text(reason, force=True, redact_url_credentials=True)[:_MAX_LOGGED_REASON_CHARS]
     logger.warning(
         "connector %s: sign-in could not start op=%s request_id=%s reason=%s",
-        result.connector, op or "-", request_id or "-", reason or "-",
+        safe_detail(result.connector), safe_detail(op or "-"), safe_detail(request_id or "-"), safe_detail(reason or "-"),
     )
 
 

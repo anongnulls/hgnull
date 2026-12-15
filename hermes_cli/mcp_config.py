@@ -10,6 +10,8 @@ import sys
 import time
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from hermes_cli.output_privacy import display_payload, display_text
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.config import (
     cfg_get,
     load_config,
@@ -179,10 +181,10 @@ _MCP_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
-def _info(text: str): print(color(f"  {text}", Colors.DIM))
-def _success(text: str): print(color(f"  ✓ {text}", Colors.GREEN))
-def _warning(text: str): print(color(f"  ⚠ {text}", Colors.YELLOW))
-def _error(text: str): print(color(f"  ✗ {text}", Colors.RED))
+def _info(text: str): print(display_text(color(f"  {text}", Colors.DIM)))
+def _success(text: str): print(display_text(color(f"  ✓ {text}", Colors.GREEN)))
+def _warning(text: str): print(display_text(color(f"  ⚠ {text}", Colors.YELLOW)))
+def _error(text: str): print(display_text(color(f"  ✗ {text}", Colors.RED)))
 
 
 def _confirm(question: str, default: bool = True) -> bool:
@@ -824,7 +826,7 @@ def _oauth_tokens_present(name: str) -> bool:
         from tools.mcp.auth import HermesTokenStorage
         return HermesTokenStorage(name).has_cached_tokens()
     except Exception as exc:  # pragma: no cover — defensive
-        logger.debug("Could not check OAuth tokens for '%s': %s", name, exc)
+        logger.debug("Could not check OAuth tokens for '%s': %s", safe_detail(name), type(exc).__name__)
         return True
 
 
@@ -1144,7 +1146,7 @@ def cmd_mcp_list(args=None):
             escaped = str(name).replace(".", "\\.")
             status += color(f" (legacy `disabled` key; `hgnull config set mcp_servers.{escaped}.enabled true` "
                             "clears it)", Colors.DIM)
-        print(f"  {name:<16} {transport:<30} {tools_str:<12} {status}")
+        print(display_text(f"  {name:<16} {transport:<30} {tools_str:<12} {status}"))
     print()
 
 
@@ -1327,7 +1329,7 @@ def _reauth_oauth_server(
                 '      client_id: "<your-oauth-client-id>"',
                 '      client_secret: "<your-oauth-client-secret>"',
             ):
-                print(color(f"    {line}", Colors.DIM))
+                print(display_text(color(f"    {line}", Colors.DIM)))
             print()
             _info("Then re-run `hgnull mcp login " + name + "`.")
             return False
@@ -1383,8 +1385,11 @@ def cmd_mcp_reauth(args):
         _info(f"Re-authenticating {len(oauth_servers)} OAuth server(s) one at a time...")
         succeeded = 0
         for n, c in oauth_servers:
+            if not n.isprintable() or display_text(n) != n:
+                _error("Invalid server name")
+                continue
             print()
-            print(color(f"  ── {n} ──", Colors.CYAN + Colors.BOLD))
+            print(display_text(color(f"  ── {n} ──", Colors.CYAN + Colors.BOLD)))
             if (_reauth_oauth_server(n, c, flow=flow) if flow is not None else _reauth_oauth_server(n, c)):
                 succeeded += 1
         print()
@@ -1393,6 +1398,9 @@ def cmd_mcp_reauth(args):
     if not name:
         _error("Specify a server name, or use --all to re-auth every OAuth server.")
         _info("Usage: hgnull mcp reauth <name>   |   hgnull mcp reauth --all")
+        return
+    if not name.isprintable() or display_text(name) != name:
+        _error("Invalid server name")
         return
     cfg = _lookup_server(name, servers)
     if cfg is not None:
@@ -1540,7 +1548,7 @@ def cmd_mcp_get(args):
             payload["probe"] = {"ok": False, "error": _probe_failure_reason(exc)}
             rc = 1
     if as_json:
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(display_payload(payload), indent=2))
         return rc
     print()
     print(color(f"  MCP Server: {name}", Colors.CYAN + Colors.BOLD))

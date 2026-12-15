@@ -6,8 +6,8 @@ import re
 # has body + END. The full-block pattern needs both, so those body lines leaked verbatim.
 _PRIVATE_KEY_ARMOR_RE = re.compile(r"-----(BEGIN|END)[A-Z ]*PRIVATE KEY-----")
 # A pure-hex line is a digest in docs, not key material: a base64 body line is never all hex.
-_PEM_BODY_LINE_RE = re.compile(r"[ \t]*(?![0-9A-Fa-f]+[ \t]*$)[A-Za-z0-9+/=]{16,}[ \t]*")
-_PEM_TRAILER_RE = re.compile(r"[ \t]*(?:[A-Za-z0-9+/]{1,15}={0,2}|==?)[ \t]*")  # ecdsa can end on a bare ``==``
+_PEM_BODY_LINE_RE = re.compile(r"(?![0-9A-Fa-f]+$)[A-Za-z0-9+/=]{16,}")
+_PEM_TRAILER_RE = re.compile(r"(?:[A-Za-z0-9+/]{1,15}={0,2}|==?)")  # ecdsa can end on a bare ``==``
 
 
 def _redact_partial_private_keys(text: str) -> str:
@@ -25,14 +25,14 @@ def _redact_partial_private_keys(text: str) -> str:
             continue
         step = 1 if m.group(1) == "BEGIN" else -1
         j = i + step
-        if step < 0 and j > 0 and _PEM_TRAILER_RE.fullmatch(lines[j].rstrip("\r")) and _PEM_BODY_LINE_RE.fullmatch(lines[j - 1].rstrip("\r")):
+        if step < 0 and j > 0 and _PEM_TRAILER_RE.fullmatch(lines[j].strip(" \t\r")) and _PEM_BODY_LINE_RE.fullmatch(lines[j - 1].strip(" \t\r")):
             drop.add(j)
             j -= 1  # a key's last body line can be short: ed25519 with a 30-35 char comment ends on ``QFBgc=``
-        while 0 <= j < len(lines) and j not in drop and _PEM_BODY_LINE_RE.fullmatch(lines[j].rstrip("\r")):
+        while 0 <= j < len(lines) and j not in drop and _PEM_BODY_LINE_RE.fullmatch(lines[j].strip(" \t\r")):
             drop.add(j)
             j += step
         # Forward, only a padded line: an unpadded short word after the run is output (``echo $?``, ``done``).
-        if step > 0 and i + 1 < j < len(lines) and _PEM_TRAILER_RE.fullmatch(lines[j].rstrip("\r")) \
+        if step > 0 and i + 1 < j < len(lines) and _PEM_TRAILER_RE.fullmatch(lines[j].strip(" \t\r")) \
                 and lines[j].rstrip().endswith("="):
             drop.add(j)
         if j != i + step:

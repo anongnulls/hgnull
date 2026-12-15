@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from hermes_cli.output_privacy import display_text
+
 
 logger = logging.getLogger(__name__)
 
@@ -51,15 +53,13 @@ def _yaml_error_location(exc: Exception) -> str:
 
 
 def _yaml_error_details(exc: Exception) -> str:
-    """Single-line ``Details:`` text: the PyYAML problem, or the exception's first line."""
-    problem = getattr(exc, "problem", None)
-    text = f"{problem}" if problem else str(exc).strip()
-    return " ".join(text.split())
+    """Parser messages can contain fragments of a credential-bearing source line."""
+    return type(exc).__name__
 
 
 def format_config_parse_failure(config_path: Path, exc: Exception, *, fallback: str = "defaults") -> str:
     """User copy for an unparseable config.yaml: what happened, what hgnull is doing, how to fix.
-    Only the problem line/column is printed; the raw PyYAML text goes to a ``Details:`` line."""
+    Only the problem line/column is printed; the parser error class goes to a ``Details:`` line."""
     where = _yaml_error_location(exc)
     at = f" at {where}" if where else ""
     fallback_msg = _PARSE_FAILURE_FALLBACK_MSG.get(fallback, _PARSE_FAILURE_DEFAULTS_MSG)
@@ -94,6 +94,7 @@ def _warn_config_parse_failure(
     msg = format_config_parse_failure(config_path, exc, fallback=fallback)
     if backup_path is not None:
         msg += f" A copy of the broken file was saved to {backup_path}."
+    msg = display_text(msg)
     logger.warning("%s Details: %s", msg, _yaml_error_details(exc))
     try:
         sys.stderr.write(f"⚠️  hgnull config: {msg}\n    Details: {_yaml_error_details(exc)}\n")

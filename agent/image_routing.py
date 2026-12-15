@@ -21,6 +21,8 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 
@@ -444,7 +446,7 @@ def _lookup_supports_vision(
         try:
             verdict = probe(provider, model, cfg)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.debug("image_routing: %s failed for %s:%s — %s", label, provider, model, exc)
+            logger.debug("image_routing: %s failed for %s:%s — %s", safe_detail(label), safe_detail(provider), safe_detail(model), type(exc).__name__)
             continue
         if verdict is not None:
             return verdict

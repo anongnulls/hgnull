@@ -58,8 +58,8 @@ def _is_hermes_provider_credential(name: str) -> bool:
             _is_always_strip, _is_hermes_internal_secret, _is_provider_env_blocklisted)
     except Exception as e:
         logger.warning(
-            "env passthrough: provider credential blocklist import failed; "
-            "failing closed and refusing passthrough registration for %r: %s", name, e)
+            "Env passthrough: provider credential blocklist import failed (%s); refusing passthrough registration",
+            type(e).__name__)
         return True
     # Case-folded membership too: the remote-exec env builder resolves each
     # registered name via os.getenv(), which is case-insensitive on Windows, so

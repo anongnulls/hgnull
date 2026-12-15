@@ -266,7 +266,7 @@ def _redact_header_line_value(m: re.Match) -> str:
             return m.group(0)
     # An earlier pass already masked the value: what follows the marker is prose, and
     # re-masking it would make the redactor non-idempotent (``x-api-key: *** see docs``).
-    if _MASKED_VALUE_RE.match(m.group(2)):
+    if _MASKED_VALUE_RE.match(m.group(2)) and "=" not in m.group(2):
         return m.group(0)
     # A Cookie line's ``name=value`` list never fullmatches a reference.
     if is_reference_value(m.group(2)):

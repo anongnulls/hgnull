@@ -20,6 +20,8 @@ import logging
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 REASONING_FLOOR_EFFORT = "low"
@@ -33,7 +35,7 @@ _DISABLED_EFFORTS = {"none", "off", "disabled", "false", "0"}
 def _route_key(provider: Optional[str], base_url: Optional[str]) -> str:
     """Endpoint host:port when known (a base_url override turns a named provider into ``custom``), else
     the provider name — the same key shape ``auxiliary_structured_output`` uses."""
-    return (urlparse(base_url or "").netloc or "").lower() or str(provider or "").strip().lower()
+    return (urlparse(base_url or "").netloc.rsplit("@", 1)[-1] or "").lower() or str(provider or "").strip().lower()
 
 
 def _is_disabled(reasoning_config: Any) -> bool:
@@ -121,6 +123,6 @@ def known_reasoning_floor(
         return reasoning_config
     logger.info(
         "Auxiliary %s: %s (%s) cannot disable reasoning; sending effort=%s up front",
-        task or "call", _route_key(provider, base_url) or "provider", model or "model", REASONING_FLOOR_EFFORT,
+        safe_detail(task or "call"), safe_detail(_route_key(provider, base_url) or "provider"), safe_detail(model or "model"), REASONING_FLOOR_EFFORT,
     )
     return floor_reasoning_config(reasoning_config)

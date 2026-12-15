@@ -1310,7 +1310,7 @@ class OpenAICompatRoutesMixin:
             st.agent_error = _redact_api_error_text(_tb.format_exc())
             with suppress(Exception):
                 await st.emit_crash(exc)
-            logger.error("Agent crashed mid-stream for %s: %s", response_id, str(st.agent_error)[:300])
+            logger.error("Agent crashed mid-stream (%s)", type(st.agent_error).__name__)
         return response
 
     async def _replay_sse_responses(self, request: web.Request, replay: dict[str, Any]) -> web.StreamResponse:

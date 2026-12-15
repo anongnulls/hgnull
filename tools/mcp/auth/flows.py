@@ -871,9 +871,8 @@ def _invalidate_tokens_on_client_change(
             logger.warning("MCP OAuth '%s': could not remove stale %s after client change: %s", storage._server_name, path.name, exc)
     if removed:
         logger.warning(
-            "MCP OAuth '%s': configured OAuth client changed (client_id %r -> %r); discarded tokens minted under "
-            "the previous client. Re-authorize with: hgnull mcp login %s",
-            storage._server_name, old_client_id, new_client_id, storage._server_name)
+            "MCP OAuth: configured OAuth client changed; discarded tokens minted under "
+            "the previous client. Re-authorize with: hgnull mcp login <server>")
 
 
 def _maybe_preregister_client(storage: HermesTokenStorage, cfg: dict, client_metadata: OAuthClientMetadata) -> None:
@@ -903,7 +902,7 @@ def _maybe_preregister_client(storage: HermesTokenStorage, cfg: dict, client_met
         **{key: cfg[key] for key in ("client_secret", "client_name", "scope") if cfg.get(key)},
         **({"issuer": bound} if bound else {})}
     storage.write_configured_client_info(info_cls.model_validate(info_dict))
-    logger.debug("Pre-registered client_id=%s for '%s'", client_id, storage._server_name)
+    logger.debug("Pre-registered OAuth client")
 
 
 def humanize_oauth_registration_error(

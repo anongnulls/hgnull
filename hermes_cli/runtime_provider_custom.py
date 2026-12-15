@@ -11,6 +11,8 @@ import logging
 import os
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from hermes_cli.output_privacy import display_endpoint
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.providers import custom_provider_aliases, custom_provider_slug, normalize_provider
 from agent.custom_entry_pool import (bare_custom_key_owner, bare_custom_withheld, custom_entry_for_endpoint,
                                      entry_declares_credential, entry_scoped_pool)
@@ -62,7 +64,7 @@ def _key_env_secret(entry: dict[str, Any], label: str) -> str:
     if not value:
         logger.warning("%s: key_env %s is set but the variable is empty/unset — unless another credential "
                        "is configured for it, the request carries the placeholder no-key-required and the "
-                       "endpoint will reject it", label, key_env)
+                       "endpoint will reject it", safe_detail(label), safe_detail(key_env))
     return value
 
 
@@ -118,7 +120,7 @@ def main_endpoint_probe_selection(model_cfg: Any, base_url: str) -> Optional[str
     try:
         return _main_endpoint_probe_key(_rp(), model_cfg, base_url)
     except ConfigBackendUnavailable:  # a SystemExit on purpose; an optional probe goes keyless instead
-        logger.debug("Config backend unavailable; probing %s without a key", base_url)
+        logger.debug("Config backend unavailable; probing %s without a key", display_endpoint(base_url))
         return None
 
 
@@ -752,7 +754,7 @@ def _custom_pool_pick(rp, base_url: str, provider_name: Any, *, probe: bool = Fa
         raw_keys = list(rp.custom_provider_pool_key_candidates(base_url, provider_name, **scope))
         owner = _owning_entry(rp, base_url, provider_name)
     except Exception:  # an unreadable config or auth store leaves the route to its config credential
-        logger.debug("Custom pool lookup for %s failed", base_url, exc_info=True)
+        logger.debug("Custom pool lookup for %s failed", display_endpoint(base_url))
         raw_keys, owner = [], None
     # Order-preserving dedupe of normalized keys.
     candidates = list(dict.fromkeys(k for k in (str(key or "").strip().lower() for key in raw_keys) if k))

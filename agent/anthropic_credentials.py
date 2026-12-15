@@ -4,7 +4,6 @@ Claude Code runs separately under the native provider. This module never opens
 its files, accesses Keychain items or mints consumer subscription credentials.
 """
 
-import hashlib
 import json
 import logging
 import math
@@ -100,7 +99,7 @@ def _commit_private_json(path: Path, payload: Any, what: str) -> None:
     try:
         _atomic_write_private_json(path, payload)
     except (OSError, ValueError) as e:
-        logger.error("Failed to write refreshed %s to %s: %s", what, path, e)
+        logger.error("Failed to write refreshed %s: %s", what, type(e).__name__)
         raise CredentialPersistError(path, e) from e
 
 
@@ -161,7 +160,7 @@ def _append_spent_rotation_sidecar(source_path: Path, fingerprints: list) -> Non
         tmp.write_text(payload, encoding="utf-8")
         os.replace(tmp, sidecar)
     except Exception:
-        logger.debug("Failed to persist spent-rotation fingerprints to %s", sidecar, exc_info=True)
+        logger.debug("Failed to persist spent-rotation fingerprints")
 
 
 def _fingerprint(secret: Any) -> Optional[str]:
@@ -192,7 +191,11 @@ def is_rotation_consumed_uncommitted(secret: Any, *, source_path: Optional[Path]
     with _SPENT_ROTATION_LOCK:
         if fingerprint in _SPENT_ROTATION_FINGERPRINTS:
             return True
-    return fingerprint in _read_spent_rotation_sidecar(source_path)
+    recorded = _read_spent_rotation_sidecar(source_path)
+    if fingerprint in recorded:
+        return True
+    from agent.credential_persistence import matches_secret_fingerprint
+    return any(matches_secret_fingerprint(str(secret).strip(), fp) for fp in recorded if len(fp) == 23)
 
 
 def entry_rotation_is_spent(entry: Any) -> bool:

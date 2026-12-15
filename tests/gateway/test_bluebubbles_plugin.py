@@ -568,7 +568,8 @@ class TestBlueBubblesErrorTextNeverCarriesThePassword:
 
         with caplog.at_level(logging.DEBUG, logger="plugins.platforms.bluebubbles.adapter"):
             assert await adapter.connect() is False
-        assert "/api/v1/ping?password=***" in caplog.text
+        assert "401 Unauthorized" in caplog.text
+        assert "/api/v1/ping" not in caplog.text
         assert "password=secret" not in caplog.text
 
     @pytest.mark.asyncio

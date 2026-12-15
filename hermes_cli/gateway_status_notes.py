@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.config import get_hermes_home
 
 
@@ -51,7 +52,13 @@ def print_scrubbed_output(result) -> None:
     ``systemctl status`` renders the unit's CGroup tree with every child's full argv, so an MCP
     server launched with ``--api-key <value>`` would otherwise leak into shared status output."""
     from hermes_cli.debug_redaction import redact_debug_support_text
+
+    def status_text(value: str) -> str:
+        # Keep newlines and cap each line separately, including command arguments.
+        return "".join(safe_detail(line.rstrip("\r\n")) + ("\n" if line.endswith("\n") else "")
+                       for line in redact_debug_support_text(value).splitlines(keepends=True))
+
     if result.stdout:
-        print(redact_debug_support_text(result.stdout), end="")
+        print(status_text(result.stdout), end="")
     if result.stderr:
-        print(redact_debug_support_text(result.stderr), end="", file=sys.stderr)
+        print(status_text(result.stderr), end="", file=sys.stderr)

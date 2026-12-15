@@ -4,7 +4,9 @@ for GatewayRunner (MRO mixin). ``gateway.run`` internals are imported lazily ins
 
 from __future__ import annotations
 
+import hmac
 import importlib
+import secrets
 import logging
 import threading
 import time
@@ -27,6 +29,9 @@ if TYPE_CHECKING:  # string annotations only; never imported at runtime (cycle)
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
+
+# Cache signatures never leave this process. Do not expose a reusable credential fingerprint.
+_SIGNATURE_KEY = secrets.token_bytes(32)
 
 # Override fields layered onto runtime kwargs when non-None (partial overrides don't clobber defaults).
 _OVERRIDE_APPLY_KEYS = (
@@ -117,14 +122,14 @@ class GatewayAgentCacheMixin:
         broke #27371's per-user-peer contract in multi-user gateways. Per-user agent rebuilds in shared
         threads trade prompt-cache warmth for correct memory attribution.
         """
-        import hashlib, json as _j
+        import json as _j
         # Fingerprint the FULL credential, not a short prefix: OAuth/JWT-style tokens often share a
         # common prefix (e.g. "eyJhbGci"), so a prefix would give false cache hits across auth switches.
         _api_key = str(runtime.get("api_key", "") or "")
         blob = _j.dumps(
             [
                 model,
-                hashlib.sha256(_api_key.encode()).hexdigest() if _api_key else "",
+                hmac.digest(_SIGNATURE_KEY, _api_key.encode(), "sha256").hex() if _api_key else "",
                 runtime.get("base_url", ""), runtime.get("provider", ""),
                 runtime.get("requested_provider", ""), runtime.get("api_mode", ""),
                 sorted((runtime.get("capabilities") or {}).items()),
@@ -139,7 +144,7 @@ class GatewayAgentCacheMixin:
             ],
             sort_keys=True, default=str,
         )
-        return hashlib.sha256(blob.encode()).hexdigest()[:16]
+        return hmac.digest(_SIGNATURE_KEY, blob.encode(), "sha256").hex()[:32]
 
     def _session_model_override(self, session_key: str) -> Optional[dict]:
         """Current in-memory /model override for ``session_key`` (None when absent)."""

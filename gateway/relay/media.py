@@ -160,12 +160,10 @@ class RelayMediaClient:
         try:
             data = await asyncio.get_running_loop().run_in_executor(None, path.read_bytes)
         except OSError:
-            logger.warning("relay media upload: cannot read %s", file_path)
+            logger.warning("Relay media upload: cannot read attachment")
             return None, "attachment file is unreadable"
         if not data or len(data) > MEDIA_MAX_BYTES:
-            logger.warning(
-                "relay media upload: %s size %d outside (0, %d]", file_path, len(data), MEDIA_MAX_BYTES
-            )
+            logger.warning("Relay media upload: size %d outside (0, %d]", len(data), MEDIA_MAX_BYTES)
             return None, f"attachment size {len(data)} outside (0, {MEDIA_MAX_BYTES}]"
         content_type = (
             mime or mimetypes.guess_type(filename or path.name)[0] or "application/octet-stream"
@@ -208,17 +206,14 @@ class RelayMediaClient:
             ref, reason, retryable = await loop.run_in_executor(None, _post)
             if ref:
                 if attempt > 1:
-                    logger.info("relay media upload of %s succeeded on attempt %d", name, attempt)
+                    logger.info("Relay media upload succeeded on attempt %d", attempt)
                 return ref, ""
             if not retryable or attempt == attempts:
                 break
             delay = _UPLOAD_RETRY_DELAYS_S[attempt - 1]
-            logger.warning(
-                "relay media upload of %s failed (attempt %d/%d): %s; retrying in %.0fs",
-                name, attempt, attempts, reason, delay,
-            )
+            logger.warning("Relay media upload failed (attempt %d/%d); retrying in %.0fs", attempt, attempts, delay)
             await asyncio.sleep(delay)
-        logger.warning("relay media upload of %s failed (attempt %d/%d): %s", name, attempt, attempts, reason)
+        logger.warning("Relay media upload failed (attempt %d/%d)", attempt, attempts)
         return None, reason
 
     async def download(self, url: str, *, suggested_name: Optional[str] = None) -> Optional[str]:

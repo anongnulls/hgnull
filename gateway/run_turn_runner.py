@@ -1503,10 +1503,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             pending_primary_auth = failure_for_route(pending_primary_auth, resolved_route, runtime_kwargs)
             pending_fallback_notice, primary_route = (None, None) if turn_selects_route(self) else fallback_for_route(
                 pending_fallback, (resolved_model, resolved_route), model, runtime_kwargs)
-            logger.debug(
-                "run_agent resolved: model=%s provider=%s session=%s",
-                model, runtime_kwargs.get("provider"), ctx.session_key or "",
-            )
+            logger.debug("Agent model and provider resolved")
         except Exception as exc:
             # Model/credential resolution failed before the turn began; the raw text (URLs, status
             # codes) belongs in the log, and the chat gets the commands that fix it. The result is

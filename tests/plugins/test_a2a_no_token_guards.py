@@ -78,6 +78,7 @@ def test_no_token_listener_serves_its_own_user_and_root(monkeypatch, owner):
 
 @pytest.mark.platforms("linux")
 def test_token_listener_serves_a_caller_running_as_another_user(monkeypatch):
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_BEARER_TOKEN", "topsecret")
     monkeypatch.setenv("A2A_HOST", "127.0.0.1")
     status, resp, seen, _ = _post_as_uid(monkeypatch, "other-user", {"Authorization": "Bearer topsecret"})
@@ -100,6 +101,7 @@ def test_no_token_post_without_content_type_is_refused():
 
 def test_token_listener_keeps_serving_any_host(monkeypatch):
     """The Host and browser guards apply only without a token; an authenticated listener is unchanged."""
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_BEARER_TOKEN", "topsecret")
     monkeypatch.setenv("A2A_HOST", "127.0.0.1")
     adapter, base = _make_live_adapter(monkeypatch)

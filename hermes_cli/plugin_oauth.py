@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import urlparse
 
+from hermes_cli.output_privacy import display_text
+
 _SECTION = "plugin_oauth"
 _EXPIRY_MARGIN_MS = 120_000  # refresh this long before expiry, as the credential pool does
 _TOKEN_TIMEOUT = 10.0  # below AUTH_LOCK_TIMEOUT_SECONDS: a peer waiting for the refresh lock outlives the POST
@@ -502,9 +504,9 @@ def _cli_add(args: Any, client: OAuthClient, key: str) -> bool:
         raise SystemExit(f"`hgnull auth add {key}` signs you in through a browser; run it in your own terminal, "
                          "not from a gateway, cron job or agent session.")
     secret = " and the client secret" if client.client_secret_env else ""
-    print(f"Plugin '{key.rsplit(':', 1)[0]}' signs in to {client.id} at {urlparse(client.authorize_url).hostname}. "
+    print(display_text(f"Plugin '{key.rsplit(':', 1)[0]}' signs in to {client.id} at {urlparse(client.authorize_url).hostname}. "
           f"The sign-in code{secret} go to {urlparse(client.token_url).hostname}; the token is sent only to "
-          f"{', '.join(client.hosts)}.")
+          f"{', '.join(client.hosts)}."))
     try:
         fields = login(key, _pkce_config(client, key, timeout=getattr(args, "timeout", None)),
                        open_browser=not getattr(args, "no_browser", False))
@@ -573,7 +575,7 @@ def handle_auth_action(action: str, args: Any, provider: str) -> Optional[bool]:
         return None
     if action == "logout" and (key := _logout_key(plugin, oauth_id)) is not None:
         _write_grant(key, None)  # needs no valid oauth: entry: the plugin may be gone or its manifest broken
-        print(f"Signed out of {key}; the grant was removed from this profile.")
+        print(display_text(f"Signed out of {key}; the grant was removed from this profile."))
         return True
     try:
         found = _installed_client(plugin, oauth_id)

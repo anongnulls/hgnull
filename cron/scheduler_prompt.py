@@ -354,7 +354,7 @@ def _build_job_prompt(
             # stderr (a traceback carrying the script's own command line, credentials included)
             # stays on this host: the full text goes to the local log, the model gets one vetted
             # line (#156227).
-            logger.warning("Cron job '%s': pre-run script failed: %s", job.get("id"), script_output)
+            logger.warning("Cron pre-run script failed")
             heading, intro, body = (
                 "Script Error", "The data-collection script failed. Report this to the user; its "
                                 "full output is in the Hermes log on this machine (`hermes logs errors`).",
@@ -427,9 +427,7 @@ def _scan_assembled_cron_prompt(
     else:
         scan_error = _scan_cron_prompt(assembled)
     if scan_error:
-        logger.warning(
-            "Cron job '%s': assembled prompt blocked by injection scanner — %s",
-            job.get("name") or job.get("id") or "<unknown>", scan_error)
+        logger.warning("Assembled cron prompt blocked by injection scanner")
         raise _sched.CronPromptInjectionBlocked(scan_error)
     return assembled
 
@@ -452,10 +450,7 @@ def _guard_job_credential_exfil(job: dict) -> None:
         ) if job.get("base_url") else None
     if err:
         job_id = job.get("id")
-        logger.error(
-            "Job '%s': refusing to run — unsafe provider/base_url pair could "
-            "exfiltrate a stored credential: %s",
-            job_id, err)
+        logger.error("Refusing to run cron job — unsafe provider/base_url pair could exfiltrate a stored credential")
         raise RuntimeError(f"Cron job '{job_id}' blocked for safety: {err}")
 
 

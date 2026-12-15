@@ -7,6 +7,8 @@ import os
 import sys
 from collections.abc import Callable
 
+from hermes_cli.output_privacy import display_text
+
 
 _BACKSPACE_CHARS = {"\b", "\x7f"}
 _ENTER_CHARS = {"\r", "\n"}
@@ -50,6 +52,7 @@ def masked_secret_prompt(prompt: str, *, mask: str = "*") -> str:
     Falls back to ``getpass.getpass`` when stdin/stdout are not interactive or when raw terminal
     handling is unavailable.
     """
+    prompt = display_text(prompt)
     if not _stream_is_tty(sys.stdin) or not _stream_is_tty(sys.stdout):
         return getpass.getpass(prompt)
     masked = _masked_secret_prompt_windows if os.name == "nt" else _masked_secret_prompt_posix

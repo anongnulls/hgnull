@@ -15,6 +15,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.error_classifier import FailoverReason
 from agent.message_metadata import append_message
 from agent.message_sanitization import close_interrupted_tool_sequence
@@ -500,9 +502,9 @@ def recover_from_truncation(
     agent._vprint(f"{agent.log_prefix}⚠️  {_banner}", force=True, diagnostic=True)
     logger.info(
         "%sAPI call #%s truncated: finish_reason=%s out=%s cap=%s model=%s",
-        agent.log_prefix, api_call_count, finish_reason,
+        agent.log_prefix, api_call_count, safe_detail(finish_reason),
         normalize_usage(getattr(response, "usage", None), provider=agent.provider, api_mode=agent.api_mode).output_tokens,
-        agent._requested_output_cap_from_api_kwargs(api_kwargs), agent.model,
+        agent._requested_output_cap_from_api_kwargs(api_kwargs), safe_detail(agent.model),
     )
 
     # #106260: a context-overflow error after partial delivery must not seed a
@@ -782,16 +784,14 @@ def handle_content_policy_refusal(
     )
     stop_thinking_spinner(agent, thinking_spinner)
 
-    _refusal_log = _refusal_text[:500] + "..." if len(_refusal_text) > 500 else _refusal_text
     # native_stop_reason tells an Anthropic classifier refusal (``refusal``) from a Bedrock guardrail
     # block (``end_turn``); both arrive here as content_filter. Logged before the fallback try so a
     # refusal the fallback answers still leaves its cause in agent.log (#124874).
     logger.warning(
         "%sModel declined to respond (finish_reason=content_filter). model=%s provider=%s "
-        "native_stop_reason=%s stop_details=%s refusal=%s",
-        agent.log_prefix, agent.model, agent.provider,
-        getattr(response, "stop_reason", None) or "n/a", str(_stop_details or "n/a")[:500],
-        _refusal_log or "(no text)",
+        "native_stop_reason=%s has_stop_details=%s refusal_chars=%d",
+        agent.log_prefix, safe_detail(agent.model), safe_detail(agent.provider),
+        safe_detail(getattr(response, "stop_reason", None) or "n/a"), bool(_stop_details), len(_refusal_text),
     )
     if agent._has_pending_fallback():
         agent._buffer_diagnostic_status("⚠️ Model declined to respond (safety refusal) — trying fallback...")

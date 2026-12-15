@@ -357,7 +357,7 @@ class HermesTokenStorage:
             payload["hermes_issuer"] = self._bound_issuer
             self.loaded_issuer = self._bound_issuer
         _write_json(self._tokens_path(), payload)
-        logger.debug("OAuth tokens saved for %s", self._server_name)
+        logger.debug("OAuth tokens saved")
 
     def bind_issuer(self, issuer: str | None) -> None:
         """Set the authorization-server issuer stamped on future token writes."""
@@ -430,7 +430,7 @@ class HermesTokenStorage:
         data = _model_json(client_info)
         self._coerce_secret_auth_method(data)
         _write_json(self._client_info_path(), data)
-        logger.debug("OAuth client info saved for %s", self._server_name)
+        logger.debug("OAuth client info saved")
 
     def save_oauth_metadata(self, metadata: OAuthMetadata, *, server: str | None, known: bool = True) -> None:
         """Persist server metadata so a restarted process can refresh without re-discovery;
@@ -439,7 +439,7 @@ class HermesTokenStorage:
         document whose server is unknown unrecorded."""
         label = {_METADATA_SERVER_KEY: str(server) if server else None} if known else {}
         _write_json(self._meta_path(), {**_model_json(metadata), **label})
-        logger.debug("OAuth metadata saved for %s", self._server_name)
+        logger.debug("OAuth metadata saved")
 
     def load_oauth_metadata(self) -> OAuthMetadata | None:
         """Cached discovery, or None. Unlike the token and client files, an unreadable cache reads as
@@ -454,7 +454,7 @@ class HermesTokenStorage:
             self.loaded_metadata_server = labels[0] if meta is not None and labels else (False, None)
             return meta
         except OSError as exc:
-            logger.warning("Unreadable OAuth metadata cache for %s (re-discovering): %s", self._server_name, exc)
+            logger.warning("Unreadable OAuth metadata cache (re-discovering): %s", type(exc).__name__)
             return None
 
     def mark_cimd_rejected(self) -> None:
@@ -552,7 +552,7 @@ class HermesTokenStorage:
     def restore(self, snapshot: dict[str, bytes], *, only_if_absent: bool = False) -> None:
         """Revert to a snapshot without overwriting a concurrent successful write."""
         if only_if_absent and any(path.exists() for path in self._state_paths()):
-            logger.info("Skipping OAuth rollback for %s because newer state exists", self._server_name)
+            logger.info("Skipping OAuth rollback because newer state exists")
             return
         self.remove()
         if not snapshot:

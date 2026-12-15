@@ -283,7 +283,7 @@ def _fetch_image_api_catalog(base_url: str, api_key: str) -> frozenset:
         catalog = _get_catalog(base_url, "/images/models", api_key, (_IMAGE_API_CONNECT_TIMEOUT, 30.0))
         ids = {model_id for model_id, _entry in catalog}
     except Exception as exc:
-        logger.debug("image API catalog probe failed for %s: %s", base_url, exc)
+        logger.debug("image API catalog probe failed: %s", type(exc).__name__)
     resolved = frozenset(ids)
     _CATALOG_CACHE[cache_key] = (time.monotonic(), resolved)
     return resolved

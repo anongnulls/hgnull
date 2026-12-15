@@ -18,6 +18,13 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from unittest.mock import patch, MagicMock, ANY
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def email_test_env(monkeypatch):
+    # This module supplies account credentials via patch.dict(os.environ).
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
 
 
 class TestConfigEnvOverrides(unittest.TestCase):
@@ -417,9 +424,8 @@ class TestDispatchDefersToGatewayAuthorization(unittest.TestCase):
             connect("pinned@test.com", {"authserv_id": "mx.ourserver.com"})
             connect("optout@test.com", {"require_authenticated_sender": False})
         logs.output[:] = [line for line in logs.output if _MISSING_AUTHSERV_REASON in line]
-        self.assertEqual([line.split(": ")[0] for line in logs.output],
-                         ["WARNING:plugins.platforms.email.adapter:[Email] one@test.com",
-                          "WARNING:plugins.platforms.email.adapter:[Email] two@test.com"], logs.output)
+        self.assertEqual(len(logs.output), 2)
+        self.assertNotIn("@test.com", "".join(logs.output))
         self.assertIn(_MISSING_AUTHSERV_REASON, logs.output[1])
         self.assertIn("EMAIL_AUTHSERV_ID", logs.output[1])
         self.assertIn("EMAIL_TRUST_FROM_HEADER=true", logs.output[1])
@@ -1205,7 +1211,7 @@ class TestImapIdExtensionForNetEase(unittest.TestCase):
             "LOGIN so 163/NetEase mailbox does not return 'Unsafe Login'.",
         )
         payload = id_calls[0].args[1]
-        self.assertIn("hermes-agent", payload)
+        self.assertEqual(payload, '("name" "client")')
 
         names = [c[0] for c in mock_imap.method_calls]
         self.assertIn("login", names)

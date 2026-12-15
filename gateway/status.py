@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional
 from hermes_dir_acl import make_user_dir
 
+from gateway.private_state import open_metadata, read_metadata, state_path
 from gateway.status_inline_source import command_line_runs_inline_source, inline_bootstrap_argv, inline_source_flag_index
 from gateway.status_launcher import resolve_cli_launcher_names
 from hermes_constants import _get_platform_default_hermes_home, get_hermes_home, get_process_hermes_home, profile_layout_name
@@ -245,7 +246,7 @@ def _get_process_hermes_home() -> Path:
 
 def _canonical_hermes_home(path: Path | str) -> Path:
     """Stable absolute HGNULL_HOME path for persisted identity data."""
-    return Path(path).expanduser().resolve(strict=False)
+    return state_path(path).expanduser().resolve(strict=False)
 
 
 def _same_hermes_home(left: Path | str, right: Path | str) -> bool:
@@ -802,8 +803,8 @@ def _read_json_file(path: Path, *, bare_pid_ok: bool = False) -> Optional[dict[s
     """JSON object at ``path``, or None when absent/empty/unreadable/invalid. ``bare_pid_ok`` also
     accepts legacy bare-integer PID files as ``{"pid": N}``."""
     try:
-        raw = path.read_text(encoding="utf-8-sig").strip()
-    except (OSError, UnicodeDecodeError):
+        raw = read_metadata(path).strip()
+    except (OSError, ValueError):
         # OSError: file vanished or permission flipped between exists() and
         # read. UnicodeDecodeError: file holds non-UTF-8 / binary garbage
         # (a truncated or clobbered status file). Either way it's unusable.
@@ -894,7 +895,7 @@ def _try_acquire_file_lock(handle) -> bool:
         if _IS_WINDOWS:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
-                handle.write("\n")
+                handle.write(b"\n" if "b" in handle.mode else "\n")
                 handle.flush()
             handle.seek(_WINDOWS_LOCK_OFFSET)
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -984,11 +985,11 @@ def is_gateway_runtime_lock_active(lock_path: Optional[Path] = None) -> bool:
     resolved_lock_path = lock_path or _get_gateway_lock_path()
     if owns_gateway_runtime_lock() and resolved_lock_path == _get_gateway_lock_path():
         return True
-    if not resolved_lock_path.exists():
-        return False
     try:
-        handle = open(resolved_lock_path, "a+", encoding="utf-8")
-    except PermissionError:
+        handle = open_metadata(resolved_lock_path, writable=True)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
         # Unknown ownership is not permission to delete a potentially held inode.
         return True
     return _probe_lock_file(handle)
@@ -1008,7 +1009,7 @@ def _strict_path_exists(path: Path, label: str) -> bool:
 def _is_gateway_runtime_lock_active_strict(lock_path: Path) -> bool:
     """Probe ownership without treating access failures as absence."""
     try:
-        handle = open(lock_path, "r+", encoding="utf-8")
+        handle = open_metadata(lock_path, writable=True)
     except FileNotFoundError:
         return False
     except OSError as exc:
@@ -1249,7 +1250,7 @@ def profile_name_for_home(profile_home: Path) -> Optional[str]:
         return named
     try:
         from hermes_constants import get_default_hermes_root
-        if home.resolve() == Path(get_default_hermes_root()).resolve():
+        if _same_hermes_home(home, get_default_hermes_root()):
             return "default"
     except Exception:
         return None

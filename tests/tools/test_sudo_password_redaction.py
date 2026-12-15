@@ -159,6 +159,9 @@ def test_piped_password_is_masked_for_its_profile_only_and_survives_a_source_rep
     home_b.mkdir()
     monkeypatch.setenv("SUDO_PASSWORD", "Configured-env-sudo-pw")
     with _profile(home_a):
+        monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+        assert tts._transform_sudo_command("sudo true")[1] is None
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         _command, sudo_stdin = tts._transform_sudo_command("sudo true")
         assert sudo_stdin == "Configured-env-sudo-pw\n"
         publish_secret_source_values(home_a, {})  # a secret-source re-pull that applies nothing

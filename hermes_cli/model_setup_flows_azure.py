@@ -9,6 +9,7 @@ from __future__ import annotations
 from pm import install_hint
 from dataclasses import dataclass, field
 
+from hermes_cli.output_privacy import display_endpoint
 from hermes_cli.config import clear_model_endpoint_credentials
 from hermes_cli.model_setup_flows_common import _HTTP, _ask, _commit_model_config, _load_config_model_section, _say
 
@@ -164,17 +165,17 @@ def _model_flow_azure_foundry(config, current_model=""):
          "endpoint to auto-detect the transport and the deployed",
          "models when possible.", "")
     if cur.base_url:
-        print(f"  Current endpoint:  {cur.base_url}")
+        print(f"  Current endpoint:  {display_endpoint(cur.base_url)}")
     if cur.api_mode:
         print(f"  Current API mode:  {_azure_mode_label(cur.api_mode)}")
     if cur.auth_mode == "entra_id":
         print("  Current auth mode: Microsoft Entra ID (keyless)")
     elif cur.api_key:
-        print(f"  Current auth mode: API key ({cur.api_key[:8]}...)")
+        print("  Current auth mode: API key (configured)")
     print()
 
     # Step 1: endpoint URL
-    _placeholder = cur.base_url or (
+    _placeholder = display_endpoint(cur.base_url) if cur.base_url else (
         "e.g. https://<resource>.openai.azure.com/openai/v1 or https://<resource>.services.ai.azure.com/anthropic")
     base_url = _ask(f"API endpoint URL [{_placeholder}]: ")
     if base_url is None:
@@ -184,7 +185,7 @@ def _model_flow_azure_foundry(config, current_model=""):
         print("No endpoint URL provided. Cancelled.")
         return
     if not effective_url.startswith(_HTTP):
-        print(f"Invalid URL: {effective_url} (must start with http:// or https://)")
+        print("Invalid URL (must start with http:// or https://)")
         return
 
     # Step 2: authentication mode
@@ -212,7 +213,7 @@ def _model_flow_azure_foundry(config, current_model=""):
             token_provider, entra_overrides = preflight
     if not use_entra:
         print()
-        api_key = _ask(f"API key [{cur.api_key[:8] + '...' if cur.api_key else 'required'}]: ", secret=True)
+        api_key = _ask(f"API key [{'configured' if cur.api_key else 'required'}]: ", secret=True)
         if api_key is None:
             return
         effective_key = api_key or cur.api_key

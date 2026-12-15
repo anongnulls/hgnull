@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from hermes_cli.output_privacy import display_payload
 from hermes_cli.config import atomic_config_replace
 from hermes_cli.gateway_migrate import set_multiplex_flag
 from hermes_cli.gateway_migrate_backends_plan import (
@@ -1569,7 +1570,7 @@ def _usage_error(args) -> Optional[str]:
 def _plan_exit(plan: BackendPlan, *, dry_run: bool, as_json: bool) -> Optional[int]:
     """Print the plan; the exit code when the run ends here (dry run, nothing to do, blocked)."""
     if as_json:
-        view = plan.to_dict()
+        view = display_payload(plan.to_dict())
         print(json.dumps({"applied": False, "dry_run": dry_run, "steps": view["steps"], "plan": view,
                           "expect_token": plan_token(plan)}, indent=2))
     else:
@@ -1632,8 +1633,11 @@ def _plan_changed(host, plan: BackendPlan, expected: str, *, as_json: bool, deta
     message = ("The old backend found now is not the one the plan was confirmed for (it was replaced or "
                "changed since); nothing changed. Look at the plan again.")
     if as_json:
+        # Echo only a plan fingerprint, never arbitrary command input.
+        if expected and (len(expected) != 32 or not all(c in "0123456789abcdef" for c in expected)):
+            expected = "[invalid]"
         print(json.dumps({"applied": False, "plan_changed": True, "expected": expected, "expect_token": actual,
-                          "message": message, "plan": plan.to_dict()}, indent=2))
+                          "message": message, "plan": display_payload(plan.to_dict())}, indent=2))
     else:
         print(f"✗ {message}")
     if detached:

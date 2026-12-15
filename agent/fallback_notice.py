@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.error_classifier import FailoverReason
 
 logger = logging.getLogger(__name__)
@@ -125,7 +127,7 @@ def announce_fallback_switch(agent, notice: str) -> None:
     Its own ``fallback`` kind: messaging adapters edit one status message per kind in a turn, so on
     the shared ``lifecycle`` kind the next retry or re-prompt line replaced it (Telegram)."""
     if fallback_notice_hidden(agent):
-        logger.info("fallback switch notice not shown on a background wake turn: %s", notice)
+        logger.info("fallback switch notice not shown on a background wake turn: %s", safe_detail(notice))
         agent._hidden_fallback_notice = notice
         return
     agent._hidden_fallback_notice = None

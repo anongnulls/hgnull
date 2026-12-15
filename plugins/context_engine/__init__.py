@@ -58,13 +58,11 @@ def _is_bundled(engine_dir: Path) -> bool:
 def find_engine_dir(name: str) -> Optional[Path]:
     """Resolve an engine name to its directory (bundled first, then user-installed)."""
     bundled = _loader.plugin_child_dir(_CONTEXT_ENGINE_PLUGINS_DIR, name)
-    if bundled is None:
-        return None
-    if bundled.is_dir():
+    if bundled is not None:
         return bundled
     user_dir = _loader.user_plugins_dir()
-    user = user_dir / name if user_dir else None
-    return user if user and user.is_dir() and _is_context_engine_dir(user) else None
+    user = _loader.plugin_child_dir(user_dir, name) if user_dir else None
+    return user if user and _is_context_engine_dir(user) else None
 
 
 def load_context_engine(name: str) -> Optional[ContextEngine]:

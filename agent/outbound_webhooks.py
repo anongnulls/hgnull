@@ -172,7 +172,7 @@ def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
         return None
     url = url.strip()
     if not url.lower().startswith(("http://", "https://")):
-        warn(".url must be http(s); got %r — skipped", url)
+        warn(".url must be http(s) — skipped")
         return None
     if url.lower().startswith("http://"):
         warn(".url uses plain http:// — payloads (including tool inputs) travel unencrypted. Prefer https.")
@@ -184,7 +184,7 @@ def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
     events: list[str] = [ev for ev in events_raw if ev in VALID_HOOKS]
     for ev in events_raw:
         if ev not in VALID_HOOKS:
-            warn(": unknown event %r ignored (valid: %s)", ev, valid_list)
+            warn(": unknown event ignored (valid: %s)", valid_list)
     if not events:
         warn(" has no valid events — skipped")
         return None
@@ -193,13 +193,13 @@ def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
         warn(".matcher must be a string regex; ignoring")
         matcher = None
     if matcher is not None and not any(e in _TOOL_SCOPED_EVENTS for e in events):
-        warn(".matcher=%r will be ignored — matcher is only honored for pre_tool_call / post_tool_call.", matcher)
+        warn(".matcher ignored — only honored for pre_tool_call / post_tool_call.")
         matcher = None
     timeout_raw = raw.get("timeout", DEFAULT_TIMEOUT_SECONDS)
     try:
         timeout = int(timeout_raw)
     except (TypeError, ValueError):
-        warn(".timeout must be an int (got %r); using default %ds", timeout_raw, DEFAULT_TIMEOUT_SECONDS)
+        warn(".timeout must be an int; using default %ds", DEFAULT_TIMEOUT_SECONDS)
         timeout = DEFAULT_TIMEOUT_SECONDS
     name = raw.get("name")
     # ``secret_env`` (env var name, preferred) wins over inline ``secret``. Read through the profile
@@ -211,7 +211,7 @@ def _parse_single_target(index: int, raw: Any) -> Optional[WebhookTarget]:
         from agent.secret_scope import get_secret
         secret = get_secret(secret_env.strip(), "") or None
         if secret is None:
-            warn(".secret_env=%r is not set in the environment — deliveries will be UNSIGNED", secret_env.strip())
+            warn(".secret_env is not set in the environment — deliveries will be UNSIGNED")
     else:
         secret = raw.get("secret")
         secret = secret if isinstance(secret, str) and secret else None

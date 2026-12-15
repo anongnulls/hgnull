@@ -642,7 +642,8 @@ async def test_name_allowlist_warning_once_scoped_even_if_first_connect_fails(mo
 
     warnings = [r.getMessage() for r in caplog.records if "not numeric contactIds" in r.getMessage()]
     assert len(warnings) == 1
-    assert "['alice']" in warnings[0]
+    assert "1 SIMPLEX_ALLOWED_USERS" in warnings[0]
+    assert "alice" not in warnings[0]
     assert "bob" not in warnings[0]
 
 

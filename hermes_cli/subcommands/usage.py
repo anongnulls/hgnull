@@ -11,6 +11,8 @@ import argparse
 import json
 import sys
 
+from hermes_cli.output_privacy import display_text
+
 
 def usage_snapshot_document(snapshot) -> dict:
     """``hermes usage --json`` document. Schema is documented in apps/docs/content/en/reference/cli-commands.md —
@@ -62,7 +64,7 @@ def cmd_usage(args: argparse.Namespace) -> int:
     snapshot = fetch_account_usage(provider, on_error=failures.append)
     if snapshot is None:
         # stdout stays empty on failure (documented); the one stderr line names the cause.
-        print(f"No account usage available for provider '{provider}': {_usage_failure(provider, failures)}.",
+        print(display_text(f"No account usage available for provider '{provider}': {_usage_failure(provider, failures)}."),
               file=sys.stderr)
         return 1
     if getattr(args, "json", False):

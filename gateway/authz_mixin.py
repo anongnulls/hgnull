@@ -806,12 +806,7 @@ class GatewayAuthorizationMixin:
             return False
         if not getattr(self, "_warned_telegram_group_users_legacy", False):
             logger.warning(
-                "TELEGRAM_GROUP_ALLOWED_USERS contains chat-ID-shaped values "
-                "(%s). Treating them as chat IDs for backward compatibility. "
-                "Move chat IDs to TELEGRAM_GROUP_ALLOWED_CHATS — the _USERS var "
-                "is now for sender user IDs.",
-                ",".join(sorted(legacy_chat_ids)),
-            )
+                "TELEGRAM_GROUP_ALLOWED_USERS contains chat-ID-shaped values. Move those IDs to TELEGRAM_GROUP_ALLOWED_CHATS; _USERS is for sender user IDs.")
             self._warned_telegram_group_users_legacy = True
         return source.chat_id in legacy_chat_ids
 

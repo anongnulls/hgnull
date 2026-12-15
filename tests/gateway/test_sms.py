@@ -99,6 +99,7 @@ class TestStartupGuard:
         from plugins.platforms.sms.adapter import SmsAdapter
 
         env = {
+            "HGNULL_ALLOW_AMBIENT_AUTH": "1",
             "TWILIO_ACCOUNT_SID": "ACtest",
             "TWILIO_AUTH_TOKEN": "tok",
             "TWILIO_PHONE_NUMBER": "+15550001111",
@@ -116,6 +117,7 @@ class TestStartupGuard:
         from plugins.platforms.sms.adapter import SmsAdapter
 
         env = {
+            "HGNULL_ALLOW_AMBIENT_AUTH": "1",
             "TWILIO_ACCOUNT_SID": "ACtest",
             "TWILIO_AUTH_TOKEN": "tok",
             "TWILIO_PHONE_NUMBER": "",
@@ -132,7 +134,7 @@ class TestStartupGuard:
     @pytest.mark.asyncio
     async def test_insecure_flag_does_not_set_fatal_error(self):
         mock_session = AsyncMock()
-        with patch.dict(os.environ, {"SMS_INSECURE_NO_SIGNATURE": "true"}), \
+        with patch.dict(os.environ, {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "SMS_INSECURE_NO_SIGNATURE": "true"}), \
              patch("aiohttp.web.AppRunner") as mock_runner_cls, \
              patch("aiohttp.web.TCPSite") as mock_site_cls, \
              patch("aiohttp.ClientSession", return_value=mock_session):
@@ -168,6 +170,7 @@ class TestTwilioSignatureValidation:
         from plugins.platforms.sms.adapter import SmsAdapter
 
         env = {
+            "HGNULL_ALLOW_AMBIENT_AUTH": "1",
             "TWILIO_ACCOUNT_SID": "ACtest",
             "TWILIO_AUTH_TOKEN": auth_token,
             "TWILIO_PHONE_NUMBER": "+15550001111",
@@ -226,6 +229,7 @@ class TestWebhookSignatureEnforcement:
         from plugins.platforms.sms.adapter import SmsAdapter
 
         env = {
+            "HGNULL_ALLOW_AMBIENT_AUTH": "1",
             "TWILIO_ACCOUNT_SID": "ACtest",
             "TWILIO_AUTH_TOKEN": "test_token_secret",
             "TWILIO_PHONE_NUMBER": "+15550001111",
@@ -247,7 +251,7 @@ class TestWebhookSignatureEnforcement:
     @pytest.mark.asyncio
     async def test_insecure_flag_skips_validation(self):
         """With SMS_INSECURE_NO_SIGNATURE=true and no URL, requests are accepted."""
-        env = {"SMS_INSECURE_NO_SIGNATURE": "true"}
+        env = {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "SMS_INSECURE_NO_SIGNATURE": "true"}
         with patch.dict(os.environ, env):
             adapter = self._make_adapter(webhook_url="")
         body = b"From=%2B15551234567&To=%2B15550001111&Body=hello&MessageSid=SM123"
@@ -414,7 +418,7 @@ async def test_replayed_signed_webhook_is_acknowledged_without_a_second_dispatch
     from plugins.platforms.sms.adapter import SmsAdapter
 
     url = "https://example.com/webhooks/twilio"
-    env = {"TWILIO_ACCOUNT_SID": "ACtest", "TWILIO_AUTH_TOKEN": "test_token_secret",
+    env = {"HGNULL_ALLOW_AMBIENT_AUTH": "1", "TWILIO_ACCOUNT_SID": "ACtest", "TWILIO_AUTH_TOKEN": "test_token_secret",
            "TWILIO_PHONE_NUMBER": "+15550001111", "SMS_WEBHOOK_URL": url}
     with patch.dict(os.environ, env):
         adapter = SmsAdapter(PlatformConfig(enabled=True, api_key="test_token_secret"))

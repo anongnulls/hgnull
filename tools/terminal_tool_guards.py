@@ -49,18 +49,6 @@ def _validate_workdir(workdir: str) -> str | None:
     return None
 
 
-def _safe_command_preview(command: Any, limit: int = 200) -> str:
-    """Return a log-safe preview for possibly-invalid command values."""
-    if command is None:
-        return "<None>"
-    if isinstance(command, str):
-        return command[:limit]
-    try:
-        return repr(command)[:limit]
-    except Exception:
-        return f"<{type(command).__name__}>"
-
-
 def _blocked_json(error: str, status: str) -> str:
     """The guard result envelope: exit_code 1 + *error* + *status*."""
     return json.dumps({"output": "", "exit_code": 1, "error": error, "status": status}, ensure_ascii=False)
@@ -676,7 +664,7 @@ def self_repo_block(
     hit, msg = detect_self_repo_git_mutation(command, guard_cwd)
     if not hit:
         return None
-    logger.warning("Blocked self-repo git mutation (command: %s)", _safe_command_preview(command))
+    logger.warning("Blocked self-repo git mutation")
     return _blocked_json(msg or "Blocked self-repo git mutation.", "blocked")
 
 
@@ -691,5 +679,5 @@ def locked_skill_block(*, command: str, cwd: str, workdir: Optional[str], sessio
     reason = command_refusal(command, guard_cwd)
     if reason is None:
         return None
-    logger.warning("Blocked write to a locked skill (command: %s)", _safe_command_preview(command))
+    logger.warning("Blocked write to a locked skill")
     return _blocked_json(f"Blocked: {reason}", "blocked")

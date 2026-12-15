@@ -17,7 +17,7 @@ __all__ = ["redact_structured"]
 def _redact(text: str) -> str:
     from agent.redact import redact_sensitive_text
 
-    return redact_sensitive_text(text, force=True)
+    return redact_sensitive_text(text, force=True, redact_url_credentials=True)
 
 
 def redact_structured(payload: Any) -> Any:

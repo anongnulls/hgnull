@@ -588,7 +588,7 @@ class GoogleChatAdapter(BasePlatformAdapter):
                     .execute(http=self._new_authed_http())
                 )
             except HttpError as exc:
-                logger.debug("[GoogleChat] members.list failed on %s: %s", space, _exc_text(exc))
+                logger.debug("[GoogleChat] members.list failed: %s", type(exc).__name__)
                 continue
             for member in members.get("memberships", []):
                 if member.get("member", {}).get("type") == "BOT" and member.get("member", {}).get("name"):
@@ -848,15 +848,10 @@ class GoogleChatAdapter(BasePlatformAdapter):
             message.ack()
             return
         ce_type = dict(getattr(message, "attributes", {}) or {}).get("ce-type") or ""
-        logger.debug("[GoogleChat] Envelope keys=%s, ce-type=%s", list(envelope.keys()), ce_type)
         if self._debug_raw:
-            # Contains message text + sender email: redact and gate at DEBUG.
-            try:
-                from agent.redact import redact_sensitive_text
-                dump = redact_sensitive_text(json.dumps(envelope))
-            except Exception:
-                dump = "<redact filter unavailable>"
-            logger.debug("[GoogleChat] RAW envelope (redacted): %s", dump[:2000])
+            # Envelope fields can carry addresses and message bodies. Only report structure.
+            logger.debug("[GoogleChat] Envelope fields=%d chat=%s membership=%s",
+                         len(envelope), "chat" in envelope, "membership" in ce_type.lower())
         try:
             if "membership" in ce_type or "MEMBERSHIP" in ce_type:
                 mpl = (envelope.get("chat") or {}).get("membershipPayload") or {}

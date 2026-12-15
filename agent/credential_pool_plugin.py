@@ -25,6 +25,8 @@ import time
 from dataclasses import fields, replace
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from hermes_cli.auth import _OAUTH_GRANT_DEAD_CODES
 from hermes_cli.auth_constants import AuthError
 
@@ -227,7 +229,7 @@ def recover_failed_plugin_refresh(
 
     synced = pool._sync_entry_from_pool_store(entry)
     if synced.refresh_token != entry.refresh_token and (synced.access_token or "").strip():
-        logger.debug("%s refresh failed but the pool store has newer tokens — adopting", pool.provider)
+        logger.debug("%s refresh failed but the pool store has newer tokens — adopting", safe_detail(pool.provider))
         return True, pool._adopt(synced, **_MARK_OK)
     if is_terminal_plugin_refresh_error(exc):
         # WARNING, not debug: this is the moment a login is lost. Benching for a TTL would replay
@@ -235,7 +237,7 @@ def recover_failed_plugin_refresh(
         logger.warning(
             "%s refresh token for %s is terminally invalid (%s); the credential leaves rotation. "
             "Re-run 'hgnull auth add %s' to sign in again.",
-            pool.provider, entry.label or entry.id[:8], exc, pool.provider,
+            safe_detail(pool.provider), safe_detail(entry.label or entry.id[:8]), type(exc).__name__, safe_detail(pool.provider),
         )
         pool._mark_dead_refresh_grant(entry, exc)
         return True, None

@@ -256,12 +256,9 @@ curl -s -H "Authorization: token $GITHUB_TOKEN" \
 
 ### Extracting the Token from Git Credentials
 
-If git credentials are already configured (via credential.helper store), the token can be extracted:
-
-```bash
-# Read from git credential store
-uv run python "${HGNULL_HOME:-$HOME/.hgnull}/skills/github/github-auth/scripts/git-credential-token.py"
-```
+When using the credential store, let the authentication helper capture the
+result through a pipe. It refuses to display credentials on a terminal or
+write them to a file.
 
 ### Helper: Detect Auth Method
 

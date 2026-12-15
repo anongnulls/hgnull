@@ -16,6 +16,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.agent_init_session import agent_interface
 from persistence.core.errors import STORE_FAILURES
 from process_identity import holder_namespace_token
@@ -134,7 +136,7 @@ class DurableTurnLease:
             self._release_row()
         except Exception:
             logger.error("Failed to release session turn lease (retrying every %.0fs until it lands or "
-                         "expires): %s", _RELEASE_RETRY_S, self.session_id, exc_info=True)
+                         "expires): %s", _RELEASE_RETRY_S, safe_detail(self.session_id))
             from agent.periodic_scheduler import schedule
             schedule(self._retry_release, _RELEASE_RETRY_S)
         if getattr(agent, "_active_session_turn_lease_holder", None) == self.holder:
@@ -507,7 +509,7 @@ def _lease_not_acquired_result(agent, session_id: str, conversation_history, *, 
     landed before the first acquisition attempt, which no other process was involved in."""
     base = {"messages": list(conversation_history or []), "api_calls": 0, "completed": False}
     if getattr(agent, "_interrupt_requested", False):
-        logger.info("session turn lease wait aborted by interrupt: %s", session_id)
+        logger.info("session turn lease wait aborted by interrupt: %s", safe_detail(session_id))
         hard_event = getattr(agent, "_hard_interrupt_requested", None)
         hard_interrupted = bool(
             callable(getattr(hard_event, "is_set", None)) and hard_event.is_set()
@@ -539,7 +541,7 @@ def _lease_not_acquired_result(agent, session_id: str, conversation_history, *, 
         "⏳ Another hgnull process kept this session busy too long. Your message was not "
         "processed - wait for the other process to finish, then send it again."
     )
-    logger.error("session turn lease wait timed out for %s", session_id)
+    logger.error("session turn lease wait timed out for %s", safe_detail(session_id))
     try:
         agent._emit_warning(timeout_msg)
     except Exception:

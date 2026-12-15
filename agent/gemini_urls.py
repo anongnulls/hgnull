@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from utils.urls import base_url_hostname, base_url_path
+
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 # A Vertex AI express-mode base, when the user configures one explicitly: aiplatform serves the
 # same native API under ``{version}/publishers/google/models/…``; the base carries that prefix so
@@ -21,13 +23,22 @@ VERTEX_EXPRESS_BASE_URL = "https://aiplatform.googleapis.com/v1beta1/publishers/
 _API_VERSION_SEGMENT = re.compile(r"^v\d+(?:alpha|beta)?\d*$", re.IGNORECASE)
 
 
+def is_google_ai_studio_base_url(base_url: str) -> bool:
+    return base_url_hostname(base_url) == "generativelanguage.googleapis.com"
+
+
+def is_vertex_host(host: str) -> bool:
+    """Only the global host or a single regional label under googleapis.com."""
+    return re.fullmatch(r"(?:[a-z0-9][a-z0-9-]*-)?aiplatform\.googleapis\.com", host) is not None
+
+
 def is_vertex_express_base_url(base_url: str) -> bool:
     """An aiplatform host speaking the native API with an API key: the bare express surface, or its
     ``…/projects/{p}/locations/{l}`` form, which reaches models served only in ``global`` (Gemini 4).
     The OAuth Vertex provider's ``…/endpoints/openapi`` base is OpenAI-compatible and must stay off
     the native adapter."""
     normalized = str(base_url or "").strip().lower()
-    return "aiplatform.googleapis.com" in normalized and "/endpoints/" not in normalized
+    return is_vertex_host(base_url_hostname(normalized)) and "endpoints" not in base_url_path(normalized).split("/")
 
 
 def normalize_gemini_base_url(base_url: Optional[str]) -> str:
@@ -62,15 +73,15 @@ def normalize_gemini_base_url(base_url: Optional[str]) -> str:
 def is_native_gemini_base_url(base_url: str) -> bool:
     """True when the endpoint speaks Gemini's native REST API (not ``/openai``)."""
     normalized = str(base_url or "").strip().rstrip("/").lower()
-    if normalized.endswith("/openai"):
+    if base_url_path(normalized).endswith("/openai"):
         return False
-    return "generativelanguage.googleapis.com" in normalized or is_vertex_express_base_url(normalized)
+    return is_google_ai_studio_base_url(normalized) or is_vertex_express_base_url(normalized)
 
 
 def is_gemini_openai_compat_base_url(base_url: Any) -> bool:
     """True for Google AI Studio's OpenAI-compatible ``…/openai`` subpath."""
     normalized = str(base_url or "").strip().rstrip("/").lower()
-    return bool(normalized) and "generativelanguage.googleapis.com" in normalized and normalized.endswith("/openai")
+    return is_google_ai_studio_base_url(normalized) and base_url_path(normalized).endswith("/openai")
 
 
 def gemini_accepts_parameters_json_schema(base_url: str) -> bool:

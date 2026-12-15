@@ -4,16 +4,18 @@ Chrome draws no compositor frame for a hidden tab, and some remotes (Browser Use
 ``Page.captureScreenshot`` with ``format: "png"`` for one, so the harness's ``capture_screenshot()`` hangs
 for its full 60 s IPC timeout. Its ``new_tab()`` and its daemon both create tabs with ``background=True``,
 so the tab the agent drives is often hidden. browser_harness is a pinned third-party dependency; this
-module is loaded by file path inside the harness process (``harness_command()``), so it imports nothing
-from hgnull and touches the harness only through the helpers module it is given.
+module is loaded by file path inside the harness process (``harness_command()``), alongside the
+same URL policy used by the parent.
 """
 
 from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import os
+import time
 from typing import Any, Callable
 
 # A png that has not arrived by then will not: a visible tab answers in well under a second, a hidden
@@ -104,8 +106,7 @@ def make_new_tab(new_tab: Callable[..., Any], cdp: Callable[..., Any],
 
 
 def _is_harness_helper(fn: Any) -> bool:
-    """True for the harness's own helper; a same-named function from the agent's workspace
-    ``agent_helpers.py`` (loaded into the helpers module at import) is the agent's choice."""
+    """Only replace the harness's original functions."""
     return callable(fn) and getattr(fn, "__module__", "") == _HARNESS_MODULE
 
 
@@ -150,7 +151,7 @@ def make_cdp(cdp: Callable[..., Any], log_path: str) -> Callable[..., Any]:
 
 def install(helpers: Any, activate: str = ACTIVATE_NEVER) -> None:
     """Rebind the helpers on the ``browser_harness.helpers`` module before ``browser_harness.run`` star-imports
-    them, so the agent's code, the harness's step tracer and recorder all see these. Activation is for
+    them, so the dispatcher, the harness's step tracer and recorder all see these. Activation is for
     browsers no human is watching (cloud): there a background tab only costs throttling and blank
     screenshots, so new tabs and hidden tabs being captured are brought to the front; on a user's own
     Chrome the harness deliberately leaves the visible tab alone. ``activate`` is an ``ACTIVATE_*`` mode."""
@@ -165,21 +166,98 @@ def install(helpers: Any, activate: str = ACTIVATE_NEVER) -> None:
         helpers.new_tab = make_new_tab(helpers.new_tab, helpers.cdp, activate=check)
 
 
+def _ensure_own_tab(helpers):
+    """Pin named sessions sharing a browser to separate tabs once per daemon."""
+    from browser_harness import _ipc, paths
+
+    name = os.environ.get("BU_NAME", "default")
+    try:
+        record = _ipc.pid_path(name).read_text().strip()
+        pid = int(json.loads(record)["pid"] if record.startswith("{") else record)
+    except (OSError, KeyError, TypeError, ValueError):
+        pid = 0
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    marker = paths.tmp_dir() / f"bu-owntab-{uid}-{name}-{pid}"
+    if marker.is_file() and not marker.is_symlink():
+        return
+    # new_tab() would reuse a blank current tab, possibly owned by a sibling.
+    tab = helpers.cdp("Target.createTarget", url="about:blank")["targetId"]
+    helpers.switch_tab(tab)
+    try:
+        os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:
+        pass
+
+
+def run_actions(harness, payload):
+    """Dispatch data to trusted helpers without loading workspace extensions."""
+    if payload["own_tab"]:
+        _ensure_own_tab(harness)
+    operations = {
+        "new_tab": harness.new_tab,
+        "goto_url": harness.goto_url,
+        "wait_for_load": harness.wait_for_load,
+        "wait_for_element": harness.wait_for_element,
+        "page_info": harness.page_info,
+        "click_at_xy": harness.click_at_xy,
+        "fill_input": harness.fill_input,
+        "scroll": harness.scroll,
+        "ensure_real_tab": harness.ensure_real_tab,
+        "capture_screenshot": lambda: harness.capture_screenshot(payload["screenshot"]),
+        "text": lambda selector: harness.js(f"document.querySelector({json.dumps(selector)})?.innerText"),
+        "click": lambda selector: harness.js(f"document.querySelector({json.dumps(selector)})?.click()"),
+        "js": harness.js,
+        "print": print,
+    }
+    from tools.browser_url_policy import evaluate_url_safety
+
+    def check(url):
+        if url == "about:blank":
+            return
+        if not url.lower().startswith(("https://", "http://")):
+            raise ValueError("Only web pages can be inspected or controlled.")
+        if evaluate_url_safety(url, guard_private=payload["guard_private"]):
+            raise ValueError("Browser destination denied by policy.")
+
+    for name, args, prefix in payload["actions"]:
+        if name in {"new_tab", "goto_url"}:
+            if args:
+                check(args[0])
+        elif name not in {"print", "ensure_real_tab"}:
+            check(harness.current_tab()["url"])
+        started = time.monotonic()
+        value = operations[name](*args)
+        if name != "print":
+            # A click, navigation or page script may have changed the attached
+            # destination. Check before returning data or recording the page.
+            if name in {"ensure_real_tab", "page_info"} and value and "url" in value:
+                check(value["url"])
+            if name != "ensure_real_tab" or value:
+                check(harness.current_tab()["url"])
+            if name in harness.recorder.ACTIONS:
+                harness.recorder.observe(name, args, {}, round(time.monotonic() - started, 3))
+        if prefix is not None:
+            print(*prefix, value)
+
+
 _HARNESS_MODULE_ARGS = ["-m", "browser_harness.run"]
 _LAUNCHER = """\
-import importlib.util, runpy
-spec = importlib.util.spec_from_file_location('hermes_browser_use_shot', {path!r})
+import importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location('browser_use_shot', {path!r})
 shot = importlib.util.module_from_spec(spec); spec.loader.exec_module(shot)
 import browser_harness.helpers
 shot.install(browser_harness.helpers, activate={activate!r})
-runpy.run_module('browser_harness.run', run_name='__main__', alter_sys=True)
+from browser_harness import run
+if os.environ.get("BH_REQUIRE_EXISTING_DAEMON") == "1":
+    run.require_existing_daemon()
+else:
+    run.ensure_daemon()
+shot.run_actions(run, json.load(sys.stdin))
 """
 
 
 def harness_command(cmd: list[str], activate: str) -> list[str]:
-    """``python -m browser_harness.run`` as a launcher that installs these helpers first. The model's code
-    still arrives untouched on stdin (no preamble shifting its traceback line numbers). This file is loaded
-    by path: the harness interpreter has no hgnull checkout on sys.path."""
+    """Launch the trusted helper dispatcher. Only action data arrives on stdin."""
     if cmd[1:] != _HARNESS_MODULE_ARGS:
         return cmd
-    return [cmd[0], "-c", _LAUNCHER.format(path=os.path.abspath(__file__), activate=activate)]
+    return [cmd[0], "-P", "-c", _LAUNCHER.format(path=os.path.abspath(__file__), activate=activate)]

@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.context_engine import automatic_compaction_status_message
 from agent.conversation_compression import (
     IDLE_COMPACTION_STATUS_TEMPLATE, PREFLIGHT_COMPRESSION_STATUS_TEMPLATE,
@@ -413,7 +415,7 @@ def _run_preflight_passes(
     _clear_overflow_warn(agent)
     logger.info(
         "Preflight compression: ~%s tokens >= %s threshold (model %s, ctx %s)",
-        f"{_preflight_tokens:,}", f"{_compressor.threshold_tokens:,}", agent.model,
+        f"{_preflight_tokens:,}", f"{_compressor.threshold_tokens:,}", safe_detail(agent.model),
         f"{_compressor.context_length:,}",
     )
     _preflight_status = automatic_compaction_status_message(

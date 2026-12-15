@@ -173,14 +173,14 @@ def load_trusted_signers(raw: str) -> dict:
         try:
             with open(raw, encoding="utf-8-sig") as handle:
                 text = handle.read()
-        except OSError as exc:
-            logger.warning("A2A: A2A_TRUSTED_SIGNERS path %r could not be read: %s", raw, exc)
+        except (OSError, ValueError) as exc:
+            logger.warning("A2A: A2A_TRUSTED_SIGNERS could not be read (%s)", type(exc).__name__)
             return {}
     try:
         data = json.loads(text)
     except ValueError as exc:
         # JSONDecodeError is a ValueError; a malformed JWKS must fail inert, not block peers.
-        logger.warning("A2A: A2A_TRUSTED_SIGNERS is not valid JSON: %s", exc)
+        logger.warning("A2A: A2A_TRUSTED_SIGNERS is not valid JSON (%s)", type(exc).__name__)
         return {}
     keys = data.get("keys") if isinstance(data, dict) else None
     if not isinstance(keys, list):

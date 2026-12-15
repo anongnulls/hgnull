@@ -8,6 +8,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli._startup_fast import project_root_str
 
 PROJECT_ROOT = Path(project_root_str())
@@ -36,7 +37,7 @@ def _section(title: str) -> None:
 
 def _row(name: str, ok: bool, text: str, width: int = 12, sep: str = "  ") -> None:
     """Print one ``name  ✓/✗ text`` status row."""
-    print(f"  {name:<{width}}{sep}{check_mark(ok)} {text}")
+    print(display_text(f"  {name:<{width}}{sep}{check_mark(ok)} {text}"))
 
 
 def _detail(label: str, value) -> None:
@@ -46,7 +47,7 @@ def _detail(label: str, value) -> None:
 
 def _kv(label: str, value, indent: str = "  ", width: int = 14) -> None:
     """Print a ``  Label:        value`` line (label padded to the 14-col status layout)."""
-    print(f"{indent}{label:<{width}}{value}")
+    print(display_text(f"{indent}{label:<{width}}{value}"))
 
 
 def _kv_flag(label: str, ok, on: str, off: str) -> None:

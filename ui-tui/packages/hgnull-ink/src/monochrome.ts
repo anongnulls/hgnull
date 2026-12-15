@@ -286,7 +286,7 @@ export function remapAnsiToMonochrome(text: string, mode: Exclude<MonochromeMode
 // oxlint-disable-next-line no-control-regex
 const LEADING_CTRL_RE = /^(?:(?:\x1b\[[0-9;:?<>]*[A-LN-Za-ln-z~])|(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)))+/
 // oxlint-disable-next-line no-control-regex
-const ANSI_TOKEN_RE = /(?:\x1b\][\s\S]*?(?:\x07|\x1b\\))|(?:\x1b\[[0-9;:?<>]*[@-~])/g
+const ANSI_TOKEN_RE = /(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))|(?:\x1b\[[0-9;:?<>]*[@-~])/g
 
 function visibleLineWidth(line: string): number {
   const plain = line.replace(ANSI_TOKEN_RE, '')

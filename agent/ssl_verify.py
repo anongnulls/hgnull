@@ -30,6 +30,8 @@ import weakref
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Optional
 
+from agent.diagnostics import endpoint_label
+
 logger = logging.getLogger(__name__)
 
 _installed: bool | None = None
@@ -402,7 +404,7 @@ def resolve_httpx_verify(
             "TLS certificate verification DISABLED (ssl_verify: false) for %s — "
             "this is intended for local development only and is unsafe on any "
             "network you do not fully control.",
-            base_url or "a custom provider endpoint",
+            endpoint_label(base_url),
         )
         return False
 

@@ -225,7 +225,7 @@ def cache_url_best_effort(
         if on_fail is not None:
             on_fail(exc)
         else:
-            log.warning("%s image URL %s could not be cached (%s); falling back to bare URL.", label, url, exc)
+            log.warning("Image URL could not be cached (%s); falling back to bare URL.", type(exc).__name__)
         return url
 
 

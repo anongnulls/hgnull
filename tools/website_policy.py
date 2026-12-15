@@ -190,7 +190,7 @@ def check_website_access(url: str, config_path: Optional[Path] = None) -> Option
     for rule in policy.get("rules", []):
         pattern, source = rule.get("pattern", ""), rule.get("source", "config")
         if _match_host_against_rule(host, pattern):
-            logger.info("Blocked URL %s — matched rule '%s' from %s", url, pattern, source)
+            logger.info("Blocked URL by website policy")
             return {
                 "url": url, "host": host, "rule": pattern, "source": source,
                 "message": f"Blocked by website policy: '{host}' matched rule '{pattern}' from {source}",

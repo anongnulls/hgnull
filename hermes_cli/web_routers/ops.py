@@ -24,7 +24,8 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from hermes_cli.config import redact_key
 from hermes_cli.config_backend import ConfigBackendUnavailable, require_file_tooling
 from hermes_cli.web_deps import late
-from hermes_cli.web_server_files import _path_is_under
+from hermes_cli.web_server_files import _hosted_fs_read_guard, _path_is_under
+from hermes_cli.web_paths import local_path
 from hermes_cli.web_server_gateway import _restart_gateway_after
 from hermes_cli.web_server_memory import _normalize_memory_provider_name, _require_memory_provider_ready
 from hermes_cli.web_models import (
@@ -79,6 +80,8 @@ def _pairing_store(profile: Optional[str] = None):
     requested = (profile or "").strip()
     if not requested or requested.lower() == "current":
         return PairingStore()
+    from hermes_cli.web_server_profiles import checked_profile_id
+    requested = checked_profile_id(requested)
     _resolve_profile_dir(requested)  # 400/404 on an unknown profile
     return PairingStore(profile=requested)
 
@@ -633,8 +636,13 @@ async def run_backup(body: BackupRequest, profile: Optional[str] = None):
 def _dashboard_backup_path(archive: str, profile: Optional[str]) -> Path:
     """``archive`` resolved, when it is a file in this profile's backups directory (403/404 else)."""
     try:
-        backup_dir = _dashboard_backup_dir(profile).expanduser().resolve(strict=False)
-        target = Path(archive).expanduser().resolve(strict=True)
+        backup_root = _dashboard_backup_dir(profile).expanduser()
+        backup_dir = backup_root.resolve(strict=False)
+        source = local_path(archive)
+        if (source.suffix.lower() != ".zip" or source.parent not in (backup_root, backup_dir)
+                or source.is_symlink()):
+            raise HTTPException(403, "Invalid dashboard backup")
+        target = (backup_dir / source.name).resolve(strict=True)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Backup not found")
     except (OSError, RuntimeError):
@@ -680,9 +688,14 @@ async def run_import(body: ImportRequest, profile: Optional[str] = None):
     archive = (body.archive or "").strip()
     if not archive:
         raise HTTPException(status_code=400, detail="archive path is required")
-    if not os.path.isfile(archive):
-        raise HTTPException(status_code=404, detail=f"Archive not found: {archive}")
-    return _spawn_import(archive, body.force, profile, keep_host=body.keep_host)
+    source = local_path(archive)
+    if not source.is_absolute() or source.suffix.lower() != ".zip" or source.is_symlink():
+        raise HTTPException(400, "Select a local ZIP archive")
+    target = source.resolve()
+    _hosted_fs_read_guard(target)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Archive not found")
+    return _spawn_import(str(target), body.force, profile, keep_host=body.keep_host)
 
 
 def _safe_backup_upload_name(filename: str | None) -> str:

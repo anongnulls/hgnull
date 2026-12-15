@@ -125,7 +125,7 @@ def _requires_bearer_auth(base_url: str | None) -> bool:
     return (
         _is_nous_portal_endpoint(base_url)
         or normalized.startswith(_MINIMAX_ANTHROPIC_PREFIXES)
-        or "azure.com" in normalized
+        or base_url_host_matches(normalized, "azure.com")
         or base_url_host_matches(normalized, "palantirfoundry.com")
         or base_url_host_matches(normalized, "api.commandcode.ai")
     )
@@ -133,7 +133,7 @@ def _requires_bearer_auth(base_url: str | None) -> bool:
 
 def _base_url_needs_context_1m_beta(base_url: str | None) -> bool:
     """Endpoints that still gate 1M context behind a beta (Azure)."""
-    return "azure.com" in _normalize_base_url_text(base_url).lower()
+    return base_url_host_matches(_normalize_base_url_text(base_url), "azure.com")
 
 
 def _is_minimax_anthropic_endpoint(base_url: str | None) -> bool:
@@ -167,8 +167,8 @@ def _is_bedrock_runtime_endpoint(base_url: str | None) -> bool:
 
 def _is_vertex_ai_endpoint(base_url: str | None) -> bool:
     """Vertex AI hosts: global ``aiplatform.googleapis.com`` and regional ``<region>-aiplatform.googleapis.com``."""
-    host = base_url_hostname(base_url or "")
-    return host == "aiplatform.googleapis.com" or host.endswith("-aiplatform.googleapis.com")
+    from agent.gemini_urls import is_vertex_host
+    return is_vertex_host(base_url_hostname(base_url or ""))
 
 
 def _is_claude_platform_endpoint(base_url: str | None) -> bool:

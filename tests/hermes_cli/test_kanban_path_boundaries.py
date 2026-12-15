@@ -1,0 +1,64 @@
+"""Path boundaries for board data and per-task artifacts."""
+import pytest
+
+from hermes_cli import kanban_db as kb
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "boards-home"
+    home.mkdir()
+    monkeypatch.setenv("HGNULL_KANBAN_HOME", str(home))
+    for key in ("BOARD", "DB", "ATTACHMENTS_ROOT", "LOGS_DIR"):
+        monkeypatch.delenv(f"HGNULL_KANBAN_{key}", raising=False)
+    return home
+
+
+@pytest.mark.parametrize("task", ["../outside", "a/b", r"a\b", "C:log", "..", "", "/abs", "bad\n"])
+def test_task_paths_require_one_id(home, task):
+    for path in (kb.worker_log_path, kb.task_attachments_dir):
+        with pytest.raises(ValueError):
+            path(task, board="demo")
+
+
+def test_symlinked_task_files_are_not_opened(home, tmp_path):
+    other = tmp_path / "fixture"
+    other.write_text("external")
+    log = kb.worker_log_path("t_1", board="demo")
+    log.parent.mkdir(parents=True)
+    log.symlink_to(other)
+    assert kb.read_worker_log("t_1", board="demo") is None
+    directory = kb.task_attachments_dir("t_2", board="demo")
+    directory.parent.mkdir(parents=True)
+    directory.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError):
+        kb.task_attachments_dir("t_2", board="demo")
+
+
+def test_board_metadata_does_not_follow_links(home, tmp_path):
+    board = kb.board_dir("demo")
+    board.parent.mkdir(parents=True)
+    board.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError):
+        kb.write_board_metadata("demo")
+    assert not (tmp_path / "board.json").exists()
+    board.unlink()
+    board.mkdir()
+    (board / "board.json").symlink_to(tmp_path / "external")
+    with pytest.raises(ValueError):
+        kb.write_board_metadata("demo")
+    assert not (tmp_path / "external").exists()
+
+
+def test_attachment_name_resolution(home):
+    from hermes_cli.kanban_task_files import new_attachment
+
+    directory = kb.task_attachments_dir("t_1", board="demo")
+    directory.mkdir(parents=True)
+    (directory / "file.txt").symlink_to(home / "missing")
+    with new_attachment(directory, "file.txt") as (dest, out):
+        out.write(b"hello")
+    assert dest == directory / "file (1).txt"
+    assert not (home / "missing").exists()
+    with pytest.raises(ValueError):
+        kb._safe_attachment_name("C:file.txt")

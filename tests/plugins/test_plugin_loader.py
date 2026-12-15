@@ -8,6 +8,8 @@ import sys
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from plugins.plugin_loader import load_plugin_module
 
 
@@ -182,3 +184,21 @@ def test_parent_shells_run_from_their_own_package_folders(tmp_path, monkeypatch)
         for name in tuple(sys.modules):
             if name.partition(".")[0] == "test_loader_root":
                 sys.modules.pop(name, None)
+
+
+@pytest.mark.platforms("posix")
+def test_redirected_sibling_is_not_imported(tmp_path):
+    plugin_dir = tmp_path / "plugin"
+    plugin_dir.mkdir()
+    (plugin_dir / "__init__.py").write_text("value = 1")
+    source = tmp_path / "helper.py"
+    source.write_text("value = 2")
+    (plugin_dir / "helper.py").symlink_to(source)
+    name = "test_plugin_loader_package.redirected"
+    try:
+        assert load_plugin_module(name, plugin_dir, parents=(), logger=logging.getLogger(__name__)) is None
+        assert name not in sys.modules
+        assert f"{name}.helper" not in sys.modules
+    finally:
+        sys.modules.pop(name, None)
+        sys.modules.pop(f"{name}.helper", None)

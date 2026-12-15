@@ -87,10 +87,10 @@ def _normalize_env_dict(env: dict | None) -> dict[str, str]:
     normalized: dict[str, str] = {}
     for key, value in env.items():
         if not isinstance(key, str) or not _ENV_VAR_NAME_RE.match(key.strip()):
-            logger.warning("Ignoring invalid docker_env key: %r", key)
+            logger.warning("Ignoring invalid docker_env key")
             continue
         if not isinstance(value, (str, int, float, bool)):
-            logger.warning("Ignoring non-string docker_env value for %r: %s", key.strip(), type(value).__name__)
+            logger.warning("Ignoring non-string docker_env value (%s)", type(value).__name__)
             continue
         normalized[key.strip()] = value if isinstance(value, str) else str(value)
     return normalized

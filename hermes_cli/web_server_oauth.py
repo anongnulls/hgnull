@@ -298,12 +298,12 @@ def _oauth_poller(label: str):
                     if not settled:
                         sess["status"] = "approved"
                 if settled:
-                    _log.info("oauth/device: %s login ended %s (session=%s)", label, sess["status"], session_id)
+                    _log.info("oauth/device: %s login ended", label)
                 else:
-                    _log.info("oauth/device: %s login completed (session=%s)", label, session_id)
+                    _log.info("oauth/device: %s login completed", label)
             except Exception as e:
                 from hermes_cli.observability.shared_metrics_setup import note_oauth_failure
-                _log.warning("%s device-code poll failed (session=%s): %s", label, session_id, e)
+                _log.warning("%s device-code poll failed (%s)", label, type(e).__name__)
                 note_oauth_failure(sess, e)
                 with _oauth_sessions_lock:
                     sess["status"] = "error"

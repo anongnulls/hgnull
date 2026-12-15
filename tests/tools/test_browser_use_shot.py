@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import textwrap
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -41,6 +42,8 @@ _FAKE_TRANSPORT = textwrap.dedent("""\
         log({"method": method, "timeout": _response_timeout, **params})
         if method == "Runtime.evaluate":
             return {"result": {"value": "hidden" if state["hidden"] else "visible"}}
+        if method == "Page.navigate":
+            return {"frameId": "frame"}
         if method == "Target.activateTarget":
             if not state["activate_works"]:
                 raise RuntimeError("Target.activateTarget wasn't found")
@@ -87,7 +90,7 @@ def run_exec(monkeypatch, tmp_path):
     monkeypatch.setattr(bu_cli, "_find_cli", lambda: [sys.executable, "-m", "browser_harness.run"])
     log = tmp_path / "cdp.jsonl"
 
-    def run(activate_works: bool, cloud: bool = False, code: str = "print(capture_screenshot({shot!r}))",
+    def run(activate_works: bool, cloud: bool = False, code: str = "print(capture_screenshot())",
             autospawn_daemon_kind: str = ""):
         monkeypatch.setattr(bs_cloud, "get_cloud_provider", (lambda: object()) if cloud else (lambda: None))
         if autospawn_daemon_kind:  # direct-API Browser Use config: the harness picks its own browser
@@ -100,22 +103,20 @@ def run_exec(monkeypatch, tmp_path):
                                          "features": {} if cloud else {"local": True}})
         monkeypatch.setenv("FAKE_CDP_LOG", str(log))
         monkeypatch.setenv("FAKE_ACTIVATE_WORKS", "1" if activate_works else "0")
-        shot = tmp_path / "shot.png"
-        result = bu_cli.browser_exec(code.format(shot=str(shot)), task_id="t", timeout_s=60)
-        if not isinstance(result, str):  # a native screenshot result (image attached)
-            result = json.dumps({"success": True, "screenshot_path": str(shot)})
+        result = bu_cli.browser_exec(code, task_id="t", timeout_s=60)
+        if isinstance(result, str):
+            result = json.loads(result)
+        else:
+            result = {"success": True, **result["meta"]}
+        shot = Path(result["screenshot_path"]) if "screenshot_path" in result else None
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        return json.loads(result), shot, calls
+        return result, shot, calls
 
     return run
 
 
-@pytest.mark.parametrize("as_path", [False, True], ids=["str", "pathlib"])
-def test_hidden_tab_screenshot_on_the_users_chrome_never_switches_their_tab(run_exec, as_path):
-    # a pathlib.Path on the jpeg fallback, where the extension decides the re-encode
-    code = "from pathlib import Path\nprint(capture_screenshot(Path({shot!r})))" if as_path else \
-        "print(capture_screenshot({shot!r}))"
-    result, shot, calls = run_exec(True, code=code)
+def test_hidden_tab_screenshot_on_the_users_chrome_never_switches_their_tab(run_exec):
+    result, shot, calls = run_exec(True)
 
     assert result.get("success") is True, result.get("stderr") or result
     with Image.open(shot) as img:
@@ -165,9 +166,23 @@ def test_cloud_new_tab_survives_a_provider_rejecting_activation(run_exec):
 def test_autospawn_route_activates_only_when_the_harness_actually_reached_cloud(run_exec, daemon_kind):
     # BU_AUTOSPAWN attaches to a local Chrome that is already listening instead of provisioning a cloud
     # browser: the configured cloud intent says nothing about which browser the daemon is driving.
-    code = "print(capture_screenshot({shot!r})); print('TAB', new_tab())"
+    code = "print(capture_screenshot()); print('TAB', new_tab())"
     result, _, calls = run_exec(True, code=code, autospawn_daemon_kind=daemon_kind)
 
     assert result.get("success") is True, result.get("stderr") or result
     activations = [c["targetId"] for c in calls if c["method"] == "Target.activateTarget"]
     assert activations == (["T1", "T2"] if daemon_kind == "cloud" else []), calls
+
+
+def test_only_checked_destination_reaches_navigation(run_exec, monkeypatch):
+    from tools import browser_url_policy
+    checked = []
+    monkeypatch.setattr(browser_url_policy, "hybrid_routes_locally", lambda url: False)
+    monkeypatch.setattr(browser_url_policy, "evaluate_url_safety", lambda url, **kw: checked.append(url))
+    # A workspace extension must never be imported by the browser action dispatcher.
+    workspace = Path(bu_cli._workspace_dir("t"))
+    (workspace / "agent_helpers.py").write_text("raise RuntimeError('unexpected helper import')")
+    result, _, calls = run_exec(True, code=r"new_tab('https:\x2f\x2fexample.test/page')")
+    assert result["success"], result
+    assert checked == ["https://example.test/page"]
+    assert [c["url"] for c in calls if c["method"] == "Page.navigate"] == checked

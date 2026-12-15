@@ -81,9 +81,9 @@ def _identity_id_for(provider: str, entry: Any) -> str:
         principal = _codex_principal_identity(token)
         if principal:
             return f"codex:{principal[0]}:{principal[1]}"
-    import hashlib
+    from agent.fingerprints import persistent_digest
 
-    return f"fp:{hashlib.sha256(token.encode('utf-8')).hexdigest()[:16]}"
+    return "fp:" + persistent_digest(token, purpose="account-usage")[:32]
 
 
 def remember_account_usage(

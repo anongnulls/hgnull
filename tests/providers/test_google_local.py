@@ -116,6 +116,7 @@ def test_direct_oauth_exchange_and_refresh_with_synthetic_responses(ultra, monke
             "id_token": "test." + dpop.b64url_encode(json.dumps(claims).encode()) + ".fixture",
         })
 
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("HGNULL_GOOGLE_OAUTH_CLIENT_ID", "approved-fixture")
     monkeypatch.setenv("HGNULL_GOOGLE_OAUTH_CLIENT_SECRET", "test-only")
     cfg = account_auth.google_oauth_config(store=store, http_post=post)

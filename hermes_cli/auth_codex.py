@@ -20,6 +20,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Dict, Iterator, List, Optional, Tuple
+from utils.safe_diagnostics import safe_detail
 from hermes_cli.auth_constants import (
     _decode_jwt_claims, AUTH_LOCK_TIMEOUT_SECONDS, AuthError,
     CODEX_ACCESS_TOKEN_REFRESH_SKEW_SECONDS, CODEX_OAUTH_CLIENT_ID, CODEX_OAUTH_TOKEN_URL,
@@ -283,7 +284,7 @@ def _recover_codex_tokens_from_cli(
             logger.warning(
                 "Codex CLI recovery refused (%s): the Codex CLI login belongs to a different ChatGPT "
                 "workspace than the hgnull credential. Run `%s` to re-authenticate it.",
-                reason, _codex_relogin_command())
+                safe_detail(reason), _codex_relogin_command())
             return None
         logger.info("Codex auth recovered from Codex CLI auth.json (%s).", reason)
         _save_codex_tokens(imported)  # nested: the per-path lock is reentrant
@@ -796,7 +797,9 @@ _codex_quota_probe_lock = threading.Lock()
 
 
 def _codex_quota_probe_cache_key(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    from agent.fingerprints import cache_digest
+
+    return cache_digest("codex-quota", token).hex()
 
 
 def _codex_usage_probe_url(base_url: Optional[str]) -> str:

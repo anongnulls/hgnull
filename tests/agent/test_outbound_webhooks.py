@@ -220,6 +220,7 @@ class TestParseConfig:
         assert targets[0].matcher == "terminal|delegate_task"
 
     def test_secret_env_wins_over_literal(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("MY_HOOK_SECRET", "from-env")
         targets = outbound_webhooks.iter_configured_targets(
             _cfg(

@@ -23,8 +23,8 @@ def redact_config_value(value: Any, _depth: int = 0) -> Any:
     from agent.redact import mask_secret
     from hermes_cli.config import _ENV_PLACEHOLDER_RE, _is_secret_config_key
 
-    if _depth > 20:  # bound recursion for pathological/cyclic configs
-        return value
+    if _depth > 20:  # never echo an unexamined branch of a pathological/cyclic config
+        return "[redacted]"
     if isinstance(value, dict):
         return {
             k: mask_secret(text)
