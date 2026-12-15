@@ -56,7 +56,7 @@ PERSONAL_CHECK_ALLOWLIST_FILES: frozenset[str] = frozenset(
     }
 )
 
-BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".wav", ".ogg", ".tflite"}
+BINARY_SUFFIXES = {".heic", ".heif", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".wav", ".ogg", ".tflite"}
 JS_WORKSPACES = (".", "apps/shared", "ui-tui", "ui-tui/packages/hgnull-ink", "web")
 
 
@@ -190,6 +190,8 @@ def audit_manifests(strip_manifest: dict, stubs_manifest: dict, findings: list[F
         if not rel:
             continue
         name = Path(rel).name
+        if re.match(r"^(?:skills/sync-[^/]+(?:/|$)|[^/]*_sync\.md$)", rel.casefold()):
+            findings.append(Finding(rule="forbidden-path", file=rel, detail="Unexpected sync instructions"))
         if rel != "AGENTS.md" and name in ("AGENTS.md", "CLAUDE.md"):
             findings.append(
                 Finding(
@@ -667,7 +669,7 @@ def audit_compiled_dist(
                             "Compiled JS bundle contains an unresolved module import error ('Could not resolve \"...\"')",
                         )
                     )
-            is_legal_notice = full.name in {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"} or full.name.endswith("-OFL.txt")
+            is_legal_notice = full.name in {"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt", "JAVASCRIPT_LICENSES.txt"} or full.name.endswith("-OFL.txt")
             if not is_legal_notice:
                 _audit_branding(rel, content, findings, frontend=True)
                 lower = content.lower()
@@ -940,6 +942,7 @@ PROVENANCE_BAN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 PROVENANCE_SCAN_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".css", ".html"}
 PINNED_BINARY_EXTS = {
+    ".heic", ".heif",
     ".wasm", ".node", ".so", ".dylib", ".dll", ".exe", ".pdf",
     ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".wav", ".mp4",
     ".ogg", ".tflite",
@@ -953,11 +956,6 @@ FORBIDDEN_TAINTED_PATHS: tuple[str, ...] = (
     "skills/index-cache/lobehub_index.json",
     "speech/synthesis/neutts_samples",
 )
-UPSTREAM_TRADEMARKED_SCOPES = (
-    "@nous-research/",
-    "@hermes/",
-)
-UPSTREAM_TRADEMARKED_BARE_NAMES = frozenset({"hermes", "hermes-agent"})
 TIER3_PACKAGE_LICENSE_RE = re.compile(r"\b(?:AGPL|GPL|SSPL|BUSL|BSL-1\.1|PolyForm|CC-BY-NC|UNLICENSED)\b", re.IGNORECASE)
 OAUTH_PLACEHOLDER_VALUES = frozenset({"", "disabled"})
 OAUTH_JS_DIRECT_ASSIGN_RE = re.compile(
@@ -1048,7 +1046,7 @@ def audit_license_and_provenance(
         if not has_lic:
             findings.append(Finding("missing-vendor-license", vdir, f"Vendored directory missing LICENSE/COPYING file: {vdir}"))
 
-    # Enforce private: true on all workspace package.json files using upstream scopes/names & reject Tier-3 licenses.
+    # Enforce private: true on every package.json & reject Tier-3 licenses.
     for rel in tracked_files:
         if Path(rel).name != "package.json":
             continue
@@ -1061,10 +1059,7 @@ def audit_license_and_provenance(
             findings.append(Finding("invalid-package", rel, f"Invalid JSON in package.json: {exc}"))
             continue
         pkg_name = str(pkg_obj.get("name") or "")
-        if (
-            pkg_name.startswith(UPSTREAM_TRADEMARKED_SCOPES)
-            or pkg_name.lower() in UPSTREAM_TRADEMARKED_BARE_NAMES
-        ) and pkg_obj.get("private") is not True:
+        if pkg_obj.get("private") is not True:
             findings.append(
                 Finding(
                     "non-private-upstream-package",

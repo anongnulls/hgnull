@@ -404,6 +404,15 @@ describe('createGatewayEventHandler', () => {
     expect(getTurnState().todos).toEqual(todos)
   })
 
+  it('keeps network observations visible after tool completion', () => {
+    const ctx = buildCtx([])
+    const onEvent = createGatewayEventHandler(ctx)
+    const text = 'web · HTTP responses from example.test. Other destinations unknown.'
+
+    onEvent({ payload: { kind: 'tool_network', text }, type: 'status.update' } as any)
+    expect(ctx.system.sys).toHaveBeenCalledWith(text)
+  })
+
   it('prints compaction progress status into the transcript', () => {
     const appended: Msg[] = []
     const ctx = buildCtx(appended)

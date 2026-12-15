@@ -317,6 +317,13 @@ def _inject_session_context_env(env: dict) -> None:
                 env[name] = value
 
 
+# Also suppress credentials for tools that are not in the provider registry.
+# Keep explicitly registered operator passthrough scoped to its session.
+_AMBIENT_CREDENTIAL = re.compile(
+    r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|AUTHORIZATION)(?:_[0-9]+)?$", re.I,
+)
+
+
 def _filter_secret_env(
     items: Mapping[str, str], out: dict, *, unwrap_force: bool,
     plugin_strip: frozenset = frozenset()) -> None:
@@ -347,7 +354,9 @@ def _filter_secret_env(
         if _is_always_strip(key) and not first_party:
             continue
         passthrough = is_env_passthrough(key)
-        if _is_provider_env_blocklisted(key, registered) and not (passthrough or first_party):
+        if not (passthrough or first_party) and (
+            _is_provider_env_blocklisted(key, registered) or _AMBIENT_CREDENTIAL.search(key)
+        ):
             continue
         if passthrough and not first_party:
             value = resolve_passthrough_value(key, value)
@@ -438,7 +447,8 @@ def _scrub_credentials(env: dict, *, inherit_credentials: bool) -> dict:
     drop_bridge_markers(env)
     for key in list(env):
         if (key.upper() in strip_folded or _is_op_vault_auth(key)
-                or (not inherit_credentials and _is_provider_env_blocklisted(key, registered))
+                or (not inherit_credentials and (
+                    _is_provider_env_blocklisted(key, registered) or _AMBIENT_CREDENTIAL.search(key)))
                 or key.startswith(_HERMES_PROVIDER_ENV_FORCE_PREFIX)
                 or _is_hermes_internal_secret(key)):
             del env[key]
@@ -957,7 +967,9 @@ def _make_run_env(env: dict) -> dict:
     from agent.session_client_env import toolchain_environ
     base = routed_terminal_base()
     run_env = _scrubbed_env(
-        [(dict(toolchain_environ(base) | env), True)],
+        # Only explicitly supplied terminal overrides can request a forced
+        # value. Ambient variables must never be treated as caller overrides.
+        [(toolchain_environ(base), False), (env, True)],
         _plugin_terminal_env_strip_keys(),
         lambda p: _user_tools_first(_append_missing_sane_path_entries(p)),
     )

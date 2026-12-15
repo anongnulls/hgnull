@@ -337,7 +337,7 @@ RUN node scripts/build/node-deps.mjs --source /opt/hermes --workspace ui-tui --w
     mkdir -p /opt/products && \
     cp -RL node_modules/typescript /opt/products/typescript
 
-COPY pyproject.toml uv.lock ./
+COPY pyproject.toml uv.lock LICENSE NOTICE THIRD_PARTY_LICENSES.txt ./
 COPY web/ web/
 COPY ui-tui/ ui-tui/
 COPY scripts/build/*.mjs scripts/build/

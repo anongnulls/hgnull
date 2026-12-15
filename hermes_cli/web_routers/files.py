@@ -752,9 +752,9 @@ def _transcode_heif_to_png(data: bytes) -> bytes | None:
     except ImportError:
         return None
     try:
-        import pillow_heif
+        import pi_heif
 
-        pillow_heif.register_heif_opener()
+        pi_heif.register_heif_opener()
     except ImportError:  # Pillow still decodes AVIF natively
         pass
     try:

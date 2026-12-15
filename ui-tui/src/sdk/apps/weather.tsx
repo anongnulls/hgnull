@@ -4,13 +4,8 @@ import { Dialog } from '../../components/overlay.js'
 import { defineWidgetApp } from '../registry.js'
 import { isCtrl } from '../types.js'
 
-/**
- * Weather widget — disabled in hgnull to enforce zero unsolicited external
- * network egress (no remote geocoding, IP geolocation, or forecast fetches).
- */
-
-const USAGE = 'usage: /weather   (disabled in hgnull — zero external egress)'
-const DISABLED_MESSAGE = 'weather widget is disabled in hgnull (zero external egress)'
+const USAGE = 'usage: /weather (disabled)'
+const DISABLED_MESSAGE = 'Weather is disabled. No forecast requested.'
 
 type Phase = { kind: 'disabled'; message: string }
 
@@ -21,7 +16,7 @@ export interface WeatherState {
 
 export const weatherApp = defineWidgetApp<WeatherState>({
   id: 'weather',
-  help: 'disabled in hgnull (zero external egress)',
+  help: 'Weather is disabled',
   mode: 'ambient',
   usage: USAGE,
 

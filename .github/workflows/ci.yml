@@ -80,6 +80,7 @@ jobs:
         run: |
           just install
           test -x "$HGNULL_BIN_DIR/hgnull"
+          HGNULL_HOME="$(mktemp -d)" "$HGNULL_BIN_DIR/hgnull" --version
           test -x "$HGNULL_BIN_DIR/hgnull-acp"
 
       - name: Compile verification scripts
@@ -100,6 +101,6 @@ jobs:
 
       - name: Test repository checks and merge handling
         run: |
-          node --test scripts/audit-repository.test.mjs
+          node --test scripts/audit-repository.test.mjs scripts/build-notices.test.mjs
           .venv/bin/python tests/test_privacy_audit.py
           .venv/bin/python tests/test_sync_upstream.py

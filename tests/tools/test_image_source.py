@@ -618,22 +618,14 @@ class TestHeicDetection:
     @pytest.mark.asyncio
     async def test_heic_resolves_and_normalizes_to_png(self, tmp_path, monkeypatch):
         """End-to-end: a real HEIC file resolves (mime image/heic) and
-        _normalize_to_supported_image re-encodes it to PNG via pillow-heif."""
-        pillow_heif = pytest.importorskip("pillow_heif")
-        pillow_heif.register_heif_opener()
-        from PIL import Image
+        _normalize_to_supported_image re-encodes it to PNG via pi-heif."""
         from tools import vision_tools_image_prep as vt
         isrc = _reload(monkeypatch, tmp_path / "hermes")
         monkeypatch.setenv("TERMINAL_ENV", "local")
 
         heic = tmp_path / "photo.heic"
-        # x265's default CPU-sized pool can exhaust CI threads and hang the encoder.
-        # This fixture needs one worker, not a pool per parallel test process.
-        Image.new("RGB", (8, 8), (120, 60, 200)).save(
-            str(heic), format="HEIF",
-            enc_params={"x265:pools": "none", "x265:frame-threads": "1"},
-        )
-
+        fixture = Path(__file__).parents[1] / "fixtures" / "heif" / "solid-300x200.heic"
+        heic.write_bytes(fixture.read_bytes())
         res = await isrc.resolve_image_source(str(heic), isrc.ResolveContext())
         assert res.mime == "image/heic"
 
@@ -644,9 +636,7 @@ class TestHeicDetection:
         path.unlink()
 
     def test_heic_actionable_error_when_decoder_missing(self, tmp_path, monkeypatch):
-        """With pillow-heif unavailable, a HEIC image gets an actionable error
-        (install pillow-heif) rather than a generic conversion failure — the
-        same soft-dependency posture as SVG-without-rasterizer."""
+        """Offer actionable conversion guidance when HEIC decoding fails."""
         from tools import vision_tools_image_prep as vt
         _reload(monkeypatch, tmp_path / "hermes")
         heic = tmp_path / "photo.heic"
@@ -656,23 +646,23 @@ class TestHeicDetection:
         real_import = builtins.__import__
 
         def _no_heif(name, *args, **kwargs):
-            if name == "pillow_heif":
-                raise ImportError("pillow_heif not installed")
+            if name == "pi_heif":
+                raise ImportError("pi_heif not installed")
             return real_import(name, *args, **kwargs)
 
         with patch.object(builtins, "__import__", side_effect=_no_heif):
             path, _mime, err = vt._normalize_to_supported_image(heic, "image/heic")
         assert path is None
-        assert "pillow-heif" in err
+        assert "pi-heif" in err
 
-    def test_avif_converts_without_pillow_heif(self, tmp_path, monkeypatch):
-        """Regression: AVIF must NOT be gated on pillow-heif.
+    def test_avif_converts_without_pi_heif(self, tmp_path, monkeypatch):
+        """Regression: AVIF must NOT be gated on pi-heif.
 
-        Pillow >= 11.3 bundles a native AvifImagePlugin, while pillow-heif
+        Pillow >= 11.3 bundles a native AvifImagePlugin, while pi-heif
         wheels are commonly built with no AV1 codec at all (libheif_info()
-        reports ``AVIF: ''``). Gating AVIF on a pillow-heif import therefore
+        reports ``AVIF: ''``). Gating AVIF on a pi-heif import therefore
         rejected files Pillow could already decode and told the user to install
-        a library that cannot decode them. With pillow-heif absent, a real AVIF
+        a library that cannot decode them. With pi-heif absent, a real AVIF
         must still normalize to PNG.
         """
         pytest.importorskip("PIL")
@@ -689,21 +679,21 @@ class TestHeicDetection:
         real_import = builtins.__import__
 
         def _no_heif(name, *args, **kwargs):
-            if name == "pillow_heif":
-                raise ImportError("pillow_heif not installed")
+            if name == "pi_heif":
+                raise ImportError("pi_heif not installed")
             return real_import(name, *args, **kwargs)
 
         with patch.object(builtins, "__import__", side_effect=_no_heif):
             path, mime, err = vt._normalize_to_supported_image(avif, "image/avif")
 
-        assert err is None, f"AVIF was rejected without pillow-heif: {err}"
+        assert err is None, f"AVIF was rejected without pi-heif: {err}"
         assert mime == "image/png"
         assert path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         path.unlink()
 
-    def test_avif_error_names_av1_not_just_pillow_heif(self, tmp_path, monkeypatch):
+    def test_avif_error_names_av1_not_just_pi_heif(self, tmp_path, monkeypatch):
         """When an AVIF genuinely cannot be decoded, the guidance must mention
-        the AV1/Pillow path — not blame pillow-heif alone, which frequently
+        the AV1/Pillow path — not blame pi-heif alone, which frequently
         ships without any AV1 codec."""
         from tools import vision_tools_image_prep as vt
         _reload(monkeypatch, tmp_path / "hermes")

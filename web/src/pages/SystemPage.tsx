@@ -39,7 +39,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { HermesConsoleModal } from "@/components/HermesConsoleModal";
 import { BackendMigrationCard } from "@/components/BackendMigrationCard";
 import { MultiplexMigrateOffer } from "@/components/MultiplexMigrateOffer";
-import { cn, themedBody } from "@/lib/utils";
+import { cn, themedBody, versionLabel } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import {
@@ -780,7 +780,7 @@ export default function SystemPage() {
               </div>
               <div>
                 <div className="text-xs uppercase tracking-wider text-muted-foreground">Version</div>
-                <div>{stats?.hermes_version ? `v${stats.hermes_version}` : "—"}</div>
+                <div>{versionLabel(stats?.version)}</div>
               </div>
               <div>
                 <div className="text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1">

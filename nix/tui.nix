@@ -5,6 +5,10 @@ hermesNpmLib.buildPnpmPackage {
     "ui-tui"
     "apps/shared"
     "scripts/build/tui.mjs"
+    "LICENSE"
+    "NOTICE"
+    "THIRD_PARTY_LICENSES.txt"
+    "scripts/build/notices.mjs"
     "scripts/build/freshness.mjs"
     "scripts/build/frontend-common.mjs"
   ];

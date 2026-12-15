@@ -56,12 +56,14 @@ AUXILIARY_MY_PLUGIN_TASK_API_KEY AUXILIARY_VISION_BASE_URL AUXILIARY_COMPRESSION
 GATEWAY_RELAY_SECRET GATEWAY_RELAY_DELIVERY_KEY GATEWAY_RELAY_SESSION_TOKEN
 HGNULL_MODEL_API_KEY HGNULL_DELEGATION_API_KEY HGNULL_CUSTOM_LOCALHOST_8080_API_KEY
 HGNULL_PROVIDER_ACME_1A2B3C4D_API_KEY GATEWAY_RELAY_SLEEP_URL GATEWAY_STATUS_REPORT_URL
-HGNULL_POOL_CLAIM_SECRET
+HGNULL_POOL_CLAIM_SECRET ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE AWS_WEB_IDENTITY_TOKEN_FILE
+AZURE_CLIENT_SECRET AZURE_TENANT_ID AZURE_CLIENT_ID
 """.split()
 OPERATOR_ALLOWED = """
-AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_REGION
-AWS_REGION AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN
-CLAUDE_CODE_OAUTH_TOKEN AUXILIARY_VISION_PROVIDER AUXILIARY_VISION_MODEL GATEWAY_RELAY_URL
+AWS_REGION AWS_DEFAULT_REGION AWS_ROLE_ARN
+AUXILIARY_VISION_PROVIDER AUXILIARY_VISION_MODEL GATEWAY_RELAY_URL
 GATEWAY_RELAY_PLATFORMS MY_APP_KEY MY_CUSTOM_VAR
 """.split()
 
@@ -82,7 +84,6 @@ def test_terminal_child_observes_declared_policy(child_env, monkeypatch):
     blocked.update(name for name, meta in OPTIONAL_ENV_VARS.items()
                    if meta.get("category") in {"tool", "messaging"}
                    or (meta.get("category") == "setting" and meta.get("password")))
-    blocked.discard("CLAUDE_CODE_OAUTH_TOKEN")  # operator's subscription, not Hermes inference
     for name in blocked | set(OPERATOR_ALLOWED):
         monkeypatch.setenv(name, "fake-" + name)
     before = dict(os.environ)
@@ -106,10 +107,8 @@ YUANBAO_APP_SECRET FEISHU_ENCRYPT_KEY FEISHU_VERIFICATION_TOKEN TELEGRAM_WEBHOOK
 PHOTON_SIDECAR_TOKEN A2A_PUSH_SECRET TEAMS_GRAPH_ACCESS_TOKEN QQ_STT_API_KEY
 MSGRAPH_WEBHOOK_CLIENT_STATE MSGRAPH_CLIENT_SECRET
 """.split()
-# The user's own credentials that merely start with a platform name. Hermes never reads them, so
-# they reach the terminal like any other variable, and passthrough can forward them.
-OPERATOR_SECRETS = ["MY_APP_KEY", "DEPLOY_WEBHOOK_SECRET", "SLACK_USER_TOKEN", "LOCAL_LLM_API_KEY",
-                    "GATEWAY_API_KEY"]
+# Operator credentials require explicit passthrough when named like secrets.
+OPERATOR_SECRETS = ["DEPLOY_WEBHOOK_SECRET", "SLACK_USER_TOKEN", "test_password_2", "CUSTOM_PRIVATE_KEY"]
 
 
 @pytest.mark.parametrize("builder", ["foreground", "background", "nonterminal"])
@@ -119,7 +118,7 @@ def test_adapter_and_provider_profile_secrets_never_reach_children(child_env, mo
     secrets = set(ADAPTER_SECRETS)
     # child_env's HGNULL_HOME has no provider plugins, so these are the bundled profiles.
     secrets.update(name for profile in list_providers() for name in (profile.env_vars or ()))
-    secrets.discard("CLAUDE_CODE_OAUTH_TOKEN")  # operator's subscription, not Hermes inference
+    secrets.update({"CLAUDE_CODE_OAUTH_TOKEN", "LOCAL_LLM_API_KEY", "GATEWAY_API_KEY"})
     for name in [*secrets, *OPERATOR_SECRETS]:
         monkeypatch.setenv(name, "fake-" + name)
     factories = {
@@ -128,7 +127,7 @@ def test_adapter_and_provider_profile_secrets_never_reach_children(child_env, mo
         "nonterminal": local.hermes_subprocess_env,
     }
     observed = observe_child(factories[builder](), sorted(secrets | set(OPERATOR_SECRETS)))
-    assert observed == {**dict.fromkeys(secrets), **{k: "fake-" + k for k in OPERATOR_SECRETS}}
+    assert observed == dict.fromkeys(secrets | set(OPERATOR_SECRETS))
     # Skill passthrough is what forwards a name into docker/ssh/modal and execute_code children.
     register_env_passthrough(sorted(secrets | set(OPERATOR_SECRETS)))
     assert not any(is_env_passthrough(name) for name in secrets)
@@ -347,7 +346,7 @@ def test_unreadable_bundled_manifest_fails_the_policy_instead_of_dropping_it(mon
 
 def test_inheriting_child_gets_provider_keys_but_never_adapter_secrets(child_env, monkeypatch):
     # inherit_credentials is the narrow grant for model-driving CLIs: provider keys only.
-    granted = ["OPENAI_API_KEY", "NOUS_API_KEY", *OPERATOR_SECRETS]
+    granted = ["OPENAI_API_KEY", "NOUS_API_KEY", "AWS_SECRET_ACCESS_KEY", *OPERATOR_SECRETS]
     for name in [*ADAPTER_SECRETS, *granted]:
         monkeypatch.setenv(name, "fake-" + name)
     observed = observe_child(local.hermes_subprocess_env(inherit_credentials=True),
@@ -377,12 +376,14 @@ def test_runtime_adapter_secret_follows_the_bound_profiles_registry(child_env, m
         register_env_passthrough([name])
         assert not is_env_passthrough(name)
         monkeypatch.setenv("HGNULL_HOME", str(home_b))  # B has no such adapter: operator-owned
-        assert child_sees() == {name: "fake-secret", "MY_APP_KEY": "operator"}
+        register_env_passthrough([name])
+        assert is_env_passthrough(name)
+        assert child_sees() == {name: None, "MY_APP_KEY": "operator"}  # generic secret filter
         monkeypatch.setenv("HGNULL_HOME", str(home_a))
         assert child_sees() == {name: None, "MY_APP_KEY": "operator"}
     finally:
         platform_registry.unregister("acme-chat", scope=scope_a)
-    assert child_sees() == {name: "fake-secret", "MY_APP_KEY": "operator"}
+    assert child_sees() == {name: None, "MY_APP_KEY": "operator"}  # generic secret filter
 
 
 @pytest.mark.parametrize("declared_by", ["skill", "config"])
@@ -445,7 +446,7 @@ def test_builders_strip_runtime_markers_and_owned_paths(child_env, monkeypatch, 
 
 
 @pytest.mark.parametrize("builder,base_force,extra_force", [
-    ("foreground", "base-forced", "extra-forced"),
+    ("foreground", None, "extra-forced"),
     ("background", None, "extra-forced"),
     ("factory", None, "extra-forced"),
     ("nonterminal", None, None),
@@ -1411,18 +1412,11 @@ class TestBlocklistCoverage:
 
     def test_registry_vars_are_in_blocklist(self):
         """Every api_key_env_var and base_url_env_var from PROVIDER_REGISTRY
-        must appear in the blocklist — ensures no drift.
-
-        CLAUDE_CODE_OAUTH_TOKEN is the one deliberate exemption: it is owned
-        by the user's Claude Code install, not Hermes (#55878).
-        """
+        must appear in the blocklist — ensures no drift."""
         from hermes_cli.auth import PROVIDER_REGISTRY
 
-        exempt = {"CLAUDE_CODE_OAUTH_TOKEN"}
         for pconfig in PROVIDER_REGISTRY.values():
             for var in pconfig.api_key_env_vars:
-                if var in exempt:
-                    continue
                 assert var in _HERMES_PROVIDER_ENV_BLOCKLIST, (
                     f"Registry var {var} (provider={pconfig.id}) missing from blocklist"
                 )
@@ -1433,38 +1427,17 @@ class TestBlocklistCoverage:
                 )
 
 
-    def test_general_aws_chain_not_in_blocklist(self):
-        """The general AWS credential chain must NOT be in the blocklist —
-        no-regression guard for #32314. These belong to the user's trusted
-        operator shell (SECURITY.md §3.2), not to Hermes, and blocklisting
-        them would be unrecoverable via env_passthrough (GHSA-rhgp-j443-p4rf).
-        """
-        general_chain = {
-            "AWS_ACCESS_KEY_ID",
-            "AWS_SECRET_ACCESS_KEY",
-            "AWS_SESSION_TOKEN",
-            "AWS_PROFILE",
-            "AWS_DEFAULT_REGION",
-            "AWS_REGION",
-            "AWS_SHARED_CREDENTIALS_FILE",
-            "AWS_CONFIG_FILE",
-            "AWS_WEB_IDENTITY_TOKEN_FILE",
-            "AWS_ROLE_ARN",
+    def test_cloud_and_subscription_credentials_blocked_but_region_preserved(self):
+        credentials = {
+            "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+            "AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE",
+            "AWS_WEB_IDENTITY_TOKEN_FILE", "CLAUDE_CODE_OAUTH_TOKEN",
+            "ANTHROPIC_AUTH_TOKEN",
         }
-        leaked_block = general_chain & _HERMES_PROVIDER_ENV_BLOCKLIST
-        assert not leaked_block, (
-            f"General AWS chain vars must stay inheritable, but these are "
-            f"blocklisted: {sorted(leaked_block)} (capability regression, #32314)"
+        assert credentials <= _HERMES_PROVIDER_ENV_BLOCKLIST
+        assert {"AWS_DEFAULT_REGION", "AWS_REGION", "AWS_ROLE_ARN"}.isdisjoint(
+            _HERMES_PROVIDER_ENV_BLOCKLIST
         )
-
-
-    def test_claude_code_oauth_token_is_inheritable(self):
-        """CLAUDE_CODE_OAUTH_TOKEN is owned by the user's Claude Code install
-        (subscription OAuth), not a Hermes inference credential. Stripping it
-        made agent-spawned ``claude`` fall through to the shared Keychain /
-        ~/.claude credential store and clobber the user's interactive login
-        on auth failure (#55878). It must stay inheritable."""
-        assert "CLAUDE_CODE_OAUTH_TOKEN" not in _HERMES_PROVIDER_ENV_BLOCKLIST
 
     def test_non_registry_provider_vars_are_in_blocklist(self):
         extras = {

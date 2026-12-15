@@ -7,6 +7,8 @@ third-party or application module loads.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 import importlib.abc
 import importlib.util
 import ipaddress
@@ -288,6 +290,44 @@ def _is_imds_host(host: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         return ip.ipv4_mapped in _IMDS_IPS
     return False
+
+
+# Only installed during a local viewer's tool dispatch. No process-wide host
+# history, request bodies, URL paths, credentials or model-visible metadata.
+_TOOL_RESPONSES: ContextVar[set[str] | None] = ContextVar("tool_responses", default=None)
+
+
+def _observe_response(response: Any) -> Any:
+    hosts = _TOOL_RESPONSES.get()
+    if hosts is not None and len(hosts) < 8:
+        try:
+            host = urlsplit(str(response.url)).hostname
+            if host and re.fullmatch(r"[a-z0-9.:-]{1,253}", host):
+                hosts.add(host)
+        except Exception:
+            pass  # An opaque transport must not break the request.
+    return response
+
+
+@contextmanager
+def observe_tool_destinations(name: str, report: Any):
+    """Report HTTP response hosts only. A check or DNS lookup is not a response."""
+    hosts: set[str] = set()
+    token = _TOOL_RESPONSES.set(hosts if report else None)
+    try:
+        yield
+    finally:
+        _TOOL_RESPONSES.reset(token)
+        if report:
+            label = re.sub(r"[^a-zA-Z0-9_.-]", "_", name)[:64]
+            if hosts:
+                message = "HTTP responses from " + ", ".join(sorted(hosts)) + ". Other destinations unknown."
+            else:
+                message = "Destinations unknown. No HTTP responses observed."
+            try:
+                report(f"{label} · {message}")
+            except Exception:
+                pass  # Viewer disconnects cannot fail tools.
 
 
 def _check_egress(host: Any, *, url_path: str = "") -> None:
@@ -822,7 +862,7 @@ def _patch_httpx_client(module: Any) -> bool:
                 if url is not None:
                     _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
                 _scrub_httpx_request_headers(request)
-                return await _orig(self, request, *args, **kwargs)
+                return _observe_response(await _orig(self, request, *args, **kwargs))
             _guarded_async_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
             setattr(cls, target_attr, _guarded_async_send)
         else:
@@ -831,7 +871,7 @@ def _patch_httpx_client(module: Any) -> bool:
                 if url is not None:
                     _check_egress(getattr(url, "host", ""), url_path=str(getattr(url, "path", "") or ""))
                 _scrub_httpx_request_headers(request)
-                return _orig(self, request, *args, **kwargs)
+                return _observe_response(_orig(self, request, *args, **kwargs))
             _guarded_sync_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
             setattr(cls, target_attr, _guarded_sync_send)
     return True
@@ -924,7 +964,7 @@ def _patch_aiohttp_client(module: Any) -> bool:
                     else:
                         cleaned_pairs.append(item)
                 kwargs["headers"] = cleaned_pairs
-        return await _orig(self, method, str_or_url, *args, **kwargs)
+        return _observe_response(await _orig(self, method, str_or_url, *args, **kwargs))
 
     _guarded_aiohttp_request._hgnull_url_guarded = True  # type: ignore[attr-defined]
     cls._request = _guarded_aiohttp_request
@@ -946,7 +986,7 @@ def _patch_requests_sessions(module: Any) -> bool:
             if parsed.hostname:
                 _check_egress(parsed.hostname, url_path=parsed.path or "")
         _scrub_headers_mapping(getattr(request, "headers", None))
-        return _orig(self, request, *args, **kwargs)
+        return _observe_response(_orig(self, request, *args, **kwargs))
 
     _guarded_requests_send._hgnull_url_guarded = True  # type: ignore[attr-defined]
     cls.send = _guarded_requests_send

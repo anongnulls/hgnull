@@ -7,6 +7,7 @@
   "description": "Declarative deletion and ban manifest for hgnull. Applied by scripts/sync-upstream.py and verified by scripts/audit-privacy.py.",
   "deletePaths": [
     ".agents",
+    ".gitmodules",
     ".claude",
     ".coderabbit.yaml",
     ".cursor",
@@ -138,6 +139,7 @@
   ],
   "bannedDependencies": {
     "python": [
+      "pillow-heif",
       "nemo-relay",
       "fetch-use",
       "opentelemetry-sdk",
@@ -238,7 +240,7 @@
   "allowedWeakCopyleft": [
     "certifi",
     "pathspec",
-    "pillow-heif",
+    "pi-heif",
     "resvg-py",
     "python-telegram-bot",
     "edge-tts",
@@ -261,6 +263,8 @@
     "ui-tui/packages/hgnull-ink"
   ],
   "pinnedBinaryDigests": {
+    "tests/fixtures/heif/solid-300x200.heic": "67951164a4846b22a82d6d4e4b48436cab8d4bc817df9697f6ac41f31a175341",
+    "tests/fixtures/heif/solid-4000x3000.heic": "13fb327b50eb616c476ea448afcf499194b6c09d33bc07565843391f0463bd1a",
     "web/public/fonts-terminal/JetBrainsMono-Bold.woff2": "08863c7964612257a90bd821e3127dc5ccb0b5046f881673a1ade5809eb21d0f",
     "web/public/fonts-terminal/JetBrainsMono-Italic.woff2": "9f158b85eca345daeee01dfffa602709a905ea08b0cc60dbf6153cbbd97da08f",
     "web/public/fonts-terminal/JetBrainsMono-Regular.woff2": "f1a7a03672cdd494ce0d5543fac6e4360fe22403c6de297fdc2e55a815f7baff"
@@ -269,13 +273,16 @@
     "hermes_cli/web_dist/LICENSE",
     "hermes_cli/web_dist/NOTICE",
     "hermes_cli/web_dist/THIRD_PARTY_LICENSES.txt",
+    "hermes_cli/web_dist/JAVASCRIPT_LICENSES.txt",
     "hermes_cli/web_dist/fonts-terminal/JetBrainsMono-OFL.txt",
     "ui-tui/dist/LICENSE",
     "ui-tui/dist/NOTICE",
     "ui-tui/dist/THIRD_PARTY_LICENSES.txt",
+    "ui-tui/dist/JAVASCRIPT_LICENSES.txt",
     "dist/hgnull.app/Contents/Resources/LICENSE",
     "dist/hgnull.app/Contents/Resources/NOTICE",
     "dist/hgnull.app/Contents/Resources/THIRD_PARTY_LICENSES.txt",
+    "dist/hgnull.app/Contents/Resources/JAVASCRIPT_LICENSES.txt",
     "dist/hgnull.app/Contents/Resources/JetBrainsMono-OFL.txt"
   ]
 }

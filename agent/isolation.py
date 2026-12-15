@@ -4,12 +4,12 @@ Every spawned external AI harness and local stdio MCP server receives a strictly
 bare allowlisted environment with a synthetic ``HOME`` / ``USERPROFILE`` and
 ``XDG_*`` tree inside ``<HGNULL_HOME>``. Host dev-toolchain pointers
 (``CARGO_HOME``, ``RUSTUP_HOME``, ``GOPATH``, ``GIT_CONFIG_GLOBAL``,
-``SSH_AUTH_SOCK``) and ambient provider/cloud credentials are never forwarded.
+``SSH_AUTH_SOCK``) are never forwarded. Provider-specific authentication
+requires explicit opt-in and is never inherited by stdio MCP servers.
 """
 
 from __future__ import annotations
 
-import contextlib
 from dataclasses import dataclass
 import hashlib
 import os
@@ -73,6 +73,13 @@ _WINDOWS_ALLOWED_UPPER: frozenset[str] = frozenset({
 
 _MACOS_USER_KEYS: tuple[str, ...] = ("USER", "LOGNAME")
 
+# Restrict ambient credentials to the selected client. In particular, do
+# not silently replace a Claude subscription with API-key billing.
+_HARNESS_AUTH_VARS = {
+    "claude": ("CLAUDE_CODE_OAUTH_TOKEN",),
+    "codex": ("CODEX_API_KEY", "OPENAI_API_KEY"),
+}
+
 
 @dataclass(frozen=True)
 class IsolatedHomeLayout:
@@ -100,10 +107,15 @@ def sanitize_isolation_slug(raw: str | None, *, fallback: str = "default") -> st
 
 
 def _ensure_private_dir(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+        raise OSError("Unsafe link in isolated home")
     if sys.platform != "win32":
-        with contextlib.suppress(OSError, NotImplementedError):
-            os.chmod(path, 0o700)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
     return path
 
 
@@ -133,6 +145,8 @@ def _resolve_layout(category: str, slug: str, *, hermes_home: str | Path | None 
         _ensure_private_dir(xdg_data)
         _ensure_private_dir(xdg_state)
         _ensure_private_dir(xdg_cache)
+        if tmp.parent.is_symlink() or tmp.is_symlink():
+            raise OSError("Unsafe link in isolated scratch path")
         try:
             tmp = get_scratch_dir(base, prune=False)
         except OSError:
@@ -236,6 +250,14 @@ def build_isolated_harness_env(
         preserve_macos_user=preserve_macos_user,
         base_env=base_env,
     )
+    if allow_ambient_auth(base_env):
+        from agent.secret_scope import get_secret
+
+        for name in _HARNESS_AUTH_VARS.get(driver, ()):
+            value = base_env.get(name) if base_env is not None else get_secret(name)
+            if value:
+                env[name] = value
+                break
     if extra_env:
         for key, value in extra_env.items():
             if value is not None:

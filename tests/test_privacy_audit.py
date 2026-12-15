@@ -200,6 +200,14 @@ class PrivacyAuditTests(unittest.TestCase):
         audit._audit_branding(rel, code, findings, frontend=False)
         self.assertEqual([(item.rule, item.line) for item in findings], [("upstream-brand-leak", 3)])
 
+    def test_full_heif_encoder_package_cannot_reenter_lock(self):
+        manifest = json.loads((ROOT / "strip-manifest.json").read_text(encoding="utf-8"))
+        self.put("pyproject.toml", '[project]\ndependencies = ["pi-heif"]\n')
+        self.put("uv.lock", '[[package]]\nname = "pillow_heif"\nversion = "1.8.1"\n')
+        findings = []
+        audit.audit_python_project(self.root / "pyproject.toml", manifest, findings)
+        self.assertIn("banned-python-dep-in-lock", {f.rule for f in findings})
+
     def test_selection_control_requires_non_default_theme(self):
         self.put("web/src/App.tsx", "export const app = true;")
         path = "web/src/themes/context.tsx"
@@ -248,6 +256,17 @@ class PrivacyAuditTests(unittest.TestCase):
         self.assertIn("missing-font-license", rules)
         self.assertIn("font-license-mismatch", rules)
         self.assertIn("banned-tool-pin", rules)
+
+    def test_unscoped_workspaces_must_be_private(self):
+        for private in (False, "true", True):
+            with self.subTest(private=private):
+                self.put("web/package.json", json.dumps({"name": "web", "private": private}))
+                findings = []
+                audit.audit_license_and_provenance({}, True, findings)
+                self.assertEqual(
+                    any(f.rule == "non-private-upstream-package" and f.file == "web/package.json"
+                        for f in findings), private is not True,
+                )
 
     def test_root_license_rejects_prepended_and_appended_restrictions(self):
         canonical = (

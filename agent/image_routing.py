@@ -374,7 +374,7 @@ _NOUS_PROVIDER_ALIASES = frozenset({"nous", "nous-portal", "nousresearch"})
 
 
 def _canonical_provider(provider: str) -> str:
-    """Resolve config/CLI provider aliases (``claude-oauth``, ``aws-bedrock``, ``google-vertex``,
+    """Resolve config/CLI provider aliases (``claude``, ``aws-bedrock``, ``google-vertex``,
     ``commandcode-claude``, ``nous-portal``, mixed case) to the canonical hgnull provider id so
     downstream capability probes do not silently return unknown."""
     clean = _clean_str(provider)
@@ -528,9 +528,9 @@ def _transcode_to_png(raw: bytes) -> Optional[bytes]:
         )
         return None
     with suppress(Exception):
-        import pillow_heif  # type: ignore
+        import pi_heif  # type: ignore
 
-        pillow_heif.register_heif_opener()
+        pi_heif.register_heif_opener()
     with suppress(Exception):
         import pillow_avif  # type: ignore
     try:

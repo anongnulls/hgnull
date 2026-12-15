@@ -398,9 +398,7 @@ def _image(fmt: str) -> bytes:
     img = Image.new("RGB", (32, 32), (200, 30, 30))
     buf = io.BytesIO()
     if fmt == "HEIF":
-        import pillow_heif
-
-        pillow_heif.register_heif_opener()
+        return (Path(__file__).parents[3] / "fixtures" / "heif" / "solid-300x200.heic").read_bytes()
     img.save(buf, format=fmt)
     return buf.getvalue()
 

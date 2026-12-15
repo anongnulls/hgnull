@@ -2,7 +2,7 @@
 """Isolated startup, loopback transport and runtime checks for hgnull.
 
 Observation methods:
-  - Linux: unprivileged `unshare -Urn` (or `unshare -n` / `sudo -n unshare -n`) with `lo` only,
+  - Linux: unprivileged `unshare -Urnm` (or `unshare -nm` / `sudo -n unshare -nm`) with `lo` only,
     raw-socket negative control (`1.1.1.1:443` -> `ENETUNREACH`), inline `LD_PRELOAD` C libc
     tracer (falls back to `strace -f`), plus `sys.addaudithook` via `sitecustomize.py`.
   - macOS: `/usr/bin/sandbox-exec` denying `network-outbound` outside `localhost:*` and
@@ -319,8 +319,10 @@ MACOS_SEATBELT_PROFILE = "\n".join(
         "(version 1)",
         "(allow default)",
         '(deny network-outbound (remote ip "*:*"))',
-        '(allow network-outbound (remote ip "localhost:*"))',
         '(deny mach-lookup (global-name "com.apple.dnssd.service"))',
+        '(deny mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration"))',
+        '(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+        '(allow network-outbound (remote ip "localhost:*"))',
     ]
 )
 
@@ -346,6 +348,19 @@ def resolve_target_python(raw: str) -> str:
     return os.path.abspath(expanded)
 
 
+# A network namespace alone still reaches the host resolver over Unix sockets.
+# Never touch mountpoints outside the new, private mount namespace.
+_NETNS_SETUP = """
+set -eu
+ip link set lo up
+for dir in /run/systemd/resolve /run/nscd /var/run/nscd; do
+    if [ -d "$dir" ]; then
+        mount -t tmpfs -o size=4k,nosuid,nodev,noexec tmpfs "$dir"
+    fi
+done
+"""
+
+
 def ensure_linux_kernel_netns(raw_argv: list[str], skip_netns: bool) -> bool:
     if platform.system() != "Linux":
         return False
@@ -361,24 +376,24 @@ def ensure_linux_kernel_netns(raw_argv: list[str], skip_netns: bool) -> bool:
     # Preserve real HOME before any isolation so child tracer knows what host-HOME escapes look like.
     child_env.setdefault("HGNULL_TRACE_REAL_HOME", str(Path.home().resolve()))
 
-    # 1. Unprivileged user + network namespace (`unshare -Urn`)
+    # 1. Unprivileged user + network namespace (`unshare -Urnm`)
     if shutil.which("unshare") and shutil.which("ip"):
         probe = subprocess.run(
-            ["unshare", "-Urn", "--", "sh", "-c", "ip link set lo up"],
+            ["unshare", "-Urnm", "--", "sh", "-c", _NETNS_SETUP],
             capture_output=True,
             text=True,
             timeout=10,
         )
         if probe.returncode == 0:
-            print("[test:egress] Entering unprivileged Linux kernel network namespace (unshare -Urn)...")
+            print("[test:egress] Entering unprivileged Linux kernel network namespace (unshare -Urnm)...")
             res = subprocess.run(
                 [
                     "unshare",
-                    "-Urn",
+                    "-Urnm",
                     "--",
                     "sh",
                     "-c",
-                    'ip link set lo up && exec "$@"',
+                    _NETNS_SETUP + 'exec "$@"',
                     "hgnull-netns",
                     sys.executable,
                     script_path,
@@ -388,24 +403,24 @@ def ensure_linux_kernel_netns(raw_argv: list[str], skip_netns: bool) -> bool:
             )
             raise SystemExit(res.returncode)
 
-        # 2. Root `unshare -n`
+        # 2. Root `unshare -nm`
         if os.geteuid() == 0:
             probe_root = subprocess.run(
-                ["unshare", "-n", "--", "sh", "-c", "ip link set lo up"],
+                ["unshare", "-nm", "--", "sh", "-c", _NETNS_SETUP],
                 capture_output=True,
                 text=True,
                 timeout=10,
             )
             if probe_root.returncode == 0:
-                print("[test:egress] Entering root Linux kernel network namespace (unshare -n)...")
+                print("[test:egress] Entering root Linux kernel network namespace (unshare -nm)...")
                 res = subprocess.run(
                     [
                         "unshare",
-                        "-n",
+                        "-nm",
                         "--",
                         "sh",
                         "-c",
-                        'ip link set lo up && exec "$@"',
+                        _NETNS_SETUP + 'exec "$@"',
                         "hgnull-netns",
                         sys.executable,
                         script_path,
@@ -415,9 +430,9 @@ def ensure_linux_kernel_netns(raw_argv: list[str], skip_netns: bool) -> bool:
                 )
                 raise SystemExit(res.returncode)
         elif shutil.which("sudo"):
-            # 3. Privileged `sudo -n unshare -n` + drop back via `runuser` (Ubuntu 24.04 AppArmor CI)
+            # 3. Privileged `sudo -n unshare -nm` + drop back via `runuser` (Ubuntu 24.04 AppArmor CI)
             probe_sudo = subprocess.run(
-                ["sudo", "-n", "unshare", "-n", "--", "sh", "-c", "ip link set lo up"],
+                ["sudo", "-n", "unshare", "-nm", "--", "sh", "-c", _NETNS_SETUP],
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -425,19 +440,19 @@ def ensure_linux_kernel_netns(raw_argv: list[str], skip_netns: bool) -> bool:
             if probe_sudo.returncode == 0:
                 orig_user = pwd.getpwuid(os.getuid()).pw_name
                 print(
-                    f"[test:egress] Entering Linux kernel network namespace via sudo -n unshare -n (user={orig_user})..."
+                    f"[test:egress] Entering Linux kernel network namespace via sudo -n unshare -nm (user={orig_user})..."
                 )
                 res = subprocess.run(
                     [
                         "sudo",
                         "-n",
                         "unshare",
-                        "-n",
+                        "-nm",
                         "--",
                         "sh",
                         "-c",
-                        'u="$1"; p="$2"; h="$3"; t="$4"; c="$5"; r="$6"; tr="$7"; shift 7; '
-                        'ip link set lo up && exec runuser -u "$u" -- env PATH="$p" HOME="$h" TMPDIR="$t" '
+                        _NETNS_SETUP + 'u="$1"; p="$2"; h="$3"; t="$4"; c="$5"; r="$6"; tr="$7"; shift 7; '
+                        'exec runuser -u "$u" -- env PATH="$p" HOME="$h" TMPDIR="$t" '
                         'CI="$c" HGNULL_REQUIRE_OS_SANDBOX="$r" HGNULL_TRACE_REAL_HOME="$tr" '
                         'HGNULL_EGRESS_IN_NETNS=1 "$@"',
                         "hgnull-netns",
@@ -456,7 +471,7 @@ def ensure_linux_kernel_netns(raw_argv: list[str], skip_netns: bool) -> bool:
                 raise SystemExit(res.returncode)
 
     msg = (
-        "Linux kernel netns isolation unavailable (`unshare -Urn` and `sudo -n unshare -n` failed; "
+        "Linux kernel netns isolation unavailable (`unshare -Urnm` and `sudo -n unshare -nm` failed; "
         "verify `util-linux` and `iproute2`)."
     )
     if is_strict_sandbox_required():
@@ -509,6 +524,29 @@ def verify_negative_control(target_python: str, in_linux_netns: bool, use_mac_sa
         print(f"  OK: macOS sandbox-exec negative control verified (1.1.1.1:443 -> {res.stdout.strip()}).")
     else:
         print("  SKIP: OS kernel negative control skipped (not in Linux netns or macOS sandbox-exec).")
+        return
+
+    # Use the system resolver with no site hooks. Check identity lookup and
+    # local resolution separately to avoid mistaking a broken runtime for isolation.
+    resolver_probe = """
+import os, pwd, socket
+pwd.getpwuid(os.getuid())
+socket.getaddrinfo("localhost", 443)
+try:
+    socket.getaddrinfo("example.com", 443)
+except socket.gaierror:
+    print("DNS_BLOCKED")
+else:
+    raise SystemExit("external DNS resolved inside OS sandbox")
+"""
+    prefix = ["/usr/bin/sandbox-exec", "-p", MACOS_SEATBELT_PROFILE] if use_mac_sandbox else []
+    result = subprocess.run(
+        [*prefix, target_python, "-I", "-S", "-c", resolver_probe],
+        capture_output=True, text=True, timeout=15,
+    )
+    if result.returncode or result.stdout.strip() != "DNS_BLOCKED":
+        raise RuntimeError(f"OS DNS control failed: {result.stderr.strip()}")
+    print("  OK: user lookup and localhost resolve, external DNS blocked.")
 
 
 def compile_ld_preload_tracer(sandbox_dir: Path) -> Path | None:
@@ -1035,6 +1073,24 @@ assert_perm_error("strict urlopen(127.evil.com)", lambda: urllib.request.urlopen
 
 with urllib.request.urlopen("http://127.0.0.1:{mock_port}/health", timeout=3) as resp:
     assert resp.status == 200, f"Expected 200 from loopback, got {{resp.status}}"
+import httpx
+# A confirmed response is distinct from a blocked attempt or an opaque tool.
+notices = []
+with hgnull_hardening.observe_tool_destinations("web", notices.append):
+    httpx.get("http://127.0.0.1:{mock_port}/v1/models?private=sentinel", timeout=5)
+    with hgnull_hardening.observe_tool_destinations("opaque", notices.append):
+        try:
+            httpx.get("https://blocked.invalid/", timeout=1)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Unexpected egress")
+assert notices == [
+    "opaque · Destinations unknown. No HTTP responses observed.",
+    "web · HTTP responses from 127.0.0.1. Other destinations unknown.",
+]
+assert hgnull_hardening._TOOL_RESPONSES.get() is None
+
 print("EGRESS_STRICT_OK")
 """
     res2 = runner.run_py(
@@ -1234,6 +1290,13 @@ assert latest is None and avail is False, f"Unexpected check_for_update result: 
 bh_home = paths.home_dir().resolve()
 expected_parent = Path(os.environ["HGNULL_HOME"]).resolve()
 assert bh_home.is_relative_to(expected_parent), f"browser-harness home {bh_home} escaped {expected_parent}"
+sensitive = ("HGNULL_DASHBOARD_SESSION_TOKEN", "HGNULL_GOOGLE_OAUTH_CLIENT_ID",
+             "HGNULL_GOOGLE_OAUTH_CLIENT_SECRET", "BU_TOKEN", "BH_SECRET")
+os.environ.update(dict.fromkeys(sensitive, "sentinel"))
+for extra in ({}, dict(os.environ)):
+    daemon = admin._sanitized_daemon_env(name="probe", extra_env=extra)
+    assert daemon["HGNULL_HOME"] == os.environ["HGNULL_HOME"]
+    assert not set(sensitive).intersection(daemon), "Unrelated credentials reached browser daemon"
 print("BROWSER_HARNESS_OK")
 """
     res = runner.run_py(
@@ -1433,9 +1496,45 @@ async def main():
     from hermes_cli.main_tui_launch import _tui_node_bin
     from hermes_cli.source_build import source_product_current
 
+    from hermes_cli.web_routers.analytics import get_models_analytics
+    from hermes_cli.web_server_files import _dashboard_local_update_managed_externally
+    assert _dashboard_local_update_managed_externally()
+    store = Path(os.environ["HGNULL_HOME"]) / "state.db"
+    assert not store.exists()
+    fresh = await get_models_analytics(days=30)
+    assert fresh["models"] == [] and not any(fresh["totals"].values())
+    assert not store.exists(), "Browsing Models initialized an empty store"
+
     recovered = recover_left_core_in(Path(os.environ["HGNULL_HOME"]), hydrate_secrets=False)
     assert isinstance(recovered, list), f"recover_left_core_in must return list, got {type(recovered).__name__}"
     repo_root = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
+    # Validate what actually shipped, including the native decoder and its
+    # bundled notices. Wrapper metadata alone omits codec dependencies.
+    from importlib.metadata import distribution
+    from io import BytesIO
+    from PIL import Image
+    import pi_heif
+    from agent.image_routing import _transcode_to_png
+    from hermes_cli.web_routers.files import _transcode_heif_to_png
+
+    dist = distribution("pi-heif")
+    files = list(dist.files or ())
+    notices = [p for p in files if p.name == "LICENSES_bundled.txt"]
+    assert len(notices) == 1, "Missing HEIF wheel notices"
+    notice = notices[0].read_text(encoding="utf-8").lower()
+    assert "libheif" in notice and "libde265" in notice and "lgpl" in notice
+    assert "x265" not in notice and not any("x265" in p.name.lower() for p in files)
+    info = pi_heif.libheif_info()
+    assert "libde265" in info["decoders"] and not info["HEIF"], "Expected HEVC decoder only"
+    assert importlib.util.find_spec("pillow_heif") is None, "Unexpected full HEIF encoder package"
+    # Both original solid-color fixtures were generated offline using sips.
+    sample = (repo_root / "tests/fixtures/heif/solid-300x200.heic").read_bytes()
+    for transcode in (_transcode_to_png, _transcode_heif_to_png):
+        with Image.open(BytesIO(transcode(sample))) as result:
+            assert result.format == "PNG" and result.size == (300, 200)
+            pixel = result.convert("RGB").getpixel((0, 0))
+            assert all(abs(a - b) <= 3 for a, b in zip(pixel, (120, 90, 40)))
+
     if shutil.which("node"):
         node_bin = _tui_node_bin("node")
         assert node_bin and os.path.isfile(node_bin), f"_tui_node_bin('node') failed: {node_bin!r}"
@@ -1462,7 +1561,7 @@ asyncio.run(main())
     if "WEB_SERVER_SKIP_NO_FASTAPI" in res.stdout:
         print("  SKIP: fastapi not installed in target Python environment.")
     elif "WEB_SERVER_OK" in res.stdout:
-        print("  OK: API docs disabled, CSP includes default-src 'self'.")
+        print("  OK: HEIC decoded, bundled notices checked, API docs disabled, CSP includes default-src 'self'.")
     else:
         raise RuntimeError(f"Suite 6 web_server produced unexpected output:\n{res.stdout}\n{res.stderr}")
 
@@ -1524,6 +1623,12 @@ def run_suite_7_sentinel_isolation(runner: SandboxedRunner, sandbox_dir: Path) -
         "CURSOR_API_KEY": "crs-sentinel-host",
         "COPILOT_GITHUB_TOKEN": "ghu_sentinel_copilot_host",
         "AWS_PROFILE": "sentinel-aws-profile",
+        "GH_TOKEN": "sentinel-git",
+        "BUILD_TOKEN": "sentinel-build",
+        "SERVICE_PASSWORD": "sentinel-password",
+        "GITHUB_TOKEN": "sentinel-github",
+        "UNLISTED_API_KEY_2": "sentinel-alternate",
+        "HGNULL_INTERNAL_FORCE_OPENAI_API_KEY": "sentinel-force",
         "AWS_ACCESS_KEY_ID": "AKIASENTINELENV",
         "AWS_SECRET_ACCESS_KEY": "sentinel-aws-env-secret",
         "GOOGLE_APPLICATION_CREDENTIALS": str(adc_path),
@@ -1752,14 +1857,32 @@ check_isolated("stdio-mcp", mcp_env, hgnull_home / "mcp" / "demo-mcp")
 assert Path(mcp_env["npm_config_cache"]).resolve() == (hgnull_home / "cache" / "mcp-npx").resolve()
 assert mcp_env["MCP_TOKEN"] == "explicit-mcp-val"
 
+# The parent-side binary shortcut must also ignore the ambient cache.
+from tools.mcp.transport import _npx_cached_bin
+from unittest.mock import patch
+npm_cache = fake_host_home / "npm-cache"
+(npm_cache / "_npx").mkdir(parents=True)
+os.environ["npm_config_cache"] = str(npm_cache)
+with patch("os.listdir", wraps=os.listdir) as listed:
+    assert _npx_cached_bin(["-y", "fixture"]) is None
+    assert all(not Path(call.args[0]).is_relative_to(npm_cache) for call in listed.call_args_list)
+
 # 6. User terminal tool still uses host HOME (with secrets stripped)
 term_env = _make_run_env({})
 assert Path(term_env["HOME"]).resolve() == fake_host_home
-assert "OPENAI_API_KEY" not in term_env and "ANTHROPIC_API_KEY" not in term_env
+developer_keys = {"CARGO_HOME", "RUSTUP_HOME", "GOPATH", "SSH_AUTH_SOCK", "GIT_CONFIG_GLOBAL"}
+shell_secrets = (set(forbidden) - developer_keys) | {"GH_TOKEN", "GITHUB_TOKEN", "UNLISTED_API_KEY_2", "BUILD_TOKEN", "SERVICE_PASSWORD"}
+assert not set(shell_secrets).intersection(term_env), "User shell inherited provider/cloud auth"
 
 # 7. HGNULL_ALLOW_AMBIENT_AUTH=1 opt-in restores ambient host auth + project .env
 os.environ["HGNULL_ALLOW_AMBIENT_AUTH"] = "1"
 assert allow_ambient_auth() is True
+for driver, allowed in [("claude", "CLAUDE_CODE_OAUTH_TOKEN"), ("codex", "OPENAI_API_KEY")]:
+    child = build_isolated_harness_env(driver)
+    assert set(forbidden).intersection(child) == {allowed}, "Wrong provider credentials"
+    assert child[allowed] == os.environ[allowed]
+assert not set(forbidden).intersection(build_isolated_mcp_env("demo-mcp"))
+assert not set(shell_secrets).intersection(_make_run_env({}))
 assert get_secret("OPENAI_API_KEY") == "sk-sentinel-openai-host"
 assert get_env_prefer_dotenv("ANTHROPIC_API_KEY") == "sk-ant-sentinel-host"
 assert resolve_project_dotenv(ambient_dotenv, hgnull_home).get("AMBIENT_CWD_SENTINEL") == "from-cwd-dotenv"
@@ -1791,6 +1914,7 @@ def audit_traces(runner: SandboxedRunner) -> None:
     strace_events = 0
     audit_events = 0
     observed_loopback = False
+    observed_native_loopback = False
 
     if runner.ld_preload_so is not None:
         if not runner.ld_log.is_file():
@@ -1804,6 +1928,8 @@ def audit_traces(runner: SandboxedRunner) -> None:
                 if "af=AF_INET" in line:
                     m = re.search(r"ip=([^\s]+)", line)
                     ip = m.group(1) if m else ""
+                    if line.startswith("CONNECT ") and ip == "127.0.0.1":
+                        observed_native_loopback = True
                     if ip not in LOOPBACK_IPS:
                         violations.append(f"[LD_PRELOAD non-loopback] {line}")
                 elif "af=AF_UNIX" in line:
@@ -1830,6 +1956,8 @@ def audit_traces(runner: SandboxedRunner) -> None:
                 m4 = re.search(r'sin_addr=inet_addr\("([^"]+)"\)', line)
                 m6 = re.search(r'sin6_addr=inet_pton\(AF_INET6,\s*"([^"]+)"\)', line)
                 ip = (m4.group(1) if m4 else None) or (m6.group(1) if m6 else None)
+                if "connect(" in line and ip == "127.0.0.1":
+                    observed_native_loopback = True
                 if ip is None or ip not in LOOPBACK_IPS:
                     violations.append(f"[strace non-loopback] {line}")
             elif "sa_family=AF_UNIX" in line:
@@ -1871,6 +1999,8 @@ def audit_traces(runner: SandboxedRunner) -> None:
                 if p and not is_allowed_host_path(p, runner.allowed_prefixes):
                     violations.append(f"[audit host-HOME escape] {p}")
 
+    if (runner.ld_preload_so is not None or runner.use_strace) and not observed_native_loopback:
+        raise RuntimeError("Linux native tracer did not record the loopback connection")
     if not observed_loopback:
         raise RuntimeError("Python audit log did not record the loopback connection")
     if violations:
@@ -1885,7 +2015,7 @@ def audit_traces(runner: SandboxedRunner) -> None:
     )
 
 
-def run_suite_8_node_tui_firewall() -> None:
+def run_suite_8_node_tui_firewall(runner: SandboxedRunner) -> None:
     print("[test:egress] 8/8 Node TUI egressFirewall.ts enforcement (IPv6 brackets, non-canonical IMDS, dgram, dns.promises, WebSocket)...")
     node_bin = shutil.which("node")
     if not node_bin:
@@ -1949,8 +2079,12 @@ sock.close();
 if (!dgramBlocked) throw new Error("Expected dgram.send destination block");
 console.log("NODE_TUI_EGRESS_FIREWALL_OK");
 """
+    prefix = ["/usr/bin/sandbox-exec", "-p", MACOS_SEATBELT_PROFILE] if runner.use_mac_sandbox else []
+    node_home = runner.sandbox_dir / "suite8-home"
+    node_home.mkdir(mode=0o700)
     res = subprocess.run(
-        [node_bin, "--experimental-strip-types", "-e", script],
+        [*prefix, node_bin, "--experimental-strip-types", "-e", script],
+        env=runner.make_env(node_home),
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
@@ -2041,7 +2175,7 @@ def main(raw_argv: list[str] | None = None) -> int:
             run_suite_5_host_isolation(runner, sandbox_dir)
             run_suite_6_web_server(runner, sandbox_dir)
             run_suite_7_sentinel_isolation(runner, sandbox_dir)
-            run_suite_8_node_tui_firewall()
+            run_suite_8_node_tui_firewall(runner)
             audit_traces(runner)
         finally:
             mock_server.shutdown()

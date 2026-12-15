@@ -1166,6 +1166,10 @@ class GatewayAgent:
         if self.reaction_callback is not None:
             self.reaction_callback(payload.get("kind"))
 
+    def _on_status_update(self, payload, stream_callback, starts):
+        if payload.get("kind") == "tool_network":
+            self._emit_print(payload.get("text") or "")
+
     def _on_print(self, payload, stream_callback, starts):
         self._emit_print(payload.get("text") or "")
 
@@ -1607,6 +1611,7 @@ _HANDLERS = {
     "notification.clear": GatewayAgent._on_notice_clear,
     "reaction": GatewayAgent._on_reaction,
     "agent.print": GatewayAgent._on_print,
+    "status.update": GatewayAgent._on_status_update,
     "review.summary": GatewayAgent._on_review_summary,
     "approval.request": GatewayAgent._on_approval,
     "clarify.request": GatewayAgent._on_clarify,

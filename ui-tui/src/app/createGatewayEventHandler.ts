@@ -1394,6 +1394,12 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
           return
         }
 
+        if (p.kind === 'tool_network') {
+          sys(p.text)
+
+          return
+        }
+
         if (p.kind === 'goal') {
           sys(p.text)
 

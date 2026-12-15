@@ -387,29 +387,7 @@ def _default_hermes_root_is_opt_data() -> bool:
 
 
 def _dashboard_local_update_managed_externally() -> bool:
-    """True when the dashboard should not offer ``hgnull update``.
-
-    Containerized dashboards are updated by the outer launcher/image — except a
-    ``git`` install (bind-mounted checkout, e.g. the hermes-webui image), where
-    the update button is the correct path. pip stays blocked in containers: its
-    apply path mutates the running container filesystem.
-    """
-    from hermes_cli.web_server import PROJECT_ROOT
-    from hermes_cli.config import detect_install_method
-    if _default_hermes_root_is_opt_data():
-        return True
-    try:
-        from hermes_constants import is_container
-
-        if not is_container():
-            return False
-    except Exception:
-        return False
-    try:
-        if detect_install_method(PROJECT_ROOT) == "git":
-            return False
-    except Exception:
-        pass
+    """Source installations are maintained outside the running application."""
     return True
 
 

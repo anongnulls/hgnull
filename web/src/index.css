@@ -235,10 +235,6 @@ html[data-monochrome] :is(pre, .xterm) code {
   --color-muted-foreground: var(--fg-muted, #787878);
   --color-accent: var(--pill-bg, rgba(255, 255, 255, 0.10));
   --color-accent-foreground: var(--fg-strong, #ffffff);
-  --color-destructive: var(--fg-strong, #ffffff);
-  --color-destructive-foreground: var(--background-base);
-  --color-success: var(--fg, #ebebeb);
-  --color-warning: var(--fg-secondary, #b0b0b0);
   --color-border: color-mix(in srgb, var(--midground) 18%, transparent);
   --color-input: color-mix(in srgb, var(--midground) 22%, transparent);
   --color-ring: var(--fg-strong, #ffffff);
@@ -257,7 +253,13 @@ html[data-monochrome] :is(pre, .xterm) code {
 /* switch cleanly without border/shadow suppression bleeding over.    */
 /* ------------------------------------------------------------------ */
 
+/* Let the design system use its semantic defaults for other themes.
+   The theme engine sets --color-* on the root for each explicit override. */
 html[data-monochrome] {
+  --destructive: var(--fg-strong);
+  --destructive-foreground: var(--background-base);
+  --success: var(--fg);
+  --warning: var(--fg-secondary);
   --color-border: transparent;
   --color-input: transparent;
   --series-cache-read: var(--fg);

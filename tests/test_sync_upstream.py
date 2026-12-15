@@ -1,4 +1,4 @@
-"""Tests for the scrubbed-baseline ephemeral ORT cherry-pick upstream sync engine."""
+"""Tests for the scrubbed-baseline ephemeral ORT upstream sync engine."""
 
 import json
 import os
@@ -24,6 +24,7 @@ class SyncTests(unittest.TestCase):
         self.env = {
             "PATH": os.environ["PATH"],
             "HOME": str(home),
+            "HGNULL_HOME": str(home / "profile"),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_ALLOW_PROTOCOL": "file",
         }
@@ -172,6 +173,72 @@ class SyncTests(unittest.TestCase):
         self.run_sync("--sha", sha.upper(), expected=1)
         self.assert_zero_raw_objects(self.baseline, sha)
         self.assertEqual(self.report()["unresolved"], ["ordinary.txt"])
+
+        # Manual resolution must continue to work after the temporary database is gone.
+        self.assertEqual(self.git("show", ":1:ordinary.txt"), "initial")
+        self.assertEqual(self.git("show", ":2:ordinary.txt"), "local")
+        self.assertEqual(self.git("show", ":3:ordinary.txt"), "updated")
+        self.assertIn("<<<<<<<", (self.repo / "ordinary.txt").read_text())
+        self.write("ordinary.txt", "resolved")
+        self.git("add", "ordinary.txt")
+        self.git("write-tree")
+
+    def test_maintainer_recovery_data_survives_failed_fetch_and_success(self):
+        self.write("unrelated.txt", "retained in reflog only")
+        recovery = self.commit()
+        self.git("reset", "--hard", self.head)
+        self.git("update-ref", "refs/sync-upstream-tmp/base", self.head)
+        (self.repo / ".git/FETCH_HEAD").write_text("prior fetch\n")
+        before = self.git("reflog", "--all", "--format=%H")
+        for request, status in [(("--sha", "0" * 40), 1), ((TAG,), 0)]:
+            self.run_sync(*request, expected=status)
+            self.assertEqual(self.git("reflog", "--all", "--format=%H"), before)
+            self.assertEqual(self.git("rev-parse", "ORIG_HEAD"), recovery)
+            self.assertEqual(self.git("show", recovery + ":unrelated.txt"), "retained in reflog only")
+            self.assertEqual(self.git("rev-parse", "refs/sync-upstream-tmp/base"), self.head)
+            self.assertEqual((self.repo / ".git/FETCH_HEAD").read_text(), "prior fetch\n")
+            self.assertEqual(self.git("tag"), "")
+
+    def test_quarantined_blobs_never_enter_the_fork(self):
+        excluded = [
+            ".github/workflows/extra.yml", "sub/.CoDeX/config.json", "sub/.gitmodules",
+            "unused/rejected", "src/AGENTS.md", "sub/CLAUDE.md", "sub/.vscode/settings.json",
+            "sub/.agents/readme", "sub/.claude/data", ".gitattributes", "sub/.gitattributes",
+            "skills/sync-branch/SKILL.md", "skills/SYNC-branch2/data", "BRANCH_SYNC.md", "AGENTS.md",
+        ]
+        for name in excluded:
+            self._write(self.upstream, name, "excluded " + name)
+        target = self._commit(self.upstream)
+        blobs = [self._git(self.upstream, "rev-parse", target + ":" + name) for name in excluded]
+        self.run_sync("--sha", target)
+        self.assert_zero_raw_objects(self.baseline, target, *blobs)
+        self.assertTrue(set(excluded).issubset(self.report()["removed"]))
+        self.assertEqual((self.repo / "AGENTS.md").read_text(), "local")
+        for name in set(excluded) - {"AGENTS.md"}:
+            self.assertFalse((self.repo / name).exists())
+
+    def test_checkout_conflicts_fail_before_staging_or_writing_files(self):
+        for name, reason in [("Local.txt", "ambiguous checkout"), ("outside", "outside the checkout")]:
+            if name == "outside":
+                (self.upstream / name).symlink_to("../external")
+            else:
+                self._write(self.upstream, name, "incoming")
+            target = self._commit(self.upstream)
+            result = self.run_sync("--sha", target, expected=1)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual(self.git("status", "--porcelain"), "")
+            self.assertEqual((self.repo / "local.txt").read_text(), "local")
+            self.assert_zero_raw_objects(self.baseline, target)
+            (self.upstream / name).unlink()
+
+    def test_simple_rename_preserves_local_edits(self):
+        (self.upstream / "ordinary.txt").rename(self.upstream / "renamed.txt")
+        target = self._commit(self.upstream)
+        self.run_sync("--sha", target)
+        self.assert_zero_raw_objects(self.baseline, target)
+        self.assertEqual(self.git("show", ":renamed.txt"), "local")
+        self.assertFalse((self.repo / "ordinary.txt").exists())
+        self.assertEqual((self.repo / "renamed.txt").read_text(), "local")
 
     def test_rejects_bad_input_without_starting_a_sync(self):
         self.run_sync(TAG + "\n", expected=2)

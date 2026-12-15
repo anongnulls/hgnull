@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isMain } from './frontend-common.mjs'
+import { isMain, rootNotices } from './frontend-common.mjs'
 
 const receiptName = 'hermes-build.json'
 // What `hermes update` leaves in a product it could not rebuild (STALE_MARKER in hermes_cli/webapp.py).
@@ -26,6 +26,7 @@ const osMetadata = name => {
 // buildTui bundles these source roots (including the Ink source alias), not
 // the workspaces' documentation, test runners or other product recipes.
 const tuiInputs = [
+  ...rootNotices, 'scripts/build/notices.mjs',
   ...['ui-tui', 'ui-tui/packages/hgnull-ink', 'apps/shared'].flatMap(root => [
     `${root}/src`, `${root}/package.json`, `${root}/tsconfig.json`,
   ]),
@@ -50,7 +51,7 @@ function productInputs(product) {
   if (!workspace) throw new Error(`Unknown frontend product: ${product}`)
   return [
     workspace, 'apps/shared', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'pm/lock.json',
-    'scripts/build',
+    'scripts/build', ...(product === 'web' ? rootNotices : []),
     'scripts/generate-icons.mjs', 'scripts/generate_icons.py',
     // The root install-stamp.json is runtime identity rewritten after every install; desktop's
     // baked stamp is a prepared input.

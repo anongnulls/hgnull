@@ -1027,9 +1027,7 @@ function ModelSettingsPanel({
               </span>
             </div>
             <div className="text-xs font-mono text-text-secondary truncate">
-              {mainProv || "(unset)"}
-              {mainProv && mainModel && " · "}
-              {mainModel || "(unset)"}
+              {[mainProv, mainModel].filter(Boolean).join(" · ") || "No model selected"}
             </div>
           </div>
           <Button

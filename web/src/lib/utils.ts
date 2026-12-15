@@ -33,3 +33,9 @@ export function isoTimeAgo(iso: string): string {
   if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
   return `${Math.floor(delta / 86400)}d ago`;
 }
+
+/** A source checkout may have a commit identifier and no release number. */
+export function versionLabel(version?: string): string {
+  if (!version || version === "unknown") return "—";
+  return /^\d/.test(version) ? `v${version}` : version;
+}

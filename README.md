@@ -4,6 +4,8 @@
 >
 > **100% Source-Only / Zero Prebuilt Binaries / No Official npm, PyPI, crates.io, or Homebrew Packages:** The ONLY canonical source for `hgnull` is `https://github.com/tenignull/hgnull`. Do not install prebuilt installers, DMGs, binaries, or third-party registry packages claiming to be `hgnull`. Always clone directly from Git and verify signed release tags with `git verify-tag` (never trust unsigned `/archive/*.tar.gz` tarballs). Maintainer SSH signing key fingerprint: `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`.
 
+Before building, [verify the baseline tag and current commit](SECURITY.md#verify-a-fresh-clone).
+
 A local-first Python AI agent with a CLI, an Ink terminal UI, a React browser workspace, and a native macOS WKWebView app.
 
 ## Quick start (build from source)

@@ -505,27 +505,22 @@ _DAEMON_ENV_ALLOWLIST = frozenset({
     "PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING", "PYTHONDONTWRITEBYTECODE",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "COMSPEC", "WINDIR", "LOCALAPPDATA", "APPDATA",
     "PLAYWRIGHT_BROWSERS_PATH", "ANONYMIZED_TELEMETRY",
+    "HGNULL_HOME", "HGNULL_STRICT_EGRESS", "HGNULL_ALLOWED_EGRESS_HOSTS",
+    "BU_NAME", "BU_ALLOW_HOST_BROWSER_DISCOVERY", "BU_BROWSER_ID", "BU_CDP_URL", "BU_CDP_WS",
+    "BH_AGENT_WORKSPACE", "BH_CHROME_PATH", "BH_CONFIG_DIR", "BH_DEBUG_CLICKS",
+    "BH_DOMAIN_SKILLS", "BH_OPEN_LIVE_URL", "BH_RECORD", "BH_RECORD_IDLE",
+    "BH_REQUIRE_EXISTING_DAEMON", "BH_RUNTIME_DIR", "BH_RUNTIME_DIR_SHARED",
+    "BH_TAB_MARKER", "BH_TMP_DIR", "BH_TMP_DIR_SHARED",
 })
-
-_DAEMON_ENV_PREFIXES = (
-    "HGNULL_",
-    "BU_",
-    "BH_",
-    "BROWSER_HARNESS_",
-)
 
 
 def _sanitized_daemon_env(*, name=None, extra_env=None) -> dict:
-    """Build a stripped environment for the detached browser-harness daemon so
-    ambient host provider API keys and cloud credentials are never inherited."""
-    env: dict = {}
-    for key, value in os.environ.items():
-        if key in _DAEMON_ENV_ALLOWLIST or key.startswith(_DAEMON_ENV_PREFIXES):
-            env[key] = value
+    """Only browser controls cross the daemon boundary, even for an expanded env."""
+    env = {key: value for key, value in os.environ.items() if key in _DAEMON_ENV_ALLOWLIST}
     if name:
         env["BU_NAME"] = name
     if extra_env:
-        env.update(extra_env)
+        env.update((key, value) for key, value in extra_env.items() if key in _DAEMON_ENV_ALLOWLIST)
     return env
 
 
