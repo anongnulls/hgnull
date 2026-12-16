@@ -613,3 +613,53 @@ def test_zai_rejects_plaintext_persisted_routes(zai_home, monkeypatch, source):
                                     lambda *_: {"provider": "zai", "base_url": url})
             auxiliary_client._resolve_api_key_provider()
     assert exc.value.code == "invalid_endpoint" and not probed
+
+
+@pytest.mark.parametrize("route", ["runtime", "without_pool", "aux_session"])
+def test_selected_zai_route_ignores_unused_plaintext_environment_url(zai_home, monkeypatch, route):
+    from agent import auxiliary_client
+    from hermes_cli import auth, runtime_provider as runtime
+
+    home, probed = zai_home
+    path, _ = _write_old_endpoint(home)
+    before = path.read_bytes()
+    selected = "https://selected.invalid/v1"
+    model = {"provider": "zai", "base_url": selected + "/", "default": "glm-5"}
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-stored")
+    monkeypatch.setenv("GLM_BASE_URL", "http://unused.invalid/v1")
+    monkeypatch.setattr(runtime, "_get_model_config", lambda: model)
+    if route == "without_pool":
+        monkeypatch.setattr(runtime, "load_pool", lambda *_: None)
+    if route == "aux_session":
+        pconfig = auth.PROVIDER_REGISTRY["zai"]
+        monkeypatch.setattr("hermes_cli.auth_plugin_providers.canonical_registry_rows", lambda: [("zai", pconfig)])
+        monkeypatch.setattr(auxiliary_client, "_select_pool_entry", lambda *a: (False, None))
+        monkeypatch.setattr(auxiliary_client, "_get_aux_model_for_provider", lambda *_: "glm-5")
+        monkeypatch.setattr(auxiliary_client, "_is_provider_unhealthy", lambda *_: False)
+        monkeypatch.setattr(auxiliary_client, "_normalize_main_runtime", lambda *_: model)
+        client, _ = auxiliary_client._resolve_api_key_provider()
+        with client:
+            assert str(client.base_url).rstrip("/") == selected
+            assert client.api_key == "synthetic-stored"
+    else:
+        resolved = runtime.resolve_runtime_provider(requested="zai")
+        assert resolved["base_url"] == selected and resolved["api_key"] == "synthetic-stored"
+    assert not probed and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("configured_provider", ["zai", "deepseek"])
+def test_only_selected_zai_url_is_validated_before_credentials(zai_home, monkeypatch, configured_provider):
+    from hermes_cli import auth, runtime_provider as runtime
+
+    _, probed = zai_home
+    model_url = "http://model.invalid/v1" if configured_provider == "zai" else "https://other.invalid/v1"
+    model = {"provider": configured_provider, "default": "glm-5", "base_url": model_url}
+    monkeypatch.setenv("GLM_BASE_URL", "http://env.invalid/v1")
+    monkeypatch.setattr(runtime, "load_pool", lambda *_: None)
+    monkeypatch.setattr(runtime, "_get_model_config", lambda: model)
+    monkeypatch.setattr(auth, "_resolve_api_key_provider_secret", lambda *a: pytest.fail("read secret"))
+    if configured_provider == "zai":
+        monkeypatch.setattr(auth, "provider_env_base_url", lambda *_: pytest.fail("read an unused URL"))
+    with pytest.raises(auth.AuthError) as exc:
+        runtime.resolve_runtime_provider(requested="zai")
+    assert exc.value.code == "invalid_endpoint" and not probed

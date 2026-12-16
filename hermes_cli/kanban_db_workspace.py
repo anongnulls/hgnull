@@ -18,6 +18,7 @@ from typing import Optional
 from typing import TYPE_CHECKING
 import contextlib
 
+from hermes_cli.managed_paths import check_saved_workspace
 from hermes_cli.worktree_ops import release_lsp_clients
 from utils.git import run_git
 
@@ -682,6 +683,7 @@ def _repo_root_for_worktree_target(path: Path) -> Optional[Path]:
 def _ensure_git_worktree(repo_root: Path, target: Path, branch_name: str) -> None:
     """Materialize ``target`` as a linked git worktree under ``repo_root``."""
     target = target.expanduser()
+    check_saved_workspace(target)
     repo_common = _git_common_dir(repo_root)
     if target.exists() and repo_common is not None and _path_key(_git_common_dir(target)) == _path_key(repo_common):
         return
@@ -728,6 +730,7 @@ def _resolve_worktree_workspace(task: Task, *, board: Optional[str] = None) -> t
                 f"board {board_slug!r} default_workdir {board_default!r} is not "
                 "absolute; use an absolute path to a git repo"
             )
+        check_saved_workspace(anchor)
         repo_root = _git_toplevel(anchor)
         if repo_root is None:
             raise ValueError(
@@ -742,6 +745,7 @@ def _resolve_worktree_workspace(task: Task, *, board: Optional[str] = None) -> t
             f"task {task.id} has non-absolute worktree path "
             f"{task.workspace_path!r}; use an absolute path"
         )
+    check_saved_workspace(requested)
     requested_resolved = requested.resolve(strict=False)
 
     if requested.exists() and _is_linked_worktree_checkout(requested):
@@ -814,6 +818,8 @@ def resolve_workspace(task: Task, *, board: Optional[str] = None) -> Path:
             )
     else:
         raise ValueError(f"unknown workspace_kind: {kind}")
+    if task.workspace_path:
+        check_saved_workspace(p)
     p.mkdir(parents=True, exist_ok=True)
     return p
 

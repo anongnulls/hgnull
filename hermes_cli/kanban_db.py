@@ -1237,6 +1237,11 @@ def create_task(
         if board_default:
             workspace_path = str(board_default)
 
+    if workspace_path or project_repo:
+        from hermes_cli.managed_paths import check_saved_workspace
+
+        check_saved_workspace(Path(workspace_path or project_repo))
+
     # Retry once on the extremely unlikely id collision.
     for attempt in range(2):
         task_id = _new_task_id()

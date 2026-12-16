@@ -2066,6 +2066,8 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         model = _get_aux_model_for_provider(provider_id) or None
         if model is None:
             continue  # skip provider if we don't know a valid aux model
+        runtime = _normalize_main_runtime(None)
+        session_url = runtime.get("base_url") if runtime.get("provider") == provider_id else None
         pool_present, entry = _select_pool_entry(provider_id, model)
         if pool_present:
             api_key = _pool_runtime_api_key(entry)
@@ -2073,16 +2075,18 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
                 continue
             raw_base_url = _pool_runtime_base_url(entry, pconfig.inference_base_url) or pconfig.inference_base_url
         else:
-            creds = resolve_api_key_provider_credentials(provider_id)
+            if provider_id == "zai" and session_url:
+                creds = resolve_api_key_provider_credentials(provider_id, selected_base_url=session_url)
+            else:
+                creds = resolve_api_key_provider_credentials(provider_id)
             api_key = str(creds.get("api_key", "")).strip()
             if not api_key:
                 continue
             raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
         # The session's own endpoint wins for its provider: the key was issued for that gateway, and
         # sending it to the registry default 401s, then quarantines the provider the main model is on.
-        runtime = _normalize_main_runtime(None)
-        if runtime.get("provider") == provider_id and runtime.get("base_url"):
-            raw_base_url = runtime["base_url"].rstrip("/")
+        if session_url:
+            raw_base_url = session_url.rstrip("/")
             if isinstance(runtime.get("api_key"), str) and runtime["api_key"]:
                 api_key = runtime["api_key"]
         if provider_id == "zai":

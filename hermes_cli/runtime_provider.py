@@ -1206,15 +1206,18 @@ def _anthropic_env_runtime(requested_provider: str, model_cfg: dict[str, Any], t
 
 def _api_key_provider_runtime(provider, pconfig, requested_provider, model_cfg, target_model) -> dict[str, Any]:
     """Registry ``api_key`` providers (z.ai/GLM, Kimi, MiniMax, …) from env/config."""
-    creds = resolve_api_key_provider_credentials(provider)
+    cfg_url = _config_base_url_for_provider(model_cfg, provider)
+    if provider == "zai" and cfg_url:
+        creds = resolve_api_key_provider_credentials(provider, selected_base_url=cfg_url)
+    else:
+        creds = resolve_api_key_provider_credentials(provider)
     # Actual Computer: a loopback model_cfg base_url selects the daemon's no-auth local API; inject
     # the placeholder BEFORE the usable-secret gate (mirrors the env-driven path).
     if provider == "actual" and not has_usable_secret(creds.get("api_key")):
-        cfg_url = _config_base_url_for_provider(model_cfg, provider)
         if is_actual_local_base_url(normalize_actual_base_url(cfg_url or creds.get("base_url", "").rstrip("/"))):
             creds = {**creds, "api_key": ACTUAL_LOCAL_NOAUTH_PLACEHOLDER, "source": creds.get("source") or "local-offline"}
     # Honour model.base_url when the configured provider matches (e.g. api.minimaxi.com China endpoint).
-    base_url = _actual_url(provider, _config_base_url_for_provider(model_cfg, provider) or creds.get("base_url", "").rstrip("/"))
+    base_url = _actual_url(provider, cfg_url or creds.get("base_url", "").rstrip("/"))
     declared, entry_key = _owned_url_credential(base_url, model_cfg, provider)
     if declared:  # the URL's owner supplies the key; the built-in's env key is another account's
         creds = {**creds, "api_key": entry_key, "source": "config:providers"}

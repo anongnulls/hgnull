@@ -2180,8 +2180,8 @@ def _get_azure_foundry_auth_status() -> dict[str, Any]:
     return info
 
 
-def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
-    """Resolve API key and base URL for an API-key provider."""
+def resolve_api_key_provider_credentials(provider_id: str, *, selected_base_url: str = "") -> dict[str, Any]:
+    """Resolve credentials, passing a caller-selected Z.AI route through the provider hook."""
     pconfig = _registry_lookup(provider_id)
     if not pconfig:
         return resolve_declared_api_key_provider(provider_id)
@@ -2190,10 +2190,14 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
             f"Provider '{provider_id}' is not an API-key provider.",
             provider=provider_id, code="invalid_provider")
 
-    env_url = provider_env_base_url(pconfig) if provider_id == "zai" else None
-    if env_url:
+    route_url = None
+    if provider_id == "zai":
+        # The selected model or session endpoint takes precedence over GLM_BASE_URL.
+        # Validate that same route before reading a saved credential or probing.
         from hermes_cli.auth_zai_kimi import validate_zai_endpoint
-        validate_zai_endpoint(env_url)
+        route_url = selected_base_url.strip() or provider_env_base_url(pconfig)
+        if route_url:
+            validate_zai_endpoint(route_url)
     api_key, key_source = _resolve_api_key_provider_secret(provider_id, pconfig)
     # No-auth LM Studio: a placeholder so runtime / auxiliary_client see the local server as
     # configured. doctor still reports unconfigured because the status path uses the raw secret.
@@ -2201,9 +2205,9 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
         api_key = LMSTUDIO_NOAUTH_PLACEHOLDER
         key_source = key_source or "default"
 
-    if env_url is None:
-        env_url = provider_env_base_url(pconfig)
-    base_url = resolve_provider_base_url(provider_id, api_key, pconfig.inference_base_url, env_url)
+    if route_url is None:
+        route_url = provider_env_base_url(pconfig)
+    base_url = resolve_provider_base_url(provider_id, api_key, pconfig.inference_base_url, route_url)
     # An API-key provider must never hand back an empty base URL (a set-but-empty
     # <PROVIDER>_BASE_URL env override otherwise wedges chat inference).
     if not _nonempty_str(base_url):

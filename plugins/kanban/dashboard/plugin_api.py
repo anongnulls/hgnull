@@ -1387,6 +1387,12 @@ def _default_workspace_kind(board: dict[str, Any]) -> str:
     workdir = str(board.get("default_workdir") or "").strip()
     if not workdir:
         return "scratch"
+    from hermes_cli.managed_paths import check_saved_workspace
+
+    try:
+        check_saved_workspace(Path(workdir))
+    except ValueError:
+        return "scratch"
     try:
         return "worktree" if kbw._git_toplevel(Path(workdir)) else "dir"
     except (OSError, ValueError):
@@ -1433,6 +1439,7 @@ def list_boards(include_archived: bool = Query(False)):
 
 def _validate_workdir(raw: str, request: Request) -> str:
     """Board default_workdir must be an absolute, existing directory (400 otherwise)."""
+    from hermes_cli.managed_paths import path_is_under
     from hermes_cli.web_routers.files import _refuse_sensitive_write
     from hermes_cli.web_paths import local_path
     from hermes_cli.web_server_files import _managed_files_policy, _resolve_managed_path
@@ -1447,11 +1454,8 @@ def _validate_workdir(raw: str, request: Request) -> str:
     selected = os.path.abspath(os.path.join(os.path.realpath(supplied.parent), supplied.name))
     # In unlocked mode a parent junction may legitimately lead to a
     # different drive. Only a configured managed root limits the selection.
-    if policy.locked_root is not None:
-        selected_key = os.path.normcase(selected)
-        root_key = os.path.normcase(policy.locked_root)
-        if selected_key != root_key and not selected_key.startswith(os.path.join(root_key, "")):
-            raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
+    if policy.locked_root is not None and not path_is_under(policy.locked_root, Path(selected)):
+        raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
     workdir = selected
     try:
         policy, directory, _ = _resolve_managed_path(workdir, request, create_root=False)

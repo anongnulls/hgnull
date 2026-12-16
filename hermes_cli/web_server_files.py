@@ -13,11 +13,14 @@ from fastapi import HTTPException, Request
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
+from hermes_cli.managed_paths import (
+    MANAGED_FILES_ROOT_ENV as _MANAGED_FILES_ROOT_ENV,
+    path_is_under as _path_is_under,
+)
 from hermes_cli.web_paths import local_path
 
 logger = logging.getLogger(__name__)
 
-_MANAGED_FILES_ROOT_ENV = "HGNULL_DASHBOARD_FILES_ROOT"
 _HOSTED_MANAGED_FILES_ROOT = Path("/opt/data")
 
 
@@ -364,10 +367,6 @@ def _ensure_managed_root(raw_path: str | Path) -> Path:
     if not resolved.is_dir():
         raise HTTPException(status_code=500, detail="Managed files root is not a directory")
     return resolved
-
-
-def _path_is_under(root: Path, target: Path) -> bool:
-    return target == root or root in target.parents
 
 
 def _path_text(raw_path: str | None) -> str:

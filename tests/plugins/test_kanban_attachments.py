@@ -513,10 +513,10 @@ def test_locked_workdir_matches_platform_case_rules(client, tmp_path, monkeypatc
     resolver = Mock(wraps=web_server_files._resolve_managed_path)
     monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolver)
     endpoint = "/api/plugins/kanban/boards"
-    expected = 200 if os.name == "nt" else 403
     alias = str(tmp_path / "workspace")
+    expected = 200 if os.name == "nt" and Path(alias).exists() and root.samefile(alias) else 403
     assert client.post(endpoint, json={"slug": "one", "default_workdir": alias}).status_code == expected
-    if os.name == "nt":
+    if expected == 200:
         resolver.assert_called_once()
         assert Path(kb.read_board_metadata("one")["default_workdir"]) == root.resolve()
     else:
@@ -567,3 +567,58 @@ def test_unlocked_workdir_accepts_cross_drive_junction(client, tmp_path, monkeyp
     assert client.patch(endpoint + "/one", json={"default_workdir": str(selected)}).status_code == 200
     assert checked == [(resolved, None), (resolved, None)]
     assert kb.read_board_metadata("one")["default_workdir"] == str(resolved)
+
+
+def test_locked_workdir_checks_identity_before_resolver(client, tmp_path, monkeypatch):
+    import os
+    from unittest.mock import Mock
+    from hermes_cli import web_server_files
+
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir(exist_ok=True)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    # Simulate Windows spelling rules with two distinct directory identities.
+    monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+    resolver = Mock(wraps=web_server_files._resolve_managed_path)
+    monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolver)
+    endpoint = "/api/plugins/kanban/boards"
+    response = client.post(endpoint, json={"slug": "one", "default_workdir": str(sibling)})
+    assert response.status_code == 403
+    resolver.assert_not_called()
+    assert not kb.board_exists("one")
+    # Listing a legacy selection must not run a Git probe in the other directory.
+    api = sys.modules["hermes_dashboard_plugin_kanban_attach_test"]
+    monkeypatch.setattr(api.kbw, "_git_toplevel", lambda *args: pytest.fail("unexpected git probe"))
+    assert api._default_workspace_kind({"default_workdir": str(sibling)}) == "scratch"
+
+
+def test_resolved_windows_ancestor_requires_identity(monkeypatch):
+    import os
+    from pathlib import PureWindowsPath
+    from hermes_cli.web_server_files import _path_is_under
+
+    root = PureWindowsPath("C:/Workspace")
+    sibling = PureWindowsPath("C:/workspace")
+    monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+    seen = []
+
+    def distinct(a, b):
+        seen.append((str(a), str(b)))
+        return False
+
+    monkeypatch.setattr(os.path, "samefile", distinct)
+    assert not _path_is_under(root, sibling)
+    assert not _path_is_under(root, sibling / "project" / "child")
+    assert seen == [(str(root), str(sibling))] * 2
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: True)
+    assert _path_is_under(root, sibling / "project")
+    assert not _path_is_under(root, PureWindowsPath("C:/Workspace-other/project"))
+
+    def unavailable(a, b):
+        raise PermissionError
+
+    monkeypatch.setattr(os.path, "samefile", unavailable)
+    assert not _path_is_under(root, sibling)

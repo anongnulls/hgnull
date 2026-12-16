@@ -1698,6 +1698,74 @@ def test_default_spawn_pins_repo_root_on_module_worker_pythonpath(tmp_path, monk
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.require_symlinks
+def test_saved_workspace_checks_both_configured_and_resolved_roots(tmp_path, monkeypatch):
+    from hermes_cli.managed_paths import check_saved_workspace
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    (root / "escape").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(alias))
+    for base in (alias, root.resolve()):
+        check_saved_workspace(base / "new")
+        with pytest.raises(ValueError, match="managed"):
+            check_saved_workspace(base / "escape")
+
+
+def test_changed_board_does_not_authorize_an_inherited_case_collision(
+    kanban_home, all_assignees_spawnable, tmp_path, monkeypatch,
+):
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir(exist_ok=True)
+    outside = sibling / "project"
+    unrelated = tmp_path / "cli-project"
+    spawned = []
+    monkeypatch.delenv("HGNULL_DASHBOARD_FILES_ROOT", raising=False)
+    kb.write_board_metadata(None, default_workdir=str(outside))
+    with kbc.connect() as conn:
+        old_id = kb.create_task(conn, title="inherited", workspace_kind="dir", assignee="alice")
+        assert kb.get_task(conn, old_id).workspace_path == str(outside)
+        kb.write_board_metadata(None, default_workdir=str(unrelated))
+        monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+        monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+        monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+        current = kb.create_task(conn, title="unrelated CLI default", workspace_kind="dir", assignee="bob")
+
+        def spawn(task, workspace, board=None):
+            spawned.append((task.id, workspace))
+            return 42
+
+        kbd.dispatch_once(conn, spawn_fn=spawn, failure_limit=1, reconcile_orphans=False)
+        assert spawned == [(current, str(unrelated))]
+        assert kb.get_task(conn, old_id).status == "blocked"
+        assert not outside.exists()
+
+
+def test_saved_case_collision_rejected_before_inheritance_or_git(kanban_home, tmp_path, monkeypatch):
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir(exist_ok=True)
+    kb.write_board_metadata(None, default_workdir=str(sibling))
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+    monkeypatch.setattr(kbw, "_git_toplevel", lambda *args: pytest.fail("unexpected git probe"))
+    monkeypatch.setattr(kbw, "_is_linked_worktree_checkout", lambda *args: pytest.fail("unexpected git probe"))
+    with kbc.connect() as conn:
+        for kind in ("dir", "worktree"):
+            with pytest.raises(ValueError, match="managed"):
+                kb.create_task(conn, title="blocked", workspace_kind=kind)
+    for saved in (None, str(sibling)):
+        task = types.SimpleNamespace(id="t_12345678", branch_name=None, workspace_path=saved)
+        with pytest.raises(ValueError, match="managed"):
+            kbw._resolve_worktree_workspace(task)
 
 
 # ---------------------------------------------------------------------------
