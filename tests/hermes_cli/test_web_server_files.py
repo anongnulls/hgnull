@@ -535,6 +535,8 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
     for path in ("file://other.invalid/media/clip.mp4", "//other.invalid/media/clip.mp4",
                  "//?/UNC/127.0.0.1/media/clip.mp4", "//./pipe/device.mp4",
                  "//127.0.0.1/C$/clip.mp4", "//127.0.0.1/media/../clip.mp4",
+                 "//127.0.0.1/C:/clip.mp4", "//127.0.0.1/media//clip.mp4",
+                 "//127.0.0.1/media/./clip.mp4", "//127.0.0.1/./media/clip.mp4",
                  "//127.0.0.1/media/clips/file:stream.mp4"):
         assert client.get("/api/files/stream", params={"path": path}).status_code == 400
     with pytest.raises(HTTPException) as exc:

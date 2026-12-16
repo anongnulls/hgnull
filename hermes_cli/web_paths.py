@@ -65,12 +65,18 @@ def local_path(
         prefix = "//127.0.0.1/"
         if not (media_only and os.name == "nt" and normalized.startswith(prefix)):
             raise HTTPException(400, "Invalid local path")
-        share, *components = normalized[len(prefix):].split("/")
-        if (not re.fullmatch(r"[\w-][\w .-]*", share) or share.endswith((" ", "."))
-                or not components or any(not part or part.endswith((" ", ".")) for part in components)):
+        # Parse the share as a relative component, not as the drive of
+        # a UNC path. Reject spellings that the path parser would collapse.
+        suffix = normalized[len(prefix):]
+        components = Path(suffix).parts
+        if (len(components) < 2 or "/".join(components) != suffix
+                or any(part.endswith((" ", ".")) for part in components)):
             raise HTTPException(400, "Invalid media share path")
-        parts = tuple(components)
-        result = Path(prefix + os.path.basename(share) + "/")
+        share = components[0]
+        if os.path.basename(share) != share or not re.fullmatch(r"[\w-][\w .-]*", share):
+            raise HTTPException(400, "Invalid media share name")
+        result = Path(prefix + share + "/")
+        parts = components[1:]
     elif text.startswith("~"):
         if parts[0] != "~":
             raise HTTPException(400, "Invalid local path component")
