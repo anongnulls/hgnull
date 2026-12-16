@@ -106,9 +106,9 @@ def test_generic_pick_after_a_coding_plan_outage_is_probed_again(zai_home, monke
     assert resolve_api_key_provider_credentials("zai")["base_url"] == "https://api.z.ai/api/coding/paas/v4"
 
 
-def _write_old_endpoint(home, *, url="https://api.z.ai/api/coding/paas/v4"):
+def _write_old_endpoint(home, *, endpoint_id="coding-global", url="https://api.z.ai/api/coding/paas/v4"):
     # Legacy 16-character SHA-256 prefix of the fixture string "synthetic-plan".
-    cached = {"base_url": url, "endpoint_id": "coding-global", "key_hash": "42fa695eb607508e"}
+    cached = {"base_url": url, "endpoint_id": endpoint_id, "key_hash": "42fa695eb607508e"}
     store = {"version": 1, "providers": {"zai": {"detected_endpoint": cached}}}
     path = home / "auth.json"
     path.write_text(json.dumps(store), encoding="utf-8")
@@ -121,10 +121,15 @@ def test_old_plan_endpoint_requires_fresh_proof_and_is_rebound(zai_home, monkeyp
     home, probed = zai_home
     path, cached = _write_old_endpoint(home)
     monkeypatch.setattr(zai, "_zai_unpersisted_endpoints", {})
+    with pytest.raises(zai.AuthError, match="GLM_BASE_URL"):
+        zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1])
+    assert not probed
+    zai.confirm_zai_endpoint("synthetic-plan", cached["base_url"])
     for _ in range(2):
         assert zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1]) == cached["base_url"]
     assert probed == [cached["base_url"] + "/chat/completions"]
     migrated = json.loads(path.read_text())["providers"]["zai"]["detected_endpoint"]
+    assert migrated["probe_order"] == "operator-confirmed"
     assert migrated["key_hash"] == persistent_digest("synthetic-plan", purpose="zai-endpoint")
     assert migrated["endpoint_id"] == cached["endpoint_id"] and migrated["base_url"] == cached["base_url"]
 
@@ -141,7 +146,7 @@ def test_old_plan_outage_never_charges_wallet_or_overwrites_binding(zai_home, mo
     monkeypatch.setattr(zai.httpx, "post", lambda url, **kw: probed.append(url) or _Resp(status))
     for _ in range(2):
         with pytest.raises(AuthError, match="GLM_BASE_URL") as exc:
-            zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1])
+            zai.confirm_zai_endpoint("synthetic-plan", cached["base_url"])
         assert exc.value.retryable == (status == 503)
     assert set(probed) == {cached["base_url"] + "/chat/completions"}
     assert path.read_bytes() == before
@@ -156,3 +161,93 @@ def test_unknown_legacy_endpoint_is_never_contacted(zai_home):
     with pytest.raises(AuthError, match="GLM_BASE_URL"):
         zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1])
     assert not probed
+
+
+def test_legacy_generic_record_cannot_bind_another_key(zai_home, monkeypatch):
+    from hermes_cli import auth, auth_zai_kimi as zai
+
+    home, probed = zai_home
+    path, _ = _write_old_endpoint(home, endpoint_id="global", url=zai.ZAI_ENDPOINTS[2][1])
+    before = path.read_bytes()
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-rotated")
+    with pytest.raises(zai.AuthError, match="hgnull model") as exc:
+        auth.resolve_api_key_provider_credentials("zai")
+    assert exc.value.code == "endpoint_confirmation_required"
+    monkeypatch.setenv("GLM_BASE_URL", zai.ZAI_ENDPOINTS[0][1])
+    assert auth.resolve_api_key_provider_credentials("zai")["base_url"] == zai.ZAI_ENDPOINTS[0][1]
+    assert not probed
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("selection", [None, 0, -1, 1, 3])
+def test_explicit_zai_picker_rebinds_only_after_positive_selection(zai_home, monkeypatch, selection):
+    from hermes_cli import auth_zai_kimi as zai, model_setup_flows as flows
+
+    home, probed = zai_home
+    path, _ = _write_old_endpoint(home, endpoint_id="global", url=zai.ZAI_ENDPOINTS[2][1])
+    before = path.read_bytes()
+    catalogs = []
+
+    def choose(choices, *, default, title):
+        assert default == 0 and choices[default].startswith("Cancel")
+        assert "Coding Plan" in choices[1]
+        return selection
+
+    monkeypatch.setattr(flows, "_ensure_flow_api_key", lambda *a: ("old", "synthetic-rotated", False))
+    monkeypatch.setattr(flows, "_env_base_url", lambda _: "")
+    monkeypatch.setattr("hermes_cli.config.load_config", dict)
+    monkeypatch.setattr("hermes_cli.config.save_env_value", lambda *a: pytest.fail("unbound override"))
+    monkeypatch.setattr("hermes_cli.main_provider_setup._prompt_provider_choice", choose)
+    monkeypatch.setattr(flows, "_api_key_provider_model_list", lambda *a: catalogs.append(a[-1]) or [])
+    monkeypatch.setattr(flows, "_pick_model_or_prompt", lambda *a, **kw: None)
+    monkeypatch.setattr(flows, "_finish_model", lambda *a, **kw: None)
+    flows._model_flow_api_key_provider({}, "zai")
+
+    if selection in (None, 0, -1):
+        assert not probed and not catalogs
+        assert path.read_bytes() == before
+    else:
+        expected = zai.ZAI_ENDPOINTS[selection - 1][1]
+        assert catalogs == [expected]
+        assert zai.detect_cached_zai_base_url("synthetic-rotated", "") == expected
+        assert probed == [expected + "/chat/completions"]
+        migrated = json.loads(path.read_text())["providers"]["zai"]["detected_endpoint"]
+        assert migrated["key_hash"] == persistent_digest("synthetic-rotated", purpose="zai-endpoint")
+
+
+def test_failed_confirmation_write_keeps_old_binding(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+
+    home, probed = zai_home
+    path, cached = _write_old_endpoint(home)
+    before = path.read_bytes()
+
+    def fail(_store):
+        raise OSError("private failure")
+
+    monkeypatch.setattr("hermes_cli.auth._save_auth_store", fail)
+    with pytest.raises(zai.AuthError, match="GLM_BASE_URL") as exc:
+        zai.confirm_zai_endpoint("synthetic-plan", cached["base_url"])
+    assert "private failure" not in str(exc.value)
+    assert exc.value.code == "endpoint_save_failed"
+    assert probed == [cached["base_url"] + "/chat/completions"]
+    assert path.read_bytes() == before
+
+
+def test_confirmation_preserves_concurrent_binding_change(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+
+    home, _ = zai_home
+    path, cached = _write_old_endpoint(home)
+    newer = dict(cached, key_hash=persistent_digest("other-plan", purpose="zai-endpoint"))
+    updated = json.dumps({"version": 1, "providers": {"zai": {"detected_endpoint": newer}}})
+
+    def race(*args, **kwargs):
+        path.write_text(updated, encoding="utf-8")
+        return _Resp(200)
+
+    monkeypatch.setattr(zai.httpx, "post", race)
+    with pytest.raises(zai.AuthError) as exc:
+        zai.confirm_zai_endpoint("synthetic-plan", cached["base_url"])
+    assert exc.value.code == "endpoint_changed"
+    assert path.read_text(encoding="utf-8") == updated

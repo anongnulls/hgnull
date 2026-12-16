@@ -197,10 +197,13 @@ def _minimax_oauth_login(*, region: str = "global", open_browser: bool = True, t
         code_data = _minimax_request_user_code(
             client, portal_base_url=portal_base_url, client_id=pconfig.client_id, code_challenge=challenge, state=state,
         )
-        _print_device_code_instructions(
+        delivered = _print_device_code_instructions(
             str(code_data["verification_uri"]), str(code_data["user_code"]),
             open_browser=open_browser and _can_open_graphical_browser(),
         )
+
+        if not delivered:
+            raise _minimax_err("Retry MiniMax sign-in in an interactive terminal.", "device_prompt_unavailable")
 
         interval_raw = code_data.get("interval")
         print("Waiting for approval...")

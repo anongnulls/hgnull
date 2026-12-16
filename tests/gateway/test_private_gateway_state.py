@@ -282,22 +282,67 @@ def test_runtime_metadata_uses_normalized_process_home(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX directory descriptors")
-def test_delivery_parent_swap_cannot_redirect_publish(tmp_path, monkeypatch):
+@pytest.mark.parametrize("route", ["full", "local", "capped", "chunked"])
+@pytest.mark.parametrize("replacement", ["link", "different_file"])
+def test_delivery_parent_swap_cannot_redirect_publish(tmp_path, monkeypatch, route, replacement):
+    from types import SimpleNamespace
     from gateway import delivery
 
     output = tmp_path / "cron" / "output"
     outside = tmp_path / "outside"
     outside.mkdir()
     original_replace = os.replace
+    visible_parent = output / "job" if route == "local" else output
 
     def swap_then_publish(source, target, **kwargs):
         output.rename(tmp_path / "original")
-        output.symlink_to(outside, target_is_directory=True)
+        if replacement == "link":
+            output.symlink_to(outside, target_is_directory=True)
+        else:
+            visible_parent.mkdir(parents=True)
+            (visible_parent / target).write_text("different")
         return original_replace(source, target, **kwargs)
 
     monkeypatch.setattr(delivery, "get_hermes_home", lambda: tmp_path)
     router = delivery.DeliveryRouter(delivery.GatewayConfig())
     monkeypatch.setattr(os, "replace", swap_then_publish)
-    saved = router._save_full_output("sample", "job")
+    content = "sample" * 1000
+    if route == "chunked":
+        adapter = SimpleNamespace(splits_long_messages=True)
+        assert router._cap_oversized_output(adapter, content, "job") == content
+    else:
+        with pytest.raises(OSError, match="destination changed"):
+            if route == "local":
+                router._deliver_local(content, "job", None, None)
+            elif route == "capped":
+                router._cap_oversized_output(SimpleNamespace(), content, "job")
+            else:
+                router._save_full_output(content, "job")
     assert not list(outside.iterdir())
-    assert (tmp_path / "original" / saved.name).read_text() == "sample"
+    saved, = (tmp_path / "original").rglob("*.md" if route == "local" else "*.txt")
+    assert content in saved.read_text()
+    if replacement == "different_file":
+        assert (visible_parent / saved.name).read_text() == "different"
+
+
+def test_capped_delivery_still_retries_transient_write_failure(tmp_path, monkeypatch):
+    from gateway import delivery
+
+    monkeypatch.setattr(delivery, "get_hermes_home", lambda: tmp_path)
+    router = delivery.DeliveryRouter(delivery.GatewayConfig())
+    save = router._save_full_output
+    attempts = []
+
+    def fail_once(content, job):
+        attempts.append(job)
+        if len(attempts) == 1:
+            raise OSError("transient failure")
+        return save(content, job)
+
+    monkeypatch.setattr(router, "_save_full_output", fail_once)
+    content = "sample" * 1000
+    capped = router._cap_oversized_output(object(), content, "job")
+    saved, = (tmp_path / "cron" / "output").glob("job_*.txt")
+    assert str(saved) in capped
+    assert saved.read_text() == content
+    assert attempts == ["job", "job"]

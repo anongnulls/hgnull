@@ -11,15 +11,32 @@ from hermes_constants import get_hermes_home
 
 def private_log_opener(path: str, flags: int) -> int:
     """Create logs owner-only and tighten existing regular files before writing."""
-    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
-        raise OSError("Cannot securely open profile logs on this platform")
+    if flags & os.O_TRUNC or not flags & os.O_APPEND:
+        raise OSError("Expected an append-only profile log")
+    return _open_log(path, flags, append=True)
+
+
+def private_log_reader(path: str, flags: int) -> int:
+    """Apply the same containment checks to owner and history reads."""
+    if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+        raise OSError("Expected a read-only profile log")
+    return _open_log(path, flags, append=False)
+
+
+def _open_log(path: str, flags: int, *, append: bool) -> int:
     home = get_hermes_home()
     try:
         relative = Path(path).relative_to(home)
     except ValueError as exc:
         raise OSError("Log is outside the active profile") from exc
-    if not relative.parts or ".." in relative.parts or flags & os.O_TRUNC or not flags & os.O_APPEND:
-        raise OSError("Expected an append-only profile log")
+    if not relative.parts or ".." in relative.parts:
+        raise OSError("Expected a path below the active profile")
+    if os.name == "nt":
+        from .windows_storage import open_log
+
+        return open_log(home.resolve(strict=True), relative, flags, append=append)
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        raise OSError("Cannot securely open profile logs on this platform")
 
     # Only the configured home can be an alias. Pin each directory below it
     # before opening the next component, including the final log file.
@@ -39,7 +56,7 @@ def private_log_opener(path: str, flags: int) -> int:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise OSError("Expected a private regular log file")
-        if hasattr(os, "fchmod") and stat.S_IMODE(info.st_mode) != 0o600:
+        if append and hasattr(os, "fchmod") and stat.S_IMODE(info.st_mode) != 0o600:
             os.fchmod(fd, 0o600)
         return fd
     except BaseException:

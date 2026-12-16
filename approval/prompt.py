@@ -99,6 +99,49 @@ def _open_approval_terminal():
     return terminal
 
 
+_TERMINAL_READ_LOCK = threading.Lock()
+
+
+def _read_terminal_choice(stream, deadline: float) -> str | None:
+    """Read through the text wrapper without blocking on a partial line."""
+    import select
+
+    fd = stream.fileno()
+    blocking = os.get_blocking(fd)
+    os.set_blocking(fd, False)
+    try:
+        # The wrapper may already hold a decoded answer with no bytes left
+        # on the descriptor. Probe it before waiting for more input.
+        answer = ""
+        ready = bool(select.select([fd], [], [], 0)[0])
+        while time.monotonic() < deadline:
+            try:
+                chunk = stream.readline(256)
+            except BlockingIOError:
+                chunk = ""
+                ready = False
+            if chunk:
+                # A canonical terminal can deliver a fragment on Ctrl-D.
+                # Drain oversized lines but never accept a truncated choice.
+                if len(answer) <= 256:
+                    answer += chunk
+                if chunk.endswith("\n"):
+                    if time.monotonic() >= deadline:
+                        return None
+                    return answer.strip().lower() if len(answer) <= 256 else ""
+                ready = False
+                continue
+            if ready:  # Readable but empty: end of input.
+                return ""
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                return None
+            ready = True
+        return None
+    finally:
+        os.set_blocking(fd, blocking)
+
+
 def _read_choice(timeout_seconds: int) -> str | None:
     """Read only the answer. An expired reader must never display a question."""
     deadline = time.monotonic() + timeout_seconds
@@ -106,18 +149,15 @@ def _read_choice(timeout_seconds: int) -> str | None:
         return None
 
     if os.name == "posix" and sys.stdin is not None and sys.stdin.isatty():
-        # A canonical terminal becomes readable when the operator submits a
-        # line. Wait here instead of leaving input() holding the terminal
-        # lock after timeout and consuming the next request's answer.
-        import select
-
+        # Serialize temporary changes to the descriptor's blocking mode.
+        if not _TERMINAL_READ_LOCK.acquire(timeout=max(0, deadline - time.monotonic())):
+            return None
         try:
-            if not select.select([sys.stdin], [], [], timeout_seconds)[0]:
-                return None
-            answer = sys.stdin.readline()
+            return _read_terminal_choice(sys.stdin, deadline)
         except (EOFError, OSError, ValueError):
             return ""
-        return answer.strip().lower() if time.monotonic() < deadline else None
+        finally:
+            _TERMINAL_READ_LOCK.release()
 
     # Streams without terminal readiness support still need bounded waiting.
     # The worker owns no panel text and its result is private to this request.

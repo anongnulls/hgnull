@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import sys
 from collections.abc import Callable
 from enum import Enum
@@ -64,6 +65,8 @@ class _PromptLabel(str, Enum):
         if isinstance(description, cls):
             return description
         lowered = description.lower()
+        if "enter to keep current value" in lowered:
+            return cls.KEEP
         if "authorization code" in lowered:
             return cls.CODE
         if "password" in lowered:
@@ -77,6 +80,14 @@ class _PromptLabel(str, Enum):
         if "enter keeps" in lowered:
             return cls.KEEP
         return cls.SKIP if "skip" in lowered else cls.DEFAULT
+
+
+def credential_role(name: str) -> str | None:
+    """Allow a bounded environment identifier, never a free-form skill description."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", name):
+        return None
+    from hermes_cli.output_privacy import display_text
+    return name if display_text(name) == name else None
 
 
 def _mask_character(mask: str) -> str:

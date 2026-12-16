@@ -1238,6 +1238,32 @@ def _is_sensitive_url_param(name: str) -> bool:
             or _is_python_repr_secret_key(_JSON_VALUE_SUFFIX_RE.sub("", decoded)))
 
 
+_PRIVATE_HTTPS_LINK = re.compile(r"""((?:^|[\s(<\[])https://[^\s<>"']+)""", re.IGNORECASE)
+_SIGV4_SCOPE = re.compile(
+    r"(?:^|&)X-Amz-Credential=(AKIA[A-Z0-9]{16})(?:%2[Ff]|/)\d{8}"
+    r"(?:%2[Ff]|/)[a-z0-9-]+(?:%2[Ff]|/)[a-z0-9-]+(?:%2[Ff]|/)aws4_request(?=&|$)"
+)
+
+
+def _private_signing_ids(text: str) -> list[tuple[int, int]]:
+    """Only exempt the signing ID at its own position in a scoped HTTPS SigV4 query."""
+    spans = []
+    for link in _PRIVATE_HTTPS_LINK.finditer(text):
+        target = link.group().split("#", 1)[0].rstrip(").,]")
+        base, sep, query = target.partition("?")
+        if not sep or "@" in base:
+            continue
+        if not re.search(r"(?:^|&)X-Amz-Algorithm=AWS4-HMAC-SHA256(?:&|$)", query):
+            continue
+        if not re.search(r"(?:^|&)X-Amz-Signature=[a-fA-F0-9]{64}(?:&|$)", query):
+            continue
+        scope = _SIGV4_SCOPE.search(query)
+        if scope:
+            offset = link.start() + len(base) + 1
+            spans.append((offset + scope.start(1), offset + scope.end(1)))
+    return spans
+
+
 _PRIVATE_LINK_PARAMS = frozenset({
     "token", "code", "signature", "sig", "x-amz-signature", "x-amz-credential",
     "x-amz-security-token", "x-goog-signature", "x-goog-credential",
@@ -1507,7 +1533,8 @@ def _redact_phone(m):
 
 def redact_sensitive_text(text: str, *, force: bool = False, code_file: bool = False,
                           file_read: bool = False, secret_file: bool = False,
-                          redact_url_credentials: bool = False, keep_phone_numbers: bool = False) -> str:
+                          redact_url_credentials: bool = False, keep_phone_numbers: bool = False,
+                          _private_terminal: bool = False) -> str:
     """Apply all redaction patterns to a block of text.
 
     Safe on any string. Enabled by default (``security.redact_secrets: false``
@@ -1556,12 +1583,13 @@ def redact_sensitive_text(text: str, *, force: bool = False, code_file: bool = F
         return text
     return redact_credential_shapes(text, force=force, code_file=code_file, file_read=file_read,
                                     secret_file=secret_file, redact_url_credentials=redact_url_credentials,
-                                    keep_phone_numbers=keep_phone_numbers)
+                                    keep_phone_numbers=keep_phone_numbers, _private_terminal=_private_terminal)
 
 
 def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool = False,
                              file_read: bool = False, secret_file: bool = False,
-                             redact_url_credentials: bool = False, keep_phone_numbers: bool = False) -> str:
+                             redact_url_credentials: bool = False, keep_phone_numbers: bool = False,
+                             _private_terminal: bool = False) -> str:
     """The pattern passes of ``redact_sensitive_text`` alone: no registered exact values, no preference
     gate. A classifier (does this value have a credential shape?) must not read a registry, or another
     profile's values would decide what this one treats as secret."""
@@ -1579,8 +1607,14 @@ def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool 
         # across them — a secret smuggled as ``sk-abc\\x1bdef…`` leaks verbatim (issue #77484). Mask such
         # runs by first matching on a control-stripped copy, then re-masking the corresponding span in the
         # original (the stripped copy and the original are aligned 1:1 for non-control chars).
-        text = mask_control_split_tokens(text, _prefix_sub, _PREFIX_RE, _PREFIX_SUB_RE, _is_glued_identifier)
-        text = mask_prefix_matches(text, _prefix_sub, _PREFIX_SUB_RE, _is_glued_identifier)
+        def scrub_prefixes(segment: str) -> str:
+            segment = mask_control_split_tokens(segment, _prefix_sub, _PREFIX_RE, _PREFIX_SUB_RE, _is_glued_identifier)
+            return mask_prefix_matches(segment, _prefix_sub, _PREFIX_SUB_RE, _is_glued_identifier)
+
+        # Exact-value scrubbing has already run. Exempt only the signing ID
+        # from both prefix passes, including the one triggered by newlines.
+        text = (outside_spans(text, _private_signing_ids(text), scrub_prefixes)
+                if _private_terminal else scrub_prefixes(text))
 
     if "." in text:
         _mask = _mask_token_nonreusable if file_read else _mask_token
@@ -1816,10 +1850,14 @@ def redact_for_egress(text: str, *, urls: bool = False, keep_phone_numbers: bool
     ``urls=True`` also masks credential-named query params and URL userinfo — for archival sinks
     (memory providers, telemetry) where no one follows the URL. Chat delivery leaves it off so a magic
     link or OAuth URL the agent hands the user still works."""
+    return _scrub_egress(text, urls=urls, keep_phone_numbers=keep_phone_numbers)
+
+
+def _scrub_egress(text: str, *, urls: bool, keep_phone_numbers: bool = False, private_terminal: bool = False) -> str:
     text = str(text or "")
     try:
         text = redact_sensitive_text(text, force=True, redact_url_credentials=urls,
-                                     keep_phone_numbers=keep_phone_numbers)
+                                     keep_phone_numbers=keep_phone_numbers, _private_terminal=private_terminal)
     except Exception:
         return REDACTION_UNAVAILABLE
     if "earer" in text.lower():  # IGNORECASE regex; the gate must fold case too (#108807)
@@ -1829,9 +1867,9 @@ def redact_for_egress(text: str, *, urls: bool = False, keep_phone_numbers: bool
 
 def redact_for_private_terminal(text: str) -> str:
     """Preserve signed HTTPS links on opt-in, still masking URL passwords and API keys."""
-    clean = redact_for_egress(text)
+    clean = _scrub_egress(text, urls=False, private_terminal=True)
     # Only the captured HTTPS URLs (odd indexes) can contain navigable link parameters.
-    parts = re.split(r"""((?:^|[\s(<\[])https://[^\s<>"']+)""", clean, flags=re.IGNORECASE)
+    parts = _PRIVATE_HTTPS_LINK.split(clean)
     return "".join(_redact_strict_url_credentials(part, private_link=bool(i % 2))
                    for i, part in enumerate(parts))
 

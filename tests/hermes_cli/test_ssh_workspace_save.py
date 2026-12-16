@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from hermes_cli import ssh_workspace_fs
 from hermes_cli.ssh_workspace_fs import SshWorkspaceFs, SshWorkspaceFsError
 
 
@@ -70,6 +71,71 @@ def test_save_preserves_only_ordinary_permissions(workspace, mode):
     fs.write_text(path.name, "after", max_bytes=10)
     assert path.read_text() == "after"
     assert stat.S_IMODE(path.stat().st_mode) == mode & 0o777
+
+
+def test_save_preserves_supplementary_group(workspace):
+    fs, work = workspace
+    path = work / "existing.txt"
+    path.write_text("before")
+    groups = set(os.getgroups()) - {path.stat().st_gid}
+    if not groups:
+        pytest.skip("requires a supplementary group")
+    group = groups.pop()
+    os.chown(path, -1, group)
+    path.chmod(0o640)
+    fs.write_text(path.name, "after", max_bytes=10)
+    assert path.read_text() == "after"
+    assert path.stat().st_gid == group
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+@pytest.mark.parametrize("outcome", ["success", "denied", "ignored"])
+def test_save_requires_correct_group_before_granting_access(workspace, monkeypatch, outcome):
+    fs, work = workspace
+    path = work / "existing.txt"
+    path.write_text("before")
+    path.chmod(0o640)
+    original = path.stat()
+    # Simulate another staging group even on single-group test hosts. Inspect
+    # the real descriptor mode at the moment ownership is requested.
+    setup = r"""
+import errno, os, stat
+real_fstat = os.fstat
+def staging_stat(fd):
+    info = real_fstat(fd)
+    if stat.S_ISREG(info.st_mode):
+        fields = list(info)
+        fields[stat.ST_GID] += 1
+        return os.stat_result(fields)
+    return info
+def change_group(fd, uid, gid):
+    info = real_fstat(fd)
+    assert uid == -1 and gid == info.st_gid
+    assert stat.S_IMODE(info.st_mode) == 0o600
+    if outcome == "denied":
+        raise PermissionError(errno.EPERM, "permission denied")
+    if outcome == "success":
+        os.fstat = real_fstat
+os.fstat = staging_stat
+os.fchown = change_group
+"""
+    monkeypatch.setattr(
+        ssh_workspace_fs,
+        "_SSH_WRITE_SCRIPT",
+        f"outcome = {outcome!r}\n" + setup + ssh_workspace_fs._SSH_WRITE_SCRIPT
+        + "\nassert os.fstat is real_fstat\n",
+    )
+    if outcome == "success":
+        fs.write_text(path.name, "after", max_bytes=10)
+        assert path.read_text() == "after"
+    else:
+        with pytest.raises(SshWorkspaceFsError, match="EACCES"):
+            fs.write_text(path.name, "after", max_bytes=10)
+        assert path.read_text() == "before"
+        assert os.path.samestat(original, path.stat())
+    assert path.stat().st_gid == original.st_gid
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert os.listdir(work) == [path.name]
 
 
 def test_save_and_rename(workspace):

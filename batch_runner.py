@@ -307,24 +307,73 @@ def _process_single_prompt(
         return _failure_result(prompt_index, batch_num, str(e))
 
 
-def _prompt_fingerprint(prompt: str) -> str:
-    """Identify distinct prompts that display the same redaction across worker restarts."""
-    from agent.fingerprints import persistent_digest
+def _dataset_stamp(file) -> list[int]:
+    """Bind indices to the open dataset without storing a verifier for its contents."""
+    info = os.fstat(file.fileno())
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
-    return persistent_digest(prompt, purpose="batch-resume-v1")
+
+def _resume_path(path: Path) -> Path:
+    return path.with_name(f".{path.name}.resume")
 
 
-def _append_jsonl(path: Path, row: dict[str, Any], *, original_prompt: str) -> None:
-    """Append one JSON row and fsync so a crash never loses an acknowledged prompt."""
-    # Discarded prompts and metadata need the same protection as conversations.
+def _resume_records(path: Path) -> dict[int, dict]:
+    """Read only our private journal. Torn or missing evidence requires a retry."""
+    records = {}
+    try:
+        with open_private_text(_resume_path(path), "r") as journal:
+            for line in journal.buffer:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and type(record.get("offset")) is int:
+                    records[record["offset"]] = record
+    except (OSError, ValueError):
+        return {}
+    return records
+
+
+def _next_row_offset(stream) -> int:
+    """Keep the next row separate from a torn write or a legacy unterminated line."""
+    if os.fstat(stream.fileno()).st_size:
+        stream.buffer.seek(-1, os.SEEK_END)
+        if stream.buffer.read(1) != b"\n":
+            stream.write("\n")
+            stream.flush()
+    return os.fstat(stream.fileno()).st_size
+
+
+def _append_jsonl(path: Path, row: dict[str, Any], *, original_prompt: str, dataset_stamp=None) -> None:
+    """Commit a redacted row before acknowledging it, with one writer per batch."""
     safe_row = redact_trajectory_value(row)
-    if original_prompt and redact_trajectory_value(original_prompt) != original_prompt:
-        # Keep resume metadata local to the batch file. Never hash the masked copy.
-        safe_row["prompt_fingerprint"] = _prompt_fingerprint(original_prompt)
-    with open_private_text(path) as f:
-        f.write(json.dumps(safe_row, ensure_ascii=False) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+    with open_private_text(path, "a+") as f:
+        offset = _next_row_offset(f)
+        if original_prompt and redact_trajectory_value(original_prompt) != original_prompt:
+            # Even old mergers can copy the row verbatim. Keep only a schema flag
+            # here, so a missing journal can never pass as an old completion.
+            safe_row["prompt_redacted"] = True
+            record = {"offset": offset, "index": row["prompt_index"], "dataset": dataset_stamp}
+            if dataset_stamp is None:
+                # A caller with only in-memory inputs can resume in this process only.
+                from agent.fingerprints import cache_digest
+                record["local"] = cache_digest("batch", path.name, str(offset), original_prompt).hex()
+            # Persist the evidence first. An orphan record cannot complete work
+            # without a row, and a retry at the same offset replaces the record.
+            with open_private_text(_resume_path(path), "a+") as journal:
+                _next_row_offset(journal)
+                journal.write(json.dumps(record) + "\n")
+                journal.flush()
+                os.fsync(journal.fileno())
+        try:
+            f.write(json.dumps(safe_row, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        except OSError:
+            # A sync failure can leave a complete but unacknowledged line visible.
+            with contextlib.suppress(OSError):
+                f.truncate(offset)
+            raise
 
 
 def _process_batch_worker(args: tuple) -> dict[str, Any]:
@@ -365,7 +414,7 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
                     "prompt_index": prompt_index,
                     "discarded": "no_reasoning",
                     "prompt": original_prompt,
-                }, original_prompt=original_prompt)
+                }, original_prompt=original_prompt, dataset_stamp=config.get("dataset_stamp"))
                 continue
 
             # Normalize for a consistent schema across all entries.
@@ -384,7 +433,7 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
                 "toolsets_used": result["toolsets_used"],
                 "tool_stats": _normalize_tool_stats(raw_tool_stats),  # {tool: {count, success, failure}}
                 "tool_error_counts": _normalize_tool_error_counts(raw_error_counts)  # {tool: failure_count}
-            }, original_prompt=original_prompt)
+            }, original_prompt=original_prompt, dataset_stamp=config.get("dataset_stamp"))
         _merge_tool_stats(batch_tool_stats, result.get("tool_stats", {}))
         _merge_reasoning_stats(batch_reasoning_stats, result.get("reasoning_stats", {}))
 
@@ -427,6 +476,40 @@ def _entry_prompt_text(entry: dict) -> str:
                 if text:
                     return text
     return ""
+
+
+def _valid_completion(entry: Any) -> bool:
+    if not isinstance(entry, dict) or entry.get("failed"):
+        return False
+    tools = entry.get("tool_stats", {})
+    return isinstance(tools, dict) and all(name in ALL_POSSIBLE_TOOLS for name in tools)
+
+
+def _redacted_replays(paths: list[Path]) -> dict[tuple[int, str], tuple[int, Path, int]]:
+    """Locate successful replacements by original index and displayed prompt.
+
+    Batch numbers can change across resumes. A later successful retry, even
+    a discard, supersedes the older row. Unindexed rows cannot safely be paired.
+    """
+    latest = {}
+    for path in paths:
+        with path.open("rb") as source:
+            modified = os.fstat(source.fileno()).st_mtime_ns
+            for number, line in enumerate(source):
+                if b'"prompt_redacted"' not in line and b'"prompt_fingerprint"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not _valid_completion(row) or not (row.get("prompt_redacted") or row.get("prompt_fingerprint")):
+                    continue
+                index, text = row.get("prompt_index"), _entry_prompt_text(row)
+                if type(index) is int and text:
+                    key = (index, text)
+                    current = (modified, path, number)
+                    latest[key] = max(current, latest.get(key, current))
+    return latest
 
 
 def _banner(title: str) -> None:
@@ -511,6 +594,7 @@ class BatchRunner:
             raise FileNotFoundError(f"Dataset file not found: {self.dataset_file}")
         dataset = []
         with open(self.dataset_file, 'r', encoding='utf-8') as f:
+            self._dataset_stamp = _dataset_stamp(f)
             for line_num, line in enumerate(f, 1):
                 line = line.strip()
                 if not line:
@@ -525,6 +609,8 @@ class BatchRunner:
                     print(f"⚠️  Warning: Line {line_num} missing 'prompt' field, skipping")
                     continue
                 dataset.append(entry)
+            if self._dataset_stamp != _dataset_stamp(f):
+                raise ValueError("Dataset changed during loading. Retry with a stable input file.")
 
         if not dataset:
             raise ValueError(f"No valid entries found in dataset file: {self.dataset_file}")
@@ -561,36 +647,68 @@ class BatchRunner:
             atomic_json_write(self.checkpoint_file, checkpoint_data)
 
     def _scan_completed_prompts_by_content(self) -> set:
-        """Original texts or tagged fingerprints of completed prompts from every ``batch_*.jsonl``.
-
-        Matching on content rather than index lets resume recover even when indices
-        don't line up. Failed entries are skipped (retried); discard tombstones count
-        as completed (#93527) — re-running would just re-discard.
-        """
+        """Match public text directly, but resolve masked items to their original inputs first."""
         completed_prompts = set()
         batch_files = sorted(self.output_dir.glob("batch_*.jsonl"))
-
         if not batch_files:
             return completed_prompts
         print(f"📂 Scanning {len(batch_files)} batch files for completed prompts...")
+        stamp = getattr(self, "_dataset_stamp", None)
+        prompts = [_entry_prompt_text(item) for item in getattr(self, "dataset", ())]
+        candidates = {}
+        for index, text in enumerate(prompts):
+            candidates.setdefault(redact_trajectory_value(text), []).append(index)
 
         for batch_file in batch_files:
+            records = _resume_records(batch_file)
             try:
-                with open(batch_file, 'r', encoding='utf-8') as f:
-                    for line in f:
+                with open(batch_file, "rb") as f:
+                    modified = os.fstat(f.fileno()).st_mtime_ns
+                    while True:
+                        offset = f.tell()
+                        line = f.readline()
+                        if not line:
+                            break
                         try:
-                            entry = json.loads(line.strip())
-                            if not isinstance(entry, dict) or entry.get("failed", False):
-                                continue
-                            fingerprint = entry.get("prompt_fingerprint")
-                            if isinstance(fingerprint, str) and fingerprint:
-                                completed_prompts.add(("fingerprint", fingerprint))
-                            elif prompt_text := _entry_prompt_text(entry):
-                                completed_prompts.add(prompt_text)
-                        except json.JSONDecodeError:
+                            entry = json.loads(line)
+                        except ValueError:
                             continue
-            except Exception as e:
-                print(f"  ⚠️  Warning: Error reading {batch_file.name}: {e}")
+                        if not _valid_completion(entry):
+                            continue
+                        text = _entry_prompt_text(entry)
+                        if not text:
+                            continue
+                        index = entry.get("prompt_index")
+                        matches = candidates.get(text, [])
+                        if "prompt_redacted" in entry:
+                            record = records.get(offset, {})
+                            if (type(index) is not int or index < 0 or index >= len(prompts)
+                                    or record.get("index") != index or redact_trajectory_value(prompts[index]) != text):
+                                continue
+                            if stamp is None:
+                                from agent.fingerprints import cache_digest
+                                local = cache_digest("batch", batch_file.name, str(offset), prompts[index]).hex()
+                                if record.get("local") != local:
+                                    continue
+                            elif record.get("dataset") != stamp:
+                                continue
+                            completed_prompts.add(prompts[index])
+                        elif "prompt_fingerprint" in entry:
+                            # Read transitional records without creating new offline verifiers.
+                            from agent.fingerprints import persistent_digest
+                            for i in matches:
+                                if persistent_digest(prompts[i], purpose="batch-resume-v1") == entry["prompt_fingerprint"]:
+                                    completed_prompts.add(prompts[i])
+                        elif any(prompts[i] != text for i in matches):
+                            # Old rows have no proof. Only accept a unique indexed
+                            # match on an input that predates the batch.
+                            if (type(index) is int and matches == [index]
+                                    and (stamp is None or max(stamp[-2:]) <= modified)):
+                                completed_prompts.add(prompts[index])
+                        else:
+                            completed_prompts.add(text)
+            except OSError:
+                print(f"  ⚠️  Warning: Error reading {batch_file.name}")
 
         return completed_prompts
 
@@ -599,15 +717,8 @@ class BatchRunner:
         filtered_dataset = []
         skipped_indices = []
 
-        fingerprints = {item[1] for item in completed_prompts if isinstance(item, tuple)}
         for idx, entry in enumerate(self.dataset):
-            prompt_text = _entry_prompt_text(entry)
-            # Older files only have text. A masked legacy row cannot prove that
-            # a different original prompt was completed, so retry on ambiguity.
-            if prompt_text in completed_prompts or (
-                fingerprints and prompt_text != redact_trajectory_value(prompt_text)
-                and _prompt_fingerprint(prompt_text) in fingerprints
-            ):
+            if _entry_prompt_text(entry) in completed_prompts:
                 skipped_indices.append(idx)
             else:
                 filtered_dataset.append((idx, entry))
@@ -618,6 +729,8 @@ class BatchRunner:
         """Rebuild ``self.batches`` from unprocessed prompts. False when nothing is left to run."""
         completed_prompt_texts = self._scan_completed_prompts_by_content()
         if not completed_prompt_texts:
+            self._resumed_indices = set()
+            self.batches = self._create_batches()
             return True
         print(f"   Found {len(completed_prompt_texts)} already-completed prompts by content matching")
         filtered_entries, skipped_indices = self._filter_dataset_by_completed(completed_prompt_texts)
@@ -656,6 +769,7 @@ class BatchRunner:
             worker_api_key = self.api_key
         config = {key: getattr(self, key) for key in _AGENT_PASSTHROUGH}
         config["api_key"] = worker_api_key
+        config["dataset_stamp"] = getattr(self, "_dataset_stamp", None)
         for key in ("distribution", "model", "max_iterations", "verbose", "log_prefix_chars"):
             config[key] = getattr(self, key)
         return config
@@ -738,15 +852,18 @@ class BatchRunner:
         batch_files_found = 0
         all_batch_files = sorted(self.output_dir.glob("batch_*.jsonl"))
 
-        with open(combined_file, 'w', encoding='utf-8') as outfile:
+        replacements = _redacted_replays(all_batch_files)
+        superseded = 0
+        with open_private_text(combined_file, "w") as outfile:
             for batch_file in all_batch_files:
                 batch_files_found += 1
                 batch_num = batch_file.stem.split("_")[1]  # Extract batch number for logging
 
-                with open(batch_file, 'r', encoding='utf-8') as infile:
-                    for line in infile:
+                with open(batch_file, "rb") as infile:
+                    for number, raw in enumerate(infile):
                         total_entries += 1
                         try:
+                            line = raw.decode("utf-8").rstrip("\r\n") + "\n"
                             data = json.loads(line)
 
                             if not isinstance(data, dict):
@@ -756,6 +873,9 @@ class BatchRunner:
                                 tombstone_entries += 1
                                 continue
                             tool_stats = data.get('tool_stats', {})
+                            if not isinstance(tool_stats, dict) or data.get("failed"):
+                                filtered_entries += 1
+                                continue
                             invalid_tools = [k for k in tool_stats if k not in ALL_POSSIBLE_TOOLS]
 
                             if invalid_tools:
@@ -763,17 +883,24 @@ class BatchRunner:
                                 invalid_preview = invalid_tools[0][:50] + "..." if len(invalid_tools[0]) > 50 else invalid_tools[0]
                                 print(f"   ⚠️  Filtering corrupted entry (batch {batch_num}): invalid tool '{invalid_preview}'")
                                 continue
-                            if "prompt_fingerprint" in data:
-                                del data["prompt_fingerprint"]
+                            index = data.get("prompt_index")
+                            if replacements and type(index) is int:
+                                replacement = replacements.get((index, _entry_prompt_text(data)))
+                                if replacement and replacement[1:] != (batch_file, number):
+                                    superseded += 1
+                                    continue
+                            if "prompt_fingerprint" in data or "prompt_redacted" in data:
+                                data.pop("prompt_fingerprint", None)
+                                data.pop("prompt_redacted", None)
                                 line = json.dumps(data, ensure_ascii=False) + "\n"
                             outfile.write(line)
-                        except json.JSONDecodeError:
+                        except (json.JSONDecodeError, UnicodeDecodeError):
                             filtered_entries += 1
                             print(f"   ⚠️  Filtering invalid JSON entry (batch {batch_num})")
 
         if filtered_entries > 0:
             print(f"⚠️  Filtered {filtered_entries} corrupted entries out of {total_entries} total")
-        kept = total_entries - filtered_entries - tombstone_entries
+        kept = total_entries - filtered_entries - tombstone_entries - superseded
         print(f"✅ Combined {batch_files_found} batch files into trajectories.jsonl ({kept} entries)")
         return kept, batch_files_found
 
@@ -822,6 +949,7 @@ class BatchRunner:
         _banner("🚀 Starting Batch Processing")
 
         if resume and not self._apply_resume():
+            self._combine_batch_files()
             return
 
         # Load existing checkpoint (so resume doesn't clobber prior progress)
@@ -926,7 +1054,18 @@ def main(
         base_url (str): Base URL for model API
         max_turns (int): Maximum number of tool calling iterations per prompt (default: 10)
         num_workers (int): Number of parallel worker processes (default: 4)
-        resume (bool): Resume from checkpoint if run was interrupted (default: False)
+        resume (bool): Resume interrupted work with the same unchanged input file (default: False).
+            Keep the hidden .batch_*.resume files with the private run directory.
+            Use a new run name after changing the input or switching versions.
+            Before upgrading, stop all workers and back up the directory privately.
+            To downgrade, restore the pre-upgrade backup or start a fresh run.
+            Older mergers can copy private fields from transitional batch files.
+            Share only trajectories.jsonl regenerated by the current version.
+            A legacy masked row has no exact identity. Resume assumes unchanged
+            input and skips it only at a unique matching index on an older input.
+            Missing evidence or collisions may repeat provider calls. Successful
+            retries replace matching indexed rows in the merged output. Rows
+            without an index cannot be reconciled safely.
         verbose (bool): Enable verbose logging (default: False)
         list_distributions (bool): List available toolset distributions and exit
         ephemeral_system_prompt (str): System prompt used during agent execution but NOT saved to trajectories (optional)

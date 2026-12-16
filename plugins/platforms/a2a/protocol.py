@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from gateway.platforms._shared import coerce_port as _coerce_int
 from hermes_constants import get_hermes_home, mkdir_under_hermes_home
-from plugins.platforms.a2a.storage import archive_text, private_log_opener
+from plugins.platforms.a2a.storage import archive_text, private_log_opener, private_log_reader
 
 PROTOCOL_VERSION = "1.0"
 
@@ -515,7 +515,7 @@ def context_owner(context_id: str) -> Optional[str]:
     context's first line): bytes after it that do not decode do not matter, bytes before it that
     do not decode leave the owner unknown and raise."""
     try:
-        fh = _conv_path(context_id).open("rb")
+        fh = open(_conv_path(context_id), "rb", opener=private_log_reader)
     except FileNotFoundError:
         return None
     with fh:
@@ -550,7 +550,8 @@ def logged_input(context_id: str, input_id: str) -> bool:
 def _log_entries(context_id: str) -> list[dict]:
     """Every entry of the context's log ([] when absent); raises when an existing log cannot be read."""
     try:
-        lines = _conv_path(context_id).read_text(encoding="utf-8-sig").splitlines()
+        with open(_conv_path(context_id), encoding="utf-8-sig", opener=private_log_reader) as fh:
+            lines = fh.read().splitlines()
     except FileNotFoundError:
         return []
     out: list[dict] = []

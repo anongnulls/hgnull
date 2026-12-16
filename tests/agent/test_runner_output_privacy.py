@@ -54,3 +54,43 @@ def test_picker_does_not_run_password_kdf(monkeypatch):
     assert _identity_id_for("demo", rows[0]) == ids[0]
     assert all(value.startswith("fp:") and len(value) == 35 for value in ids)
     assert _identity_id_for("demo", SimpleNamespace(runtime_api_key="", id="empty")) == "entry:empty"
+
+
+def _signed_download():
+    key_id = "AKIA" + "EXAMPLE0" * 2
+    url = (
+        "https://bucket.s3.example.test/download?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        f"&X-Amz-Credential={key_id}%2F20240102%2Fus-west-2%2Fs3%2Faws4_request"
+        "&X-Amz-Date=20240102T000000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host"
+        "&X-Amz-Signature=" + "ab" * 32
+    )
+    return key_id, url
+
+
+@pytest.mark.parametrize("interactive, opt_in", [(False, True), (True, False), (True, True)])
+def test_private_sigv4_link_preserves_only_the_signing_id(monkeypatch, interactive, opt_in):
+    import run_agent
+
+    key_id, signed = _signed_download()
+    monkeypatch.setattr(run_agent.sys.stdout, "isatty", lambda: interactive)
+    text = (
+        f"Download [here]({signed})\n"
+        f"Standalone {key_id}\n"
+        f"Other https://user:fixture-password@example.test/?api_key={key_id}\n"
+        f"Unsigned {signed.split('&X-Amz-Signature=')[0]}\n"
+        f"HTTP {signed.replace('https:', 'http:')}"
+    )
+    output = run_agent._display_response(text, show_private_links=opt_in)
+    assert (signed in output) == (interactive and opt_in)
+    assert output.count(key_id) == int(interactive and opt_in)
+    assert "fixture-password" not in output
+    if not interactive or not opt_in:
+        assert "ab" * 32 not in output
+
+
+def test_private_sigv4_link_still_obeys_exact_registered_values(monkeypatch):
+    from agent import redact
+
+    key_id, signed = _signed_download()
+    monkeypatch.setattr(redact, "redact_secret_source_values", lambda text: text.replace(key_id, "***"))
+    assert key_id not in redact.redact_for_private_terminal(signed)

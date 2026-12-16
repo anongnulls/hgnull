@@ -128,7 +128,7 @@ def test_device_login_fires_on_verification_before_polling(monkeypatch):
         auth,
         "_request_device_code",
         lambda **kw: {
-            "verification_uri_complete": "https://portal.example/device?code=ABCD",
+            "verification_uri_complete": "https://portal.example/device?code=ABCD-1234",
             "user_code": "ABCD-1234",
             "device_code": "dev",
             "expires_in": 600,
@@ -149,14 +149,11 @@ def test_device_login_fires_on_verification_before_polling(monkeypatch):
         seen["url"] = url
         seen["code"] = code
 
-    # We only assert the callback fires before polling. Post-poll token
-    # validation (JWT usability checks) is out of scope and may raise on the
-    # synthetic token — swallow it; the ordering assertion is what matters.
-    try:
-        auth._nous_device_code_login(open_browser=False, on_verification=_cb)
-    except Exception:
-        pass
+    monkeypatch.setattr(auth, "refresh_nous_oauth_from_state", lambda state, **kw: state)
+    auth._nous_device_code_login(
+        open_browser=False, on_verification=_cb, client_id="fixture-client",
+        portal_base_url="https://portal.example", inference_base_url="https://inference.example/v1")
 
     assert order[:2] == ["verify", "poll"], "callback must fire before polling"
-    assert seen["url"] == "https://portal.example/device?code=ABCD"
+    assert seen["url"] == "https://portal.example/device?code=ABCD-1234"
     assert seen["code"] == "ABCD-1234"

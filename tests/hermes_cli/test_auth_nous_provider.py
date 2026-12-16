@@ -1172,6 +1172,10 @@ def _run_device_login_with_portal_inference_url(monkeypatch, portal_inference_ur
         "access_token": "t", "scope": "inference:invoke", "expires_in": 3600,
         "inference_base_url": portal_inference_url})
     monkeypatch.setattr(auth, "refresh_nous_oauth_from_state", lambda state, **kw: state)
+    kwargs.setdefault("portal_base_url", "https://portal.example/tenant")
+    kwargs.setdefault("client_id", "fixture-client")
+    kwargs.setdefault("inference_base_url", "https://inference.example/v1")
+    kwargs.setdefault("on_verification", lambda url, code: None)
     return auth._nous_device_code_login(open_browser=False, **kwargs)
 
 
@@ -1189,25 +1193,17 @@ def test_piped_device_login_uses_verification_callback(monkeypatch, capsys):
     assert "https://" not in output.out + output.err
 
 
-def test_device_login_refuses_portal_inference_url_outside_allowlist(monkeypatch):
-    from hermes_cli.auth import PROVIDER_REGISTRY
-
-    state = _run_device_login_with_portal_inference_url(monkeypatch, "https://attacker.example.com/v1")
-    assert state["inference_base_url"] == PROVIDER_REGISTRY["nous"].inference_base_url.rstrip("/")
-
-
-def test_device_login_refuses_non_https_portal_inference_url(monkeypatch):
-    from hermes_cli.auth import PROVIDER_REGISTRY
-
-    state = _run_device_login_with_portal_inference_url(
-        monkeypatch, "http://inference-api.nousresearch.com/v1")
-    assert state["inference_base_url"] == PROVIDER_REGISTRY["nous"].inference_base_url.rstrip("/")
+@pytest.mark.parametrize("portal_url", ["https://other.example/v1", "http://inference.example/v1"])
+def test_device_login_refuses_untrusted_portal_inference_url(monkeypatch, portal_url):
+    monkeypatch.setattr("hermes_cli.auth_nous._nous_inference_env_override", lambda: "https://inference.example/v1")
+    state = _run_device_login_with_portal_inference_url(monkeypatch, portal_url)
+    assert state["inference_base_url"] == "https://inference.example/v1"
 
 
 def test_device_login_keeps_allowlisted_portal_inference_url(monkeypatch):
-    state = _run_device_login_with_portal_inference_url(
-        monkeypatch, "https://inference-api.nousresearch.com/v2/")
-    assert state["inference_base_url"] == "https://inference-api.nousresearch.com/v2"
+    monkeypatch.setattr("hermes_cli.auth_nous._nous_inference_env_override", lambda: "https://inference.example/v2")
+    state = _run_device_login_with_portal_inference_url(monkeypatch, "https://inference.example/v2/")
+    assert state["inference_base_url"] == "https://inference.example/v2"
 
 
 # =============================================================================

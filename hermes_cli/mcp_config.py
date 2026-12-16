@@ -160,6 +160,18 @@ def redact_mcp_header_display(name: str, value: object) -> str:
     return "***"
 
 
+def _mcp_http_status(exc: BaseException) -> int | None:
+    """Only copy numeric status metadata from recognized OAuth endpoint errors."""
+    candidate = getattr(exc, "status_code", None)
+    if type(candidate) is not int or not 100 <= candidate <= 599:
+        return None
+    from tools.mcp.auth.flows import OAuthHTTPError
+    from tools.mcp.errors import _optional_types
+
+    status_errors = (OAuthHTTPError, *_optional_types("mcp.client.auth.oauth2", "OAuthTokenError"))
+    return candidate if isinstance(exc, status_errors) else None
+
+
 def _redact_probe_exception(exc: BaseException) -> Exception:
     """Return a raise-able exception whose ``str()`` is safe to print."""
     root = _unwrap_exception_group(exc)
@@ -169,6 +181,10 @@ def _redact_probe_exception(exc: BaseException) -> Exception:
     try:
         rebuilt = type(root)(safe)
         if str(rebuilt) == safe and isinstance(rebuilt, Exception):
+            # Rebuilding an SDK error drops all non-message attributes. Preserve
+            # only the bounded status, never the request/response or provider text.
+            if (status := _mcp_http_status(root)) is not None:
+                rebuilt.status_code = status
             return rebuilt
     except Exception:
         pass
@@ -1253,15 +1269,16 @@ def _report_mcp_failure(exc: Exception) -> None:
     recovery = None
     try:
         from tools.mcp.auth import humanize_oauth_registration_error
-        from tools.mcp.auth.flows import CIMDCallbackTimeout, OAuthHTTPError
+        from tools.mcp.auth.flows import CIMDCallbackTimeout
         from tools.mcp.errors import _iter_exception_nodes
 
         nodes = _iter_exception_nodes(exc)
         if any(isinstance(node, CIMDCallbackTimeout) for node in nodes):
             recovery = CIMDCallbackTimeout.recovery
-        candidate = next((node.status_code for node in nodes if isinstance(node, OAuthHTTPError)), None)
-        if type(candidate) is int and 100 <= candidate <= 599:
-            status = candidate
+        for node in nodes:
+            status = _mcp_http_status(node)
+            if status is not None:
+                break
         # The formatter normally interpolates a private server name. Only its
         # classification is needed here, so give it a fixed display label.
         registration_failed = humanize_oauth_registration_error("server", exc) is not None

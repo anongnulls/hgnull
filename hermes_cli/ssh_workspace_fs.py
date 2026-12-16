@@ -497,9 +497,15 @@ def save(fd):
                 fail("EACCES")
             if existing is not None and not os.path.samestat(original, existing):
                 fail("EACCES")
-            if not os.path.samestat(os.fstat(temp_fd), os.stat(tmp, dir_fd=fd, follow_symlinks=False)):
+            staged = os.fstat(temp_fd)
+            if not os.path.samestat(staged, os.stat(tmp, dir_fd=fd, follow_symlinks=False)):
                 fail("EACCES")
             if existing is not None:
+                # Keep the stage private until group permissions apply to the original group.
+                if staged.st_gid != existing.st_gid:
+                    os.fchown(temp_fd, -1, existing.st_gid)
+                    if os.fstat(temp_fd).st_gid != existing.st_gid:
+                        fail("EACCES")
                 # Restore ordinary permissions only after writing. Never transfer special bits.
                 os.fchmod(temp_fd, existing.st_mode & 0o777)
             os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)

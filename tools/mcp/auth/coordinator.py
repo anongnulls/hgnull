@@ -23,7 +23,6 @@ from tools.mcp.auth import flows as _auth_flows
 from tools.mcp.auth import storage as _auth_storage
 from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth
 from tools.mcp.auth.storage import HermesTokenStorage, _get_token_dir, _model_json, _safe_filename, _write_json, remove_oauth_tokens
-from tools.mcp.models import _sanitize_error
 
 logger = logging.getLogger(__name__)
 
@@ -1007,15 +1006,28 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         await self.context.storage.set_tokens(token_response)
 
     async def _handle_token_response(self, response):
-        """Accept any 2xx token response; a 2xx body (it carries the tokens) never reaches an error.
-
-        A non-2xx body carries no tokens and is the only clue to WHY the exchange failed — a WAF's
-        HTML "Request blocked" page vs the issuer's ``invalid_grant`` JSON (#115329) — so a short,
-        tag-stripped, redacted excerpt rides along with the status."""
+        """Keep SDK failure handling and a bounded status, without copying provider response text."""
         from mcp.client.auth.oauth2 import OAuthTokenError
-        if not (200 <= response.status_code < 300):
-            excerpt = " ".join(re.sub(r"<[^>]+>", " ", response.text).split())[:200]
-            raise OAuthTokenError(f"Token exchange failed ({response.status_code}): {_sanitize_error(excerpt)}".rstrip(": "))
+        status = response.status_code
+        if not isinstance(status, int) or not 100 <= status <= 599:
+            raise OAuthTokenError("Invalid token endpoint status")
+        status = int(status)
+        if not 200 <= status < 300:
+            # Distinguish an HTML block page from an issuer refusal without
+            # carrying arbitrary provider text into the SDK exception.
+            detail = ""
+            if "text/html" in getattr(response, "headers", {}).get("content-type", "").lower():
+                detail = " (HTML response)"
+            else:
+                try:
+                    body = response.json()
+                except (AttributeError, RuntimeError, ValueError):
+                    body = None
+                if isinstance(body, dict) and body.get("error") == "invalid_grant":
+                    detail = " (invalid_grant)"
+            error = OAuthTokenError(f"Token exchange failed (HTTP {status}){detail}")
+            error.status_code = status
+            raise error
         from httpx import HTTPError
         from mcp.client.auth.utils import handle_token_response_scopes
         try:

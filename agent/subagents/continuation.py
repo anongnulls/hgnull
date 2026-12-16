@@ -166,7 +166,7 @@ def _start(
     """Rebuild, hydrate and dispatch the continued child: ``(tool result JSON, None)`` or ``(None, error)`` when
     it was refused before anything ran."""
     from agent.subagents.spawn import (
-        _build_children, _oneshot_spawn_budget, _parent_live_home,
+        _build_children, _fail_pending_transcripts, _oneshot_spawn_budget, _parent_live_home,
     )
     from agent.subagents.batch import _Batch, _capture_origin, _run_batch
     from agent.subagents.live_log import create_live_transcripts
@@ -177,7 +177,7 @@ def _start(
         origin = _capture_origin()
         if _resolve_async_wake_sid(origin[0], origin[4]) is None:
             return None, "Not continued: this session cannot receive a detached result."
-    with _transcript_store(parent_agent) as db:
+    with contextlib.ExitStack() as preparing, _transcript_store(parent_agent) as db:
         session_id = _segment_tip(db, sid, spec["session_id"])
         history = _conversation(db, session_id) if db is not None else []
         if not history:
@@ -190,6 +190,7 @@ def _start(
         live_id, writers, paths = create_live_transcripts(
             task_list, None, model=spec.get("model"), provider=route.creds.get("provider"), home=live_home,
         )
+        preparing.callback(_fail_pending_transcripts, live_id, writers, live_home)
         origin = _capture_origin()  # before the build: child construction clobbers the session-id binding
         children, err = _build_children(
             [{"goal": spec["goal"], "context": spec.get("context")}], [None], [route], top_role="leaf",
@@ -221,6 +222,7 @@ def _start(
                 _detach_child(parent_agent, children[0][2])
                 _close_child(children[0][2], "Failed to close a cancelled continue's child")
                 return None, cancelled
+        preparing.pop_all()  # normal dispatch owns finalization
     batch = _Batch(
         task_list, [(0, task_list[0], children[0][2])], parent_agent, route.creds, None, "leaf",
         _get_max_concurrent_children(), live_id, writers, paths, *origin, time.monotonic(), live_home=live_home,

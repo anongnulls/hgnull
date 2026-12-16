@@ -1,8 +1,13 @@
 """batch_runner writes trajectories to the exported dataset; secrets must be redacted (#108495)."""
 
 import json
+import os
 
-from batch_runner import BatchRunner, _process_batch_worker
+import pytest
+
+from agent.trajectory import redact_trajectory_value
+
+from batch_runner import BatchRunner, _append_jsonl, _process_batch_worker, _resume_path
 
 SECRET = "sk-" + "proj-batchrunner-secret-1234567890"
 
@@ -53,8 +58,6 @@ def test_resume_still_skips_prompt_saved_in_redacted_form(tmp_path, monkeypatch)
 
 
 def test_resume_distinguishes_prompts_with_identical_redactions(tmp_path, monkeypatch):
-    from agent.trajectory import redact_trajectory_value
-
     first = f"use api_key={SECRET}"
     second = first + "other"
     assert redact_trajectory_value(first) == redact_trajectory_value(second)
@@ -79,6 +82,161 @@ def test_resume_distinguishes_prompts_with_identical_redactions(tmp_path, monkey
     raw = (tmp_path / "batch_1.jsonl").read_text()
     assert SECRET not in raw
     rows = [json.loads(line) for line in raw.splitlines()]
-    assert len({row["prompt_fingerprint"] for row in rows}) == 2
+    assert all("prompt_fingerprint" not in row for row in rows)
+    assert all(row["prompt_redacted"] for row in rows)
     assert runner._combine_batch_files() == (1, 1)
     assert "prompt_fingerprint" not in (tmp_path / "trajectories.jsonl").read_text()
+
+
+def _disk_runner(tmp_path, prompts):
+    runner = BatchRunner.__new__(BatchRunner)
+    runner.output_dir = tmp_path
+    runner.batch_size = 1
+    runner.dataset_file = tmp_path / "input.jsonl"
+    if prompts is not None:
+        runner.dataset_file.write_text("".join(json.dumps({"prompt": p}) + "\n" for p in prompts))
+    runner.dataset = runner._load_dataset()
+    return runner
+
+
+def _row(prompt, version="first"):
+    return {"prompt_index": 0, "conversations": [{"from": "human", "value": prompt}], "version": version}
+
+
+def test_only_input_metadata_is_persisted_and_only_in_private_journal(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    batch = tmp_path / "batch_1.jsonl"
+    _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    # A previous release exports all matching files verbatim.
+    exported = "".join(p.read_text() for p in tmp_path.glob("batch_*.jsonl"))
+    assert json.loads(exported) == {**redact_trajectory_value(_row(prompt)), "prompt_redacted": True}
+    journal = _resume_path(batch)
+    assert json.loads(journal.read_text()) == {"offset": 0, "index": 0, "dataset": r._dataset_stamp}
+    if os.name == "posix":
+        assert journal.stat().st_mode & 0o777 == 0o600
+    restarted = _disk_runner(tmp_path, None)
+    restarted.run(resume=True)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text()) == redact_trajectory_value(_row(prompt))
+
+    # Same visible prompt and index, changed input.
+    assert _disk_runner(tmp_path, [prompt + "new"])._apply_resume()
+
+
+@pytest.mark.parametrize("kind", ["missing", "corrupt", "symlink", "hardlink"])
+def test_invalid_journal_retries_even_with_old_checkpoint(tmp_path, kind):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    batch = tmp_path / "batch_1.jsonl"
+    _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    journal = _resume_path(batch)
+    target = tmp_path / "outside"
+    journal.rename(target)
+    before = target.read_bytes()
+    if kind == "corrupt":
+        journal.write_text("partial")
+    elif kind == "symlink":
+        journal.symlink_to(target)
+    elif kind == "hardlink":
+        journal.hardlink_to(target)
+    r._resumed_indices = {0}
+    assert r._apply_resume()
+    assert r._resumed_indices == set()
+    if kind in {"symlink", "hardlink"}:
+        with pytest.raises(OSError):
+            _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+        assert target.read_bytes() == before
+        assert len(batch.read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_interrupted_publication_cannot_mark_prompt_complete(tmp_path, monkeypatch, fail_at):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    batch = tmp_path / "batch_1.jsonl"
+    with monkeypatch.context() as patch:
+        calls = 0
+
+        def fail(fd):
+            nonlocal calls
+            calls += 1
+            if calls == fail_at:
+                raise OSError("sync failed")
+
+        patch.setattr(os, "fsync", fail)
+        with pytest.raises(OSError, match="sync failed"):
+            _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    assert batch.read_bytes() == b""
+    assert r._apply_resume()
+    _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    assert not r._apply_resume()
+
+
+def test_legacy_masked_completion_requires_unique_index_and_unchanged_input(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    batch = tmp_path / "batch_1.jsonl"
+    batch.write_text(json.dumps(redact_trajectory_value(_row(prompt))) + "\n")
+    assert not r._apply_resume()
+    os.utime(batch, ns=(1, 1))
+    assert _disk_runner(tmp_path, [prompt + "new"])._apply_resume()
+
+
+@pytest.mark.parametrize("retry", ["success", "discarded", "failed", "invalid"])
+def test_ambiguous_legacy_replay_reconciles_only_successful_replacements(tmp_path, retry):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt, prompt + "other"])
+    batch = tmp_path / "batch_9.jsonl"
+    batch.write_text(json.dumps(redact_trajectory_value(_row(prompt))) + "\n")
+    assert r._apply_resume()
+    assert [i for b in r.batches for i, _ in b] == [0, 1]
+
+    row = _row(prompt, "retry")
+    if retry == "discarded":
+        row = dict(prompt_index=0, prompt=prompt, discarded="no_reasoning")
+    elif retry == "failed":
+        row["failed"] = True
+    elif retry == "invalid":
+        row["tool_stats"] = {"unrecognized tool": {}}
+    _append_jsonl(tmp_path / "batch_1.jsonl", row, original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    r._combine_batch_files()
+    merged = [json.loads(line) for line in (tmp_path / "trajectories.jsonl").read_text().splitlines()]
+    versions = [item["version"] for item in merged]
+    assert versions == {"success": ["retry"], "discarded": [], "failed": ["first"], "invalid": ["first"]}[retry]
+
+
+def test_retry_recovers_torn_batch_and_journal_records(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    batch = tmp_path / "batch_1.jsonl"
+    batch.write_bytes(b'{"prompt_index":')
+    _resume_path(batch).write_bytes(b'{"offset":')
+    assert r._apply_resume()
+    _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    assert not _disk_runner(tmp_path, None)._apply_resume()
+    assert r._combine_batch_files() == (1, 1)
+
+
+def test_completed_resume_refuses_linked_export(tmp_path):
+    runner = _disk_runner(tmp_path, ["example"])
+    (tmp_path / "batch_1.jsonl").write_text(json.dumps(_row("example")))
+    target = tmp_path / "outside"
+    target.write_text("unchanged")
+    (tmp_path / "trajectories.jsonl").hardlink_to(target)
+    with pytest.raises(OSError):
+        runner.run(resume=True)
+    assert target.read_text() == "unchanged"
+
+
+def test_transitional_records_resume_exactly_and_merge_without_identifier(tmp_path):
+    from agent.fingerprints import persistent_digest
+
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt, prompt + "other"])
+    row = redact_trajectory_value(_row(prompt))
+    row["prompt_fingerprint"] = persistent_digest(prompt, purpose="batch-resume-v1")
+    (tmp_path / "batch_1.jsonl").write_text(json.dumps(row) + "\n")
+    assert r._apply_resume()
+    assert r.batches == [[(1, r.dataset[1])]]
+    assert r._combine_batch_files() == (1, 1)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text()) == redact_trajectory_value(_row(prompt))

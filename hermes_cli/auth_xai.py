@@ -680,12 +680,14 @@ def _xai_oauth_device_code_login(*, timeout_seconds: float = 20.0, open_browser:
     with httpx.Client(timeout=timeout, headers={"Accept": "application/json"}) as client:
         device_data = _xai_oauth_request_device_code(client)
         interval = int(device_data["interval"])
-        _print_device_code_instructions(
+        delivered = _print_device_code_instructions(
             str(device_data.get("verification_uri_complete") or device_data["verification_uri"]),
             str(device_data["user_code"]),
             open_browser=open_browser and not _is_remote_session() and _can_open_graphical_browser(),
             swallow_open_errors=True,
         )
+        if not delivered:
+            raise _xai_err("Retry xAI sign-in in an interactive terminal.", "device_prompt_unavailable")
         print(f"Waiting for approval (polling every {max(1, interval)}s)...")
         payload = _xai_oauth_poll_device_token(
             client, token_endpoint=discovery["token_endpoint"],

@@ -1631,13 +1631,16 @@ def _nous_device_code_login(
         user_code = str(device_data["user_code"])
         expires_in = int(device_data["expires_in"])
         interval = int(device_data["interval"])
-        _print_device_code_instructions(
+        delivered = _print_device_code_instructions(
             verification_url, user_code, open_browser=open_browser, failure_dash="—")
         # Out-of-band consumer (e.g. the TUI gateway, whose stdout is a JSON-RPC pipe): fired AFTER
         # the print/browser block and BEFORE polling so it can render the link while we wait.
         if on_verification is not None:
             with suppress(Exception):
                 on_verification(verification_url, user_code)
+                delivered = True
+        if not delivered:
+            raise _nous_err("Retry sign-in from your client or an interactive terminal.", "device_prompt_unavailable")
         effective_interval = max(1, min(interval, DEVICE_AUTH_POLL_INTERVAL_CAP_SECONDS))
         print(f"Waiting for approval (polling every {effective_interval}s)...")
         token_data = _poll_for_token(

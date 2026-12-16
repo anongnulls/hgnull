@@ -206,6 +206,10 @@ async def _ensure_named_dm_topic(adapter: Any, chat_id: str, name: str, *, refre
     return str(thread_id)
 
 
+class _DeliveryPathChanged(OSError):
+    """The published output is no longer reachable through its intended pathname."""
+
+
 def _save_delivery(home: Path, path: Path, content: str) -> None:
     from cron.scheduler_delivery import _redact_cron_payload
     from hermes_constants import mkdir_under_hermes_home
@@ -247,7 +251,18 @@ def _save_delivery(home: Path, path: Path, content: str) -> None:
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+                os.replace(temp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+                # The pinned directory can move during publication. A receipt must
+                # identify the file we wrote, even if a replacement has the same name.
+                try:
+                    visible = (os.path.samestat(path.parent.lstat(), os.fstat(parent))
+                               and os.path.samestat(path.lstat(), os.fstat(stream.fileno())))
+                except OSError:
+                    visible = False
+                if not visible:
+                    raise _DeliveryPathChanged("Local delivery destination changed during publication")
+        except _DeliveryPathChanged:
+            raise
         except BaseException:
             with suppress(OSError):
                 os.unlink(temp, dir_fd=parent)
@@ -342,6 +357,10 @@ class DeliveryRouter:
         try:
             saved_path = self._save_full_output(content, job_id)
         except OSError as exc:
+            # Never retry through a replaced directory. Chunking adapters still
+            # deliver the whole message and do not need a recovery link.
+            if isinstance(exc, _DeliveryPathChanged) and not getattr(adapter, "splits_long_messages", False):
+                raise
             logger.warning("Audit save failed for cron output (%d chars, job=%s): %s — "
                            "delivery proceeds without audit copy", len(content), job_id, exc)
         if getattr(adapter, "splits_long_messages", False):

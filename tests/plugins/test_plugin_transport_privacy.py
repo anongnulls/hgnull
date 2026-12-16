@@ -198,13 +198,14 @@ def test_a2a_log_parent_replacement_cannot_redirect_open(monkeypatch, tmp_path):
     assert not (outside / "ctx.jsonl").exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX opener capability")
 def test_a2a_unavailable_secure_log_opener_rejects_claim_without_crashing(monkeypatch, tmp_path):
     from gateway.config import PlatformConfig
     from plugins.platforms.a2a import adapter, protocol, security, storage
 
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
     service = adapter.A2AAdapter(PlatformConfig(enabled=True))
-    monkeypatch.setattr(storage, "os", SimpleNamespace(name="nt"))
+    monkeypatch.delattr(storage.os, "O_NOFOLLOW", raising=False)
     security.audit("inbound", "peer", "task", "message")
     protocol.persist_message("ctx", "user", "message")
     assert service._claim_context("ctx", "peer", record=True)

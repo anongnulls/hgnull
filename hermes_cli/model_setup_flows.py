@@ -628,10 +628,10 @@ def _model_flow_vertex(config, current_model=""):
                   drop_base_url=True, drop_api_mode=True, finish=_finish)
 
 
-def _select_zai_endpoint(current_base: str) -> str:
+def _select_zai_endpoint(current_base: str, *, require_choice: bool = False) -> str:
     """Picker for the official Z.AI endpoints (``ZAI_ENDPOINTS`` in ``hermes_cli.auth``, kept in
     sync with the probe list) plus a custom-proxy option. Returns the selected base URL;
-    *current_base* on cancel/error."""
+    *current_base* on cancel/error, or an empty result if a new choice is required."""
     from hermes_cli.main_provider_setup import _prompt_provider_choice
     from hermes_cli.auth import ZAI_ENDPOINTS
     options = [(label, url) for _, url, _, label in ZAI_ENDPOINTS]
@@ -641,11 +641,21 @@ def _select_zai_endpoint(current_base: str) -> str:
     default_idx = next((idx for idx, (_, url) in enumerate(options) if normalized_current == url.rstrip("/")),
                        len(options) if normalized_current else 0)
     choices = [f"{label} ({url})" for label, url in options] + ["Custom proxy URL"]
+    if require_choice:
+        # An empty reply or cancellation must not select a billing plan for a different key.
+        choices.insert(0, "Cancel and leave the saved endpoint unchanged")
+        default_idx = 0
     selected = _prompt_provider_choice(choices, default=default_idx, title="Select Z.AI / GLM endpoint:")
+    if require_choice:
+        if selected is None or not 1 <= selected <= len(options) + 1:
+            return ""
+        selected -= 1
     if selected is None:
         return current_base
     if selected != len(options):
         return options[selected][1].rstrip("/")
+    if require_choice:
+        current_base = ""
     override = _ask(f"Custom base URL [{current_base}]: ", cancel_msg="")
     if not override:
         return current_base
@@ -768,7 +778,8 @@ def _model_flow_api_key_provider(config, provider_id, current_model=""):
     # Optional base URL override. Precedence: env var → config.yaml model.base_url → registry
     # default; reading config.yaml keeps a saved remote URL from being overwritten with
     # localhost when the user just presses Enter.
-    current_base = _env_base_url(base_url_env)
+    explicit_base = _env_base_url(base_url_env)
+    current_base = explicit_base
     if not current_base:
         with contextlib.suppress(Exception):
             _m = load_config().get("model") or {}
@@ -785,8 +796,19 @@ def _model_flow_api_key_provider(config, provider_id, current_model=""):
     if provider_id == "zai":
         # Four official endpoints with separate billing paths — a picker lets users match
         # the endpoint to their key type.
-        chosen_base = _select_zai_endpoint(effective_base)
-        if chosen_base and chosen_base != effective_base and base_url_env:
+        from hermes_cli.auth_zai_kimi import AuthError, ZAI_ENDPOINTS, confirm_zai_endpoint, needs_zai_endpoint_confirmation
+
+        migrate = not explicit_base and needs_zai_endpoint_confirmation()
+        chosen_base = _select_zai_endpoint(effective_base, require_choice=migrate)
+        if migrate and not chosen_base:
+            return
+        if migrate and any(chosen_base == entry[1] for entry in ZAI_ENDPOINTS):
+            try:
+                confirm_zai_endpoint(existing_key, chosen_base)
+            except AuthError:
+                print("Could not verify or save the selected Z.AI endpoint. Retry hgnull model or set GLM_BASE_URL.")
+                return
+        elif chosen_base and (migrate or chosen_base != effective_base) and base_url_env:
             save_env_value(base_url_env, chosen_base)
         effective_base = chosen_base
     else:

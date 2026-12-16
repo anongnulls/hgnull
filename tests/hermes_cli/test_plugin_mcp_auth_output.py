@@ -196,3 +196,53 @@ def test_mcp_login_only_displays_typed_recovery_details(monkeypatch, capsys, fai
         assert "config.yaml" in output and "oauth" in output.lower()
     elif failure != "rate_limit":
         assert "Check the server URL" in output
+
+
+@pytest.mark.parametrize("status", [429, 503, 12345])
+def test_browser_exchange_preserves_only_bounded_http_status(monkeypatch, capsys, status):
+    import asyncio
+    pytest.importorskip("mcp.client.auth.oauth2")
+    from mcp.client.auth.oauth2 import OAuthTokenError
+    from tools.mcp import auth
+    from tools.mcp.auth import coordinator
+
+    marker = "private-response-marker"
+    response = SimpleNamespace(status_code=status, text=marker, json=lambda: {"error": marker})
+    with pytest.raises(OAuthTokenError) as raised:
+        asyncio.run(coordinator.HermesMCPOAuthProvider._handle_token_response(Mock(), response))
+    wrapped = ExceptionGroup(marker, [raised.value])
+    probe = Mock(side_effect=mcp_config._redact_probe_exception(wrapped))
+    monkeypatch.setattr(mcp_config, "_probe_single_server", probe)
+    monkeypatch.setattr("hermes_cli.profiles_run_elsewhere.run_elsewhere_for_home", lambda _: None)
+    monkeypatch.setattr(coordinator, "get_manager", lambda: Mock())
+    monkeypatch.setattr(auth.HermesTokenStorage, "remove", Mock())
+    config = {"auth": "oauth", "url": "https://service.invalid/"}
+    assert not mcp_config._reauth_oauth_server("sample", config, flow="browser")
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert (f"HTTP {status}" in output) == (status in (429, 503))
+    assert ("Wait before retrying" in output) == (status == 429)
+    assert marker not in output + str(raised.value)
+    assert "12345" not in output + str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_browser_exchange_accepts_created_and_does_not_expose_provider_text(monkeypatch):
+    from http import HTTPStatus
+    from unittest.mock import AsyncMock
+
+    sdk = pytest.importorskip("mcp.client.auth.oauth2")
+    from tools.mcp.auth.coordinator import HermesMCPOAuthProvider
+
+    parsed = object()
+    provider = SimpleNamespace(_store_tokens=AsyncMock(), _hermes_configured_client_refused=True)
+    monkeypatch.setattr("mcp.client.auth.utils.handle_token_response_scopes", AsyncMock(return_value=parsed))
+    await HermesMCPOAuthProvider._handle_token_response(provider, SimpleNamespace(status_code=HTTPStatus.CREATED))
+    provider._store_tokens.assert_awaited_once_with(parsed)
+    for mime, detail in [("text/html", "HTML response"), ("application/json", "invalid_grant")]:
+        response = SimpleNamespace(status_code=400, headers={"content-type": mime},
+                                   json=lambda: {"error": "invalid_grant", "reason": "private-marker"})
+        with pytest.raises(sdk.OAuthTokenError) as error:
+            await HermesMCPOAuthProvider._handle_token_response(provider, response)
+        assert detail in str(error.value) and "private-marker" not in str(error.value)
+        assert error.value.status_code == 400

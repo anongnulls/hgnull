@@ -127,3 +127,73 @@ def test_device_prompt_reports_browser_delivery_without_using_redirected_streams
     assert delivered is opened
     out, err = capsys.readouterr()
     assert "DEMO-PAIR" not in out + err and link not in out + err
+
+
+@pytest.mark.parametrize("provider", ["nous", "xai", "minimax"])
+@pytest.mark.parametrize("interactive", [False, True])
+def test_device_providers_wait_only_after_prompt_delivery(monkeypatch, provider, interactive):
+    from hermes_cli import auth, auth_minimax, auth_nous, auth_xai
+    from hermes_cli.auth_constants import AuthError
+
+    output, errors = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(errors, "isatty", lambda: interactive)
+    monkeypatch.setattr(sys, "stderr", errors)
+    monkeypatch.setattr(sys, "stdout", output)
+    url = "https://portal.example/device"
+    data = {"verification_uri": url, "verification_uri_complete": url, "user_code": "DEMO-PAIR",
+            "device_code": "demo", "expires_in": 60, "expired_in": 60, "interval": 1}
+    request = Mock(return_value=data)
+    poll = Mock(side_effect=TimeoutError("fixture poll"))
+    if provider == "minimax":
+        monkeypatch.setattr(auth, "_minimax_request_user_code", request)
+        monkeypatch.setattr(auth_minimax, "_minimax_poll_token", poll)
+        login = auth_minimax._minimax_oauth_login
+    elif provider == "xai":
+        monkeypatch.setattr(auth, "_xai_oauth_discovery", lambda _: {"token_endpoint": url})
+        monkeypatch.setattr(auth_xai, "_xai_oauth_request_device_code", request)
+        monkeypatch.setattr(auth, "_xai_oauth_poll_device_token", poll)
+        login = auth_xai._xai_oauth_device_code_login
+    else:
+        monkeypatch.setattr(auth, "_request_device_code", request)
+        monkeypatch.setattr(auth, "_poll_for_token", poll)
+
+        def login(**kwargs):
+            return auth_nous._nous_device_code_login(
+                portal_base_url="https://portal.example", client_id="fixture",
+                inference_base_url="https://inference.example/v1", **kwargs)
+
+    if interactive:
+        with pytest.raises(TimeoutError, match="fixture poll"):
+            login(open_browser=False)
+        poll.assert_called_once()
+        assert "DEMO-PAIR" in errors.getvalue()
+    else:
+        with pytest.raises(AuthError) as exc:
+            login(open_browser=False)
+        assert exc.value.code == "device_prompt_unavailable"
+        if provider == "nous":
+            with pytest.raises(AuthError) as exc:
+                login(open_browser=False, on_verification=Mock(side_effect=OSError("fixture")))
+            assert exc.value.code == "device_prompt_unavailable"
+        poll.assert_not_called()
+        assert "Waiting" not in output.getvalue() and "DEMO-PAIR" not in errors.getvalue()
+    assert "DEMO-PAIR" not in output.getvalue() and url not in output.getvalue()
+
+
+def test_supplied_sign_in_generator_closes_before_poll_if_hidden(capsys):
+    from hermes_cli.anon_sign_in import Code
+    from hermes_cli.anon_sign_in_cli import render_sign_in_cli
+
+    closed = []
+
+    def states():
+        try:
+            yield Code("https://portal.example/device", "DEMO-PAIR", 60, 1)
+            pytest.fail("hidden code must not start a token poll")
+        finally:
+            closed.append(True)
+
+    assert render_sign_in_cli(states=states()) == 1
+    assert closed == [True]
+    out, err = capsys.readouterr()
+    assert "DEMO-PAIR" not in out + err and "https://" not in out + err
