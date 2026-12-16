@@ -30,6 +30,7 @@ from hermes_cli.auth_plugin_providers import plugin_refresh_hook
 from hermes_cli.auth_codex import _record_codex_quota_exhausted
 from agent.credential_pool_plugin import apply_plugin_refresh_result, plugin_row_is_expiring, recover_failed_plugin_refresh
 from agent.credential_persistence import (
+    is_legacy_secret_fingerprint,
     matches_secret_fingerprint,
     is_borrowed_credential_source,
     sanitize_borrowed_credential_payload,
@@ -2165,7 +2166,11 @@ def _upsert_entry(entries: list[PooledCredential], provider: str, source: str, p
         # previous process had just persisted. Compare fingerprints instead.
         known_fingerprint = existing.extra.get("secret_fingerprint")
         if isinstance(known_fingerprint, str) and known_fingerprint:
-            token_changed = not matches_secret_fingerprint(incoming_token, known_fingerprint)
+            # A legacy identifier cannot establish rotation. Rebind the live
+            # profile source on save, retaining any exhaustion or dead state.
+            token_changed = not is_legacy_secret_fingerprint(known_fingerprint) and not matches_secret_fingerprint(
+                incoming_token, known_fingerprint,
+            )
     for key, value in payload.items():
         if key in {"id", "priority"} or value is None or (key == "label" and existing.label):
             continue

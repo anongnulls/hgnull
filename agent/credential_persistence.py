@@ -81,16 +81,18 @@ def fingerprint_secret_value(value: Any) -> str | None:
     return "sha256:pbkdf2-v1:" + persistent_digest(text, purpose="borrowed-token")
 
 
-def matches_secret_fingerprint(value: str, expected: str) -> bool:
-    """Verify legacy rows in place and write only versioned identifiers on refresh."""
-    import hmac
-    from agent.fingerprints import matches_legacy_digest
+def is_legacy_secret_fingerprint(value: Any) -> bool:
+    """Identify unversioned references without hashing a live credential."""
+    return isinstance(value, str) and re.fullmatch(r"sha256:[0-9a-f]{16}", value) is not None
 
-    if not value or not isinstance(expected, str) or not expected:
+
+def matches_secret_fingerprint(value: str, expected: str) -> bool:
+    """Only a current, full-length KDF binding can authorize a credential."""
+    import hmac
+
+    if not value or not isinstance(expected, str) or not re.fullmatch(r"sha256:pbkdf2-v1:[0-9a-f]{64}", expected):
         return False
-    if expected.startswith("sha256:") and len(expected) == 23:
-        return matches_legacy_digest(value, expected[7:], length=16)
-    return hmac.compare_digest((fingerprint_secret_value(value) or "").encode(), expected.encode())
+    return hmac.compare_digest(fingerprint_secret_value(value) or "", expected)
 
 
 def _credential_secret_fingerprint(payload: Mapping[str, Any]) -> str | None:

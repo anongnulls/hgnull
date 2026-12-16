@@ -57,7 +57,7 @@ def test_a2a_signer_diagnostic_omits_configuration(tmp_path, caplog):
     from plugins.platforms.a2a.card_signature import load_trusted_signers
 
     missing = tmp_path / "private-signing-config"
-    assert load_trusted_signers(str(missing)) == {}
+    assert load_trusted_signers(str(missing)) is None
     assert "A2A_TRUSTED_SIGNERS" in caplog.text
     assert missing.name not in caplog.text
 
@@ -138,3 +138,75 @@ def test_sms_signature_rejects_malformed_input():
     assert not adapter._check_signature(url, {"Body": "changed"}, valid)
     for signature in ("", "not-base64", "λ", valid + "=", base64.b64encode(tag[:-1]).decode()):
         assert not adapter._check_signature(url, {}, signature)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX log permissions")
+def test_a2a_log_parent_alias_cannot_redirect_append_or_chmod(monkeypatch, tmp_path):
+    from plugins.platforms.a2a import protocol
+
+    home = tmp_path / "profile"
+    home.mkdir()
+    monkeypatch.setenv("HGNULL_HOME", str(home))
+    external = tmp_path / "outside"
+    external.mkdir()
+    path = external / "ctx.jsonl"
+    before = b"unchanged\n"
+    path.write_bytes(before)
+    path.chmod(0o644)
+    parent = home / "a2a_conversations"
+    parent.symlink_to(external, target_is_directory=True)
+
+    protocol.persist_message("ctx", "user", "message")
+    with pytest.raises(OSError):
+        protocol.stamp_owner("ctx", "peer")
+    protocol.persist_message("new", "user", "message")
+    assert path.read_bytes() == before
+    assert path.stat().st_mode & 0o777 == 0o644
+    assert not (external / "new.jsonl").exists()
+
+    parent.unlink()
+    protocol.stamp_owner("ctx", "peer")
+    protocol.persist_message("ctx", "user", "message")
+    assert protocol.load_conversation("ctx")[0]["text"] == "message"
+    assert (parent / "ctx.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX log permissions")
+def test_a2a_log_parent_replacement_cannot_redirect_open(monkeypatch, tmp_path):
+    from plugins.platforms.a2a.storage import private_log_opener
+
+    home = tmp_path / "profile"
+    home.mkdir()
+    monkeypatch.setenv("HGNULL_HOME", str(home))
+    directory = home / "nested" / "records"
+    directory.mkdir(parents=True)
+    original = home / "nested" / "original"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real_open = os.open
+
+    def swap_before_leaf(path, flags, *args, **kwargs):
+        if path == "ctx.jsonl":
+            directory.rename(original)
+            directory.symlink_to(outside, target_is_directory=True)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_before_leaf)
+    with open(directory / "ctx.jsonl", "a", encoding="utf-8", opener=private_log_opener) as fh:
+        fh.write("message")
+    assert (original / "ctx.jsonl").read_text() == "message"
+    assert not (outside / "ctx.jsonl").exists()
+
+
+def test_a2a_unavailable_secure_log_opener_rejects_claim_without_crashing(monkeypatch, tmp_path):
+    from gateway.config import PlatformConfig
+    from plugins.platforms.a2a import adapter, protocol, security, storage
+
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    service = adapter.A2AAdapter(PlatformConfig(enabled=True))
+    monkeypatch.setattr(storage, "os", SimpleNamespace(name="nt"))
+    security.audit("inbound", "peer", "task", "message")
+    protocol.persist_message("ctx", "user", "message")
+    assert service._claim_context("ctx", "peer", record=True)
+    assert not (tmp_path / "a2a_audit.jsonl").exists()
+    assert not protocol._conv_path("ctx").exists()

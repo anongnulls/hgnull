@@ -239,11 +239,12 @@ def _step_optional_ids() -> None:
     print()
 
 
-def _step_verify_token() -> None:
-    """STEP 5: generate (or keep) the webhook verify token privately."""
-    from hermes_cli.config import get_env_value, save_env_value
+def _step_verify_token() -> str:
+    """Generate or keep the webhook token and return only its source label."""
+    from hermes_cli.config import get_env_value, load_env, save_env_value
     _header("STEP 5 — Verify Token (auto-generated)")
     verify_token = get_env_value("WHATSAPP_CLOUD_VERIFY_TOKEN") or None
+    source = "the active profile’s .env"
     regen = "y"
     if verify_token:
         print("  An existing verify token is already set.")
@@ -256,9 +257,14 @@ def _step_verify_token() -> None:
         save_env_value("WHATSAPP_CLOUD_VERIFY_TOKEN", verify_token)
         print("  ✓ Generated and saved a new verify token")
     else:
+        if load_env().get("WHATSAPP_CLOUD_VERIFY_TOKEN") != verify_token:
+            from hermes_constants import allow_ambient_auth
+
+            source = "the process environment" if allow_ambient_auth() else "the configured secret source"
         print("  ✓ Keeping existing verify token")
-    _lines("", "  Copy WHATSAPP_CLOUD_VERIFY_TOKEN from the active profile’s .env",
+    _lines("", f"  Copy WHATSAPP_CLOUD_VERIFY_TOKEN from {source}",
            "  into Meta’s webhook configuration. Keep it private.", "")
+    return source
 
 
 def _step_allowlist() -> None:
@@ -316,7 +322,7 @@ def run_whatsapp_cloud_setup() -> int:
         return 1
 
     _step_optional_ids()
-    _step_verify_token()
+    source = _step_verify_token()
     _step_allowlist()
 
     _header("SETUP COMPLETE — Next steps")
@@ -341,7 +347,7 @@ def run_whatsapp_cloud_setup() -> int:
         "    5. Configure Meta to point at your tunnel:",
         "         App Dashboard → WhatsApp → Configuration → Edit webhook",
         "         Callback URL: <tunnel-url>/whatsapp/webhook",
-        "         Verify Token: WHATSAPP_CLOUD_VERIFY_TOKEN from the profile’s .env",
+        f"         Verify Token: WHATSAPP_CLOUD_VERIFY_TOKEN from {source}",
         "         → Click 'Verify and save'",
         "         → Then 'Manage' webhook fields → subscribe to 'messages'", "",
         "    6. Add your phone to Meta's recipient list:",

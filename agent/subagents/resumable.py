@@ -252,12 +252,7 @@ def endpoint_identity(provider: Any, base_url: Any) -> tuple[Any, Optional[str]]
 
 
 def endpoint_matches(provider: Any, base_url: Any, expected: tuple) -> bool:
-    """Older resumable records have a bare SHA-256 digest instead of a versioned identifier."""
-    if len(expected) != 2 or provider != expected[0]:
-        return False
-    if isinstance(expected[1], str) and len(expected[1]) == 64 and base_url is not None:
-        from agent.fingerprints import matches_legacy_digest
-        return matches_legacy_digest(str(base_url), expected[1], length=64)
+    """Unversioned endpoint bindings must be re-established by a fresh delegation."""
     return endpoint_identity(provider, base_url) == expected
 
 

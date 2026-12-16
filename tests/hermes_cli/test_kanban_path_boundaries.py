@@ -71,3 +71,47 @@ def test_board_slug_has_only_ascii_filesystem_spellings(home):
         with pytest.raises(ValueError):
             kb.board_dir(alias)
     assert not kb.boards_root().exists()
+
+
+def test_rejected_default_metadata_does_not_hide_boards(home, tmp_path):
+    kb.write_board_metadata("other", name="Other")
+    metadata = kb.board_metadata_path("default")
+    metadata.parent.mkdir(parents=True, exist_ok=True)
+    missing = tmp_path / "missing"
+    metadata.symlink_to(missing)
+    assert [(b["slug"], b["name"]) for b in kb.list_boards()] == [
+        ("default", "Default"), ("other", "Other"),
+    ]
+    with pytest.raises(ValueError):
+        kb.write_board_metadata("default", name="Replacement")
+    assert metadata.is_symlink() and not missing.exists()
+
+
+def test_rejected_selection_falls_back_without_redirecting_writes(home, tmp_path):
+    selection = kb.current_board_path()
+    selection.parent.mkdir(parents=True)
+    missing = tmp_path / "missing"
+    selection.symlink_to(missing)
+    assert kb.get_current_board() == kb.DEFAULT_BOARD
+    assert kb.kanban_db_path() == home / "kanban.db"
+    with pytest.raises(ValueError):
+        kb.set_current_board("other")
+    assert selection.is_symlink() and not missing.exists()
+
+
+def test_attachment_rollback_preserves_error_if_close_fails(home, monkeypatch):
+    from hermes_cli.kanban_task_files import new_attachment
+
+    directory = kb.task_attachments_dir("t_1", board="demo")
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with new_attachment(directory, "upload") as (dest, stream):
+            close = stream.close
+
+            def failing_close():
+                close()
+                raise OSError("flush failure")
+
+            monkeypatch.setattr(stream, "close", failing_close)
+            stream.write(b"partial")
+            raise RuntimeError("cancelled")
+    assert not dest.exists()

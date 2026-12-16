@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+from typing import LiteralString
 from urllib.parse import urlparse
 
 from hermes_cli.output_privacy import display_text
@@ -134,7 +135,7 @@ def _persist_model(selected: str, provider: str, *, base_url: str | None = None,
     return model
 
 
-def _finish_model(selected, provider: str, done: str, *, no_change: str = "No change.", **persist_kw):
+def _finish_model(selected, provider: str, done: LiteralString, *, no_change: LiteralString = "No change.", **persist_kw):
     """``_persist_model`` + confirmation line when *selected*, else the no-change line.
     Returns the saved model section (None when nothing was selected)."""
     if not selected:

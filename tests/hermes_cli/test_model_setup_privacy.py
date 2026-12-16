@@ -110,3 +110,54 @@ def test_saved_endpoint_menu_hides_path_and_query():
 
     label = _format_aux_current({"base_url": "https://example.test:8080/private-route?key=fixture"})
     assert label == "custom (example.test:8080)"
+
+
+def test_kimi_manual_model_name_is_saved_without_echo(monkeypatch, capsys):
+    from hermes_cli import model_setup_flows as flows, model_setup_flows_common as common, models
+
+    monkeypatch.setattr(flows, "_ensure_flow_api_key", lambda *_: ("", "fixture-key", False))
+    monkeypatch.setattr("hermes_cli.config.get_env_value", lambda _: "")
+    monkeypatch.setitem(models._PROVIDER_MODELS, "moonshot", [])
+    monkeypatch.setattr(common, "line_input", lambda _: "fixture-deployment")
+    persist = Mock()
+    monkeypatch.setattr(common, "_persist_model", persist)
+    flows._model_flow_kimi({})
+    assert persist.call_args.args == ("fixture-deployment", "kimi-coding")
+    out = capsys.readouterr().out
+    assert "Default model saved for Moonshot" in out and "fixture" not in out
+
+
+def test_azure_configuration_persists_inputs_without_echoing_them(monkeypatch, capsys):
+    from hermes_cli import model_setup_flows_azure as azure
+
+    endpoint = "https://example.test/fixture-path"
+    answers = iter([endpoint, "1", "fixture-key", "fixture-deployment"])
+    monkeypatch.setattr(azure, "_ask", lambda *args, **kwargs: next(answers))
+    monkeypatch.setattr(azure, "_azure_detect_transport", lambda *_: ("chat_completions", []))
+    monkeypatch.setattr("hermes_cli.azure_detect.lookup_context_length", lambda *args, **kwargs: 123456)
+    monkeypatch.setattr("hermes_cli.config.get_env_value", lambda _: "")
+    save_key = Mock()
+    monkeypatch.setattr("hermes_cli.config.save_env_value", save_key)
+    model = {}
+    monkeypatch.setattr(azure, "_load_config_model_section", lambda: ({"model": model}, model))
+    commit = Mock()
+    monkeypatch.setattr(azure, "_commit_model_config", commit)
+    config = {}
+    azure._model_flow_azure_foundry(config)
+    save_key.assert_called_once_with("AZURE_FOUNDRY_API_KEY", "fixture-key")
+    commit.assert_called_once_with(config)
+    assert model["base_url"] == endpoint and model["default"] == "fixture-deployment"
+    assert model["context_length"] == 123456
+    out = capsys.readouterr().out
+    assert "OpenAI-style" in out and "Context length: auto-detected" in out
+    assert "fixture" not in out and "123,456" not in out
+
+
+def test_azure_probe_failure_omits_endpoint_and_error_details(monkeypatch, caplog):
+    from hermes_cli import azure_detect
+
+    monkeypatch.setattr(azure_detect, "open_credentialed_url", Mock(side_effect=OSError("fixture-info")))
+    caplog.set_level("DEBUG", logger=azure_detect.__name__)
+    assert azure_detect._http_get_json("https://example.test/fixture-path", "fixture-key") == (0, None)
+    assert "Azure model discovery request failed" in caplog.messages
+    assert "fixture" not in caplog.text

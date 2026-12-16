@@ -75,11 +75,6 @@ def _render_oauth_blocks(statuses):
     _oauth_block("xAI OAuth", statuses.get("xai", {}), "hgnull auth add xai-oauth", (file_row, refresh_row, error_row))
 
 
-_APIKEY_PROVIDERS = {
-    "Z.AI / GLM": ("GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY"), "Kimi / Moonshot": ("KIMI_API_KEY",),
-    "StepFun Step Plan": ("STEPFUN_API_KEY",), "MiniMax": ("MINIMAX_API_KEY",),
-    "MiniMax (China)": ("MINIMAX_CN_API_KEY",), "DeepInfra": ("DEEPINFRA_API_KEY",)}
-
 # Nous Tool Gateway per-feature state: first matching (predicate(feature, nous_auth), text(feature)).
 _FEATURE_STATES = (
     (lambda f, _: f.managed_by_nous, lambda f: "active via Nous subscription"),
@@ -184,10 +179,17 @@ def _render_nous_gateway(ctx):
 
 def _render_apikey_providers(ctx):
     _status._section("API-Key Providers")
-    for pname in _APIKEY_PROVIDERS:
-        env_vars = _APIKEY_PROVIDERS[pname]
+
+    def row(label, *env_vars):
         configured = bool(_status._first_env_value(env_vars)) or pool_holds_credential_for(env_vars)
-        _status._row(pname, configured, "configured" if configured else "not configured (run: hgnull model)", 16, " ")
+        _status._row(label, configured, "configured" if configured else "not configured (run: hgnull model)", 16, " ")
+
+    row("Z.AI / GLM", "GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY")
+    row("Kimi / Moonshot", "KIMI_API_KEY")
+    row("StepFun Step Plan", "STEPFUN_API_KEY")
+    row("MiniMax", "MINIMAX_API_KEY")
+    row("MiniMax (China)", "MINIMAX_CN_API_KEY")
+    row("DeepInfra", "DEEPINFRA_API_KEY")
 
     # LM Studio reachability: probe only when it is the active provider so users with foreign
     # configs see no noise. Auth rejection vs. a silent empty list is the common support case.

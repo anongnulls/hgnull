@@ -61,7 +61,8 @@ def read_board_metadata(board: Optional[str] = None) -> dict:
                 # its directory — trust the filesystem.
                 raw["slug"] = slug
                 meta.update(raw)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # Invalid JSON, encoding or a rejected metadata path all use defaults.
         pass
     meta["db_path"] = str(_kb.kanban_db_path(slug))
     return meta

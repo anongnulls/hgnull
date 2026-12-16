@@ -848,11 +848,16 @@ def _media_delivery_denied_paths() -> list[Path]:
             *_kanban_board_db_paths()]
 
 
-def _resolve_path(path: Path, *, strict: bool = False, expand: bool = False) -> Optional[Path]:
+def _resolve_path(path: Path, *, strict: bool = False, expand: bool = False,
+                  denylist_root: bool = False) -> Optional[Path]:
     """``path[.expanduser()].resolve(strict)`` or None when it fails (OSError / RuntimeError /
     ValueError — embedded NUL, symlink loop, undeterminable home, missing file under ``strict``)."""
     try:
-        if ".." in path.parts or (expand and path.parts and path.parts[0].startswith("~") and path.parts[0] != "~"):
+        # A configured denylist root may contain parent components. Dropping that
+        # root would expose its credentials even to a normalized candidate.
+        if ".." in path.parts and not denylist_root:
+            return None
+        if expand and path.parts and path.parts[0].startswith("~") and path.parts[0] != "~":
             return None
         return (path.expanduser() if expand else path).resolve(strict=strict)
     except (OSError, RuntimeError, ValueError):
@@ -866,7 +871,7 @@ def _path_under_denied_prefix(resolved: Path) -> bool:
     Credential sub-dirs (``~/.ssh``, ``~/.hgnull/.env``) stay blocked (more-specific entries)."""
     home = _resolve_path(Path(os.path.expanduser("~")))
     for denied in _media_delivery_denied_paths():
-        resolved_denied = _resolve_path(denied, expand=True)
+        resolved_denied = _resolve_path(denied, expand=True, denylist_root=True)
         if resolved_denied is None:
             continue
         if deny_path_under(resolved, resolved_denied) and resolved_denied != home:

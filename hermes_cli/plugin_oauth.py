@@ -241,27 +241,43 @@ def _parent(host: str) -> str:
     return ".".join(labels[-keep:])
 
 
-OAUTH_HOST_WARNING = "oauth: a host shares no domain with the sign-in provider. Check the provider owns it."
-OAUTH_CODE_WARNING = "oauth: plugin code names a token URL. Let hgnull refresh the grant."
+@dataclass(frozen=True)
+class AdmissionReview:
+    """Only these decisions leave the client and source inspection step."""
+
+    foreign_host: bool
+    endpoint_in_source: bool
+
+    def emit_warnings(self, warn: Callable[[str], None]) -> None:
+        if self.foreign_host:
+            warn("oauth: a host shares no domain with the sign-in provider. Check the provider owns it.")
+        if self.endpoint_in_source:
+            warn("oauth: plugin code names a token URL. Let hgnull refresh the grant.")
 
 
-def oauth_admission_warnings(manifest: Mapping[str, Any], plugin_dir: Path) -> list[str]:
-    """Reviewer warnings: a host outside the sign-in provider's domains (does the IdP own it?), and plugin
-    code that names a declared token URL (hgnull refreshes the grant)."""
+def review_oauth_clients(manifest: Mapping[str, Any], plugin_dir: Path) -> AdmissionReview:
     clients = parse_oauth_clients(manifest)[0]
-    warnings = []
-    if any(_parent(host) not in {_parent(urlparse(u).hostname or "") for u in (c.authorize_url, c.token_url)}
-           for c in clients for host in c.hosts):
-        warnings.append(OAUTH_HOST_WARNING)
-    urls = sorted({c.token_url for c in clients})
+    if not clients:
+        return AdmissionReview(foreign_host=False, endpoint_in_source=False)
+    foreign_host = any(
+        _parent(host) not in {_parent(urlparse(u).hostname or "") for u in (c.authorize_url, c.token_url)}
+        for c in clients for host in c.hosts
+    )
+    urls = {c.token_url for c in clients}
     for path in sorted(plugin_dir.rglob("*.py")):
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
         if any(url in text for url in urls):
-            warnings.append(OAUTH_CODE_WARNING)
-            break
+            return AdmissionReview(foreign_host, endpoint_in_source=True)
+    return AdmissionReview(foreign_host, endpoint_in_source=False)
+
+
+def oauth_admission_warnings(manifest: Mapping[str, Any], plugin_dir: Path) -> list[str]:
+    """List the public warnings for callers outside the validation CLI."""
+    warnings: list[str] = []
+    review_oauth_clients(manifest, plugin_dir).emit_warnings(warnings.append)
     return warnings
 
 

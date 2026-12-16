@@ -1045,10 +1045,10 @@ class TestConfigGetRedaction:
         assert capsys.readouterr().out.strip() == "[redacted]"
 
     @pytest.mark.parametrize("key, env_line, yaml_line, masked", [
-        # .env-routed keys are credentials unless the suffix is a known non-secret shape.
+        # Environment values can be sensitive even when their names look innocuous.
         ("FAL_KEY", "FAL_KEY=" + SECRET, "", True),
         ("VOICE_TOOLS_OPENAI_KEY", "VOICE_TOOLS_OPENAI_KEY=" + SECRET, "", True),
-        ("TERMINAL_SSH_HOST", "TERMINAL_SSH_HOST=" + SECRET, "", False),
+        ("TERMINAL_SSH_HOST", "TERMINAL_SSH_HOST=" + SECRET, "", True),
         ("mcp_servers.s.env.AWS_SECRET_ACCESS_KEY", "", "    env: {AWS_SECRET_ACCESS_KEY: " + SECRET + "}\n", True),
         # Hyphenated header names fold to snake_case before matching (#84153 reviewer case).
         ("mcp_servers.s.headers.X-API-Key", "", "    headers: {X-API-Key: " + SECRET + "}\n", True),
@@ -1070,7 +1070,7 @@ class TestConfigGetRedaction:
         if masked:
             assert out == "[redacted]"
         else:
-            assert out == {"TERMINAL_SSH_HOST": self.SECRET, "mcp_servers.s.auth": "oauth"}.get(
+            assert out == {"mcp_servers.s.auth": "oauth"}.get(
                 key, "${UNSET_THING_API_KEY}")
 
 

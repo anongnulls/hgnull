@@ -170,7 +170,7 @@ def _resolve_layout(category: str, slug: str, *, hermes_home: str | Path | None 
 
 def _profile_slug(name: str, fallback: str, parent: Path) -> str:
     current = sanitize_isolation_slug(name, fallback=fallback)
-    if len(name or "") > 64 and not (parent / current).exists():
+    if not (parent / current).exists():
         old = sanitize_isolation_slug(name, fallback=fallback, legacy=True)
         if old != current and (parent / old).is_dir():
             return old

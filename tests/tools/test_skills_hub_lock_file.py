@@ -85,3 +85,22 @@ def test_reader_mid_save_sees_complete_hub_state(tmp_path):
     assert all(installed and repos for installed, repos in seen), seen
     assert sorted(lock.load()["installed"]) == ["alpha"]
     assert [t["repo"] for t in taps.list_taps()] == ["o/one", "o/two"]
+
+
+def test_linked_state_never_seeds_or_receives_an_update(tmp_path):
+    import pytest
+
+    for name in ("lock.json", "taps.json"):
+        target = tmp_path / ("saved-" + name)
+        link = tmp_path / name
+        target.write_text('{"installed":{"old":{}},"taps":[{"repo":"org/old"}]}')
+        before = target.read_bytes()
+        link.symlink_to(target)
+        with pytest.raises(OSError):
+            if name == "lock.json":
+                HubLockFile(link).record_install(
+                    "new", "github", "org/new", "community", "safe", "fixture", "new", ["SKILL.md"],
+                )
+            else:
+                TapsManager(link).add("org/new")
+        assert link.is_symlink() and target.read_bytes() == before

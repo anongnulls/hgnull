@@ -118,9 +118,10 @@ def _verify_one(entry: dict, payload_b64: str, trusted: dict) -> bool:
     return False
 
 
-def verify_card_signatures(card: dict | None, trusted_signers: dict, *, require: bool) -> tuple[bool, str]:
+def verify_card_signatures(card: dict | None, trusted_signers: dict | None, *, require: bool) -> tuple[bool, str]:
     """``(trusted, reason)``. ``trusted`` is True when the card's endpoints and skills may be used.
 
+    - **Invalid trust configuration** — refuse the card even when signatures are optional.
     - **No trusted signers configured** — inert. Nothing can be verified, so the card is accepted
       (unchanged behaviour); a card that carries a signature logs a warning. ``require`` overrides
       this and refuses, since verification was asked for but is impossible.
@@ -129,6 +130,8 @@ def verify_card_signatures(card: dict | None, trusted_signers: dict, *, require:
       (the forged-card attack) is never silently accepted.
     - **Unsigned card** — refused only when ``require`` is set.
     """
+    if trusted_signers is None:
+        return False, "A2A_TRUSTED_SIGNERS is configured but could not be loaded"
     if not isinstance(card, dict):
         return (not require), "the Agent Card could not be fetched, so no signature can be verified"
     signatures = card.get("signatures")
@@ -143,6 +146,8 @@ def verify_card_signatures(card: dict | None, trusted_signers: dict, *, require:
             return True, "unverified: no trusted signers configured"
         return True, "no signature to verify"
 
+    if "signatures" in card and not isinstance(signatures, list):
+        return False, "card signatures must be an array"
     if not has_signatures:
         if require:
             return False, "card has no signatures and A2A_TRUSTED_SIGNERS is configured"
@@ -160,11 +165,11 @@ def verify_card_signatures(card: dict | None, trusted_signers: dict, *, require:
     return False, "no signature verified against a trusted signer (forged card or unknown key)"
 
 
-def load_trusted_signers(raw: str) -> dict:
+def load_trusted_signers(raw: str) -> dict | None:
     """Parse ``A2A_TRUSTED_SIGNERS`` into ``{kid: jwk}``. The value is an inline JWKS JSON object
     (``{"keys": [ ... ]}``) or a path to a file holding one. A key with no ``kid`` is kept under a
-    synthetic handle and still tried (see ``_verify_one``). Returns ``{}`` on anything unparseable,
-    so a misconfiguration fails inert rather than blocking all peers."""
+    synthetic handle and still tried (see ``_verify_one``). Only absent configuration returns
+    ``{}``. A configured source that cannot be loaded returns ``None`` to block peer use."""
     raw = (raw or "").strip()
     if not raw:
         return {}
@@ -175,19 +180,20 @@ def load_trusted_signers(raw: str) -> dict:
                 text = handle.read()
         except (OSError, ValueError) as exc:
             logger.warning("A2A: A2A_TRUSTED_SIGNERS could not be read (%s)", type(exc).__name__)
-            return {}
+            return None
     try:
         data = json.loads(text)
-    except ValueError as exc:
-        # JSONDecodeError is a ValueError; a malformed JWKS must fail inert, not block peers.
+    except (ValueError, RecursionError) as exc:
         logger.warning("A2A: A2A_TRUSTED_SIGNERS is not valid JSON (%s)", type(exc).__name__)
-        return {}
+        return None
     keys = data.get("keys") if isinstance(data, dict) else None
-    if not isinstance(keys, list):
-        logger.warning("A2A: A2A_TRUSTED_SIGNERS must be a JWKS object with a 'keys' array")
-        return {}
+    if not isinstance(keys, list) or not keys:
+        logger.warning("A2A: A2A_TRUSTED_SIGNERS must contain a nonempty 'keys' array")
+        return None
     out: dict = {}
     for index, jwk in enumerate(keys):
-        if isinstance(jwk, dict):
-            out[str(jwk.get("kid") or f"__nokid_{index}")] = jwk
+        if not isinstance(jwk, dict) or not isinstance(jwk.get("kty"), str) or not jwk["kty"]:
+            logger.warning("A2A: invalid JWK in A2A_TRUSTED_SIGNERS")
+            return None
+        out[str(jwk.get("kid") or f"__nokid_{index}")] = jwk
     return out

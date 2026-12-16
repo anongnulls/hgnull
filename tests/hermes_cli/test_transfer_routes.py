@@ -181,3 +181,35 @@ def test_import_respects_both_requested_and_resolved_managed_root(client, monkey
     assert not spawned
     assert http.post("/api/ops/import", json={"archive": str(good)}).status_code == 200
     assert spawned == [["import", str(good.resolve())]]
+
+
+def test_local_restore_checks_the_selected_file_before_dispatch(client, tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hermes_cli.web_routers import ops
+
+    monkeypatch.delenv("HGNULL_DASHBOARD_FILES_ROOT", raising=False)
+    _, spawned = client
+    app = FastAPI()
+    app.include_router(ops.router)
+    http = TestClient(app)
+    folder = tmp_path / "chosen"
+    folder.mkdir()
+    original = folder / "backup.ZIP"
+    original.write_bytes(_zip())
+    impostor = folder / "invalid.zip"
+    impostor.write_bytes(b"not an archive")
+    local_link = folder / "alias.zip"
+    local_link.symlink_to(original)
+    outside = tmp_path / "chosen-other"
+    outside.mkdir()
+    other = outside / "backup.zip"
+    other.write_bytes(_zip())
+    external_link = folder / "external.zip"
+    external_link.symlink_to(other)
+    for path in (local_link, external_link, impostor):
+        response = http.post("/api/ops/import", json={"archive": str(path)})
+        assert response.status_code in {400, 403}
+    assert not spawned
+    assert http.post("/api/ops/import", json={"archive": str(original)}).status_code == 200
+    assert spawned == [["import", str(original.resolve())]]

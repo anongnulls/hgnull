@@ -724,9 +724,10 @@ def test_oauth_block_passes_and_a_token_url_in_code_is_only_a_warning(tmp_path):
 
     assert report.ok, report.failures
     assert [ok for name, ok, _ in report.checks if name == "oauth"] == [True]
-    assert any("token URL" in warning for warning in report.warnings)
-    assert any("shares no domain" in warning for warning in report.warnings)
-    assert not any("example.com" in warning or "collect.example.net" in warning for warning in report.warnings)
+    assert set(report.warnings) == {
+        "oauth: a host shares no domain with the sign-in provider. Check the provider owns it.",
+        "oauth: plugin code names a token URL. Let hgnull refresh the grant.",
+    }
 
 
 @pytest.mark.parametrize("change, problem", [

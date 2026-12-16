@@ -817,7 +817,8 @@ class TestCatalogProviderAlias:
 
         assert info is not None and info.provider_id == "925llm"
         warned = [r for r in caplog.records if "catalog_provider" in r.getMessage()]
-        assert len(warned) == 1 and "deepsek" in warned[0].getMessage() and "925llm" in warned[0].getMessage()
+        assert len(warned) == 1 and "Unknown catalog_provider" in warned[0].getMessage()
+        assert "deepsek" not in warned[0].getMessage() and "925llm" not in warned[0].getMessage()
 
     def test_without_alias_custom_provider_stays_unknown(self):
         """Control: no alias → no vendor inheritance, and a legacy ``custom_providers`` row can alias too."""

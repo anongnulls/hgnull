@@ -1992,8 +1992,8 @@ class TestMultiplexConstructionScope:
     def test_default_profile_unscoped_keeps_env_precedence(
         self, monkeypatch, default_profile_env
     ):
-        """Multiplex ON but no scope (the DEFAULT profile constructs
-        unscoped): env is its own bridge output and still wins."""
+        """The unscoped default profile can opt in to its bridged environment."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         from agent.secret_scope import set_multiplex_active
         from plugins.platforms.a2a.adapter import A2AAdapter
         from gateway.config import PlatformConfig

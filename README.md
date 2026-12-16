@@ -59,6 +59,16 @@ Tavily search and page extraction require `TAVILY_API_KEY`. Anonymous vendor sea
 
 The managed web gateway is disabled. A saved `web.backend: nous` or `web.use_gateway: true` blocks direct requests even with saved keys. An explicit `web.search_backend` or `web.extract_backend` overrides that choice only for its own capability. A lone `nous` capability pin also prevents paid autodetection for an unconfigured sibling.
 
+### Resuming work after a credential upgrade
+
+**Upgrade all processes sharing a profile together.** Stop the gateway, CLI sessions and background workers before upgrading. Keep an encrypted, consistent backup of the complete profile, including the session store and credential sidecars. Older versions cannot verify new launch-key receipts or reliably recognize spent refresh tokens. Never mix versions on a shared store or open an upgraded profile with an older build.
+
+To roll back, stop every writer first. Restore a complete pre-upgrade backup into a separate profile or start with an empty profile if no backup exists. A restored refresh token may already be spent. Revoke affected grants at the provider and sign in again before resuming work. Keep the upgraded profile isolated.
+
+If a session reports an older credential binding, check the provider in the same profile and start a fresh session with `/new`. The previous transcript remains available. Start a new delegation for any task that reports an older endpoint binding.
+
+For a revoked or spent grant, run `hgnull auth add <provider>` and complete the sign-in prompt. Use `hgnull auth add claude-code` for a Claude subscription. An older spent-rotation record blocks the affected credential source. Leave that record in place to prevent replay. Independent grants remain usable. A borrowed credential keeps its existing cooldown when its fingerprint is upgraded.
+
 ## Profiles, egress controls, and reporting
 
 State lives under `~/.hgnull` by default and can be isolated per process with `HGNULL_HOME`. Spawned external harnesses (Claude Code, Codex app-server, ACP clients) run inside `<HGNULL_HOME>/providers/<driver>/` and local stdio MCP servers run inside `<HGNULL_HOME>/mcp/<server-id>/` with bare allowlisted environments, while ambient host environment variables, working-directory `.env` files, cloud SDK credential chains (`~/.aws`, `~/.config/gcloud`, `~/.azure`), and host browser profile auto-discovery are disabled by default (set `HGNULL_ALLOW_AMBIENT_AUTH=1` to opt in to host auth fallback, or `BU_CDP_WS`/`BU_CDP_URL` for explicit CDP browser endpoints). Sending prompts, running tools, or enabling messaging gateways transmits data to whichever providers, external CLIs, or endpoints you configure. See [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md) for details on what the egress guards and automated checks cover, and [SECURITY.md](SECURITY.md) for private security and privacy reporting.

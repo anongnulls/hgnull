@@ -391,6 +391,14 @@ def test_board_directory_honors_dashboard_root(client, tmp_path, monkeypatch):
     assert denied.status_code == 403
     allowed = client.post(endpoint, json={"slug": "two", "default_workdir": str(root)})
     assert allowed.status_code == 200
+    assert kb.read_board_metadata("two")["default_workdir"] == str(root.resolve())
+    denied_update = client.patch(f"{endpoint}/two", json={"default_workdir": root.anchor})
+    assert denied_update.status_code == 403
+    assert kb.read_board_metadata("two")["default_workdir"] == str(root.resolve())
+    nested = root / "checkout"
+    nested.mkdir()
+    assert client.patch(f"{endpoint}/two", json={"default_workdir": str(nested)}).status_code == 200
+    assert kb.read_board_metadata("two")["default_workdir"] == str(nested.resolve())
 
 
 @pytest.mark.platforms("posix")

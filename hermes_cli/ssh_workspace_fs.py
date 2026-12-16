@@ -466,16 +466,17 @@ def open_parent():
 
 def verify_leaf(fd):
     try:
-        mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+        leaf = os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
         return
-    if stat.S_ISLNK(mode):
+    if stat.S_ISLNK(leaf.st_mode):
         fail("EACCES")
-    if not stat.S_ISREG(mode):
+    if not stat.S_ISREG(leaf.st_mode):
         fail("ENOTREG")
+    return leaf
 
 def save(fd):
-    verify_leaf(fd)
+    original = verify_leaf(fd)
     tmp = ".save-" + secrets.token_hex(16)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     temp_fd = os.open(tmp, flags, 0o600, dir_fd=fd)
@@ -491,9 +492,16 @@ def save(fd):
                     fail("EACCES")
             finally:
                 os.close(current)
-            verify_leaf(fd)
+            existing = verify_leaf(fd)
+            if (existing is None) != (original is None):
+                fail("EACCES")
+            if existing is not None and not os.path.samestat(original, existing):
+                fail("EACCES")
             if not os.path.samestat(os.fstat(temp_fd), os.stat(tmp, dir_fd=fd, follow_symlinks=False)):
                 fail("EACCES")
+            if existing is not None:
+                # Restore ordinary permissions only after writing. Never transfer special bits.
+                os.fchmod(temp_fd, existing.st_mode & 0o777)
             os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
     except BaseException:
         os.unlink(tmp, dir_fd=fd)

@@ -3138,13 +3138,13 @@ def set_config_value(key: str, value: str, force: bool = False):
 def get_config_value(key: str, *, as_json: bool = False, raw: bool = False):
     """Print a resolved setting. Credential fields stay masked even with ``--raw``
     because stdout can become part of a persistent session transcript."""
-    from hermes_cli.config_env_routing import is_env_setting_key, read_env_setting
+    from hermes_cli.config_env_routing import env_setting_for_display, is_env_setting_key
 
     if _is_env_config_key(key) or is_env_setting_key(key):
         if _is_secret_config_key(key):
             value = _MISSING if get_env_value(key.upper()) is None else "[redacted]"
         else:
-            env_value = read_env_setting(key)
+            env_value = env_setting_for_display(key)
             value = _MISSING if env_value is None else env_value
     else:
         # Mirror set_config_value: read the canonical display.platforms path.

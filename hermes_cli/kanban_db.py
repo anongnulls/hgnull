@@ -407,7 +407,9 @@ def kanban_home() -> Path:
     fork the board per profile and break the dispatcher/worker handoff."""
     override = os.environ.get("HGNULL_KANBAN_HOME", "").strip()
     if override:
-        return Path(override).expanduser()
+        # Give configured scratch boards a stable absolute identity before the
+        # delegation fence checks the resolved root and the pinned database.
+        return Path(override).expanduser().absolute()
     from hermes_constants import get_default_hermes_root
     return get_default_hermes_root()
 
@@ -479,13 +481,11 @@ def get_current_board() -> str:
             # utf-8-sig read fix (ours): tolerate BOM-persisted current-board files.
             val = f.read_text(encoding="utf-8-sig").strip()
             if val:
-                try:
-                    normed = _normalize_board_slug(val)
-                    if normed and board_exists(normed):
-                        return normed
-                except ValueError:
-                    pass
-    except OSError:
+                normed = _normalize_board_slug(val)
+                if normed and board_exists(normed):
+                    return normed
+    except (OSError, ValueError):
+        # A rejected selection path is as unusable as a malformed slug.
         pass
     return DEFAULT_BOARD
 

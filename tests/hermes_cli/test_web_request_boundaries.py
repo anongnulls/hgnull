@@ -127,10 +127,18 @@ def test_assets_and_local_writes_fail_closed_when_parent_changes(tmp_path):
         asset_path(root / "old", "../private/app.css")
 
 
-def test_port_probes_use_concrete_addresses():
+def test_port_probes_use_concrete_addresses(monkeypatch):
     import ipaddress
+    import socket
+    import sys
+    from types import SimpleNamespace
     from hermes_cli.web_server_port_holder import probe_addresses
 
+    interfaces = {"test": [
+        SimpleNamespace(family=socket.AF_INET, address="192.0.2.1"),
+        SimpleNamespace(family=socket.AF_INET6, address="2001:db8::1"),
+    ]}
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(net_if_addrs=lambda: interfaces))
     for wildcard in ("0.0.0.0", "::"):
         addresses = probe_addresses(wildcard)
         assert addresses and all(not ipaddress.ip_address(a).is_unspecified for a in addresses)

@@ -69,19 +69,23 @@ def new_attachment(dest_dir: Path, safe_name: str) -> Iterator[tuple[Path, Binar
             except FileExistsError:
                 index += 1
                 name = f"{stem} ({index}){dot}{ext}"
-        with os.fdopen(fd, "wb") as stream:
+        stream = os.fdopen(fd, "wb")
+        created = None
+        try:
             created = os.fstat(stream.fileno())
-            try:
-                yield directory / name, stream
+            yield directory / name, stream
+            stream.close()
+        except BaseException:
+            # A second flush can fail too. Keep the original error and still
+            # roll back only the file created by this upload.
+            with suppress(Exception):
                 stream.close()
-            except BaseException:
-                stream.close()
-                # Never remove a replacement if the upload name changed while streaming.
-                with suppress(FileNotFoundError):
+            if created is not None:
+                with suppress(OSError):
                     current = os.stat(target, dir_fd=parent, follow_symlinks=False)
                     if os.path.samestat(created, current):
                         os.unlink(target, dir_fd=parent)
-                raise
+            raise
 
 
 def read_log(path: Path, tail_bytes: Optional[int]) -> tuple[Optional[str], int]:

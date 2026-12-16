@@ -100,7 +100,7 @@ def gateway_pid_in_update_scope(pid: int, scope: set[Path] | None = None) -> boo
 
 
 def partition_gateway_pids_by_scope(pids, scope: set[Path] | None = None) -> tuple[list[int], list[tuple[int, str | None]]]:
-    """``(owned, foreign)`` split of *pids*; ``foreign`` pairs each PID with its home (None = unreadable)."""
+    """Split by ownership, returning only a reason label (None = unreadable) beside skipped PIDs."""
     scope = update_scope_homes() if scope is None else scope
     owned: list[int] = []
     foreign: list[tuple[int, str | None]] = []
@@ -109,12 +109,9 @@ def partition_gateway_pids_by_scope(pids, scope: set[Path] | None = None) -> tup
         if verdict:
             owned.append(pid)
         else:
-            home = None
-            if verdict is False:
-                with suppress(Exception):
-                    from hermes_cli.dashboard_procs import _hermes_home_for_pid
-                    home = _hermes_home_for_pid(pid)
-            foreign.append((pid, home))
+            # Discovery already made the decision. Re-reading the process environment
+            # here would send a private path to every caller and race a PID change.
+            foreign.append((pid, "foreign" if verdict is False else None))
     return owned, foreign
 
 
@@ -291,7 +288,7 @@ def describe_skipped_runtime(kind: str, name: str, home: str | None, *, checkout
     """One notice line for a runtime the update leaves alone (foreign home or checkout, or
     unreadable ownership)."""
     if checkout is not None:
-        return f"  ↷ {name}: {kind} of another hgnull checkout ({checkout}) — left alone (not restarted)"
+        return f"  ↷ {name}: {kind} of another hgnull checkout — left alone (not restarted)"
     if home is None:
         return f"  ↷ {name}: {kind} whose hgnull home could not be read — left alone (not restarted)"
     return f"  ↷ {name}: {kind} of another hgnull home — left alone (not restarted)"

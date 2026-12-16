@@ -2,6 +2,7 @@
 
 import os
 import shlex
+import stat
 import subprocess
 import sys
 
@@ -60,10 +61,22 @@ def test_save_checks_remote_home_and_sensitive_names(workspace, name):
         fs.write_text(name, "update", max_bytes=100)
 
 
+@pytest.mark.parametrize("mode", [0o644, 0o600, 0o750, 0o1755])
+def test_save_preserves_only_ordinary_permissions(workspace, mode):
+    fs, work = workspace
+    path = work / "existing.txt"
+    path.write_text("before")
+    path.chmod(mode)
+    fs.write_text(path.name, "after", max_bytes=10)
+    assert path.read_text() == "after"
+    assert stat.S_IMODE(path.stat().st_mode) == mode & 0o777
+
+
 def test_save_and_rename(workspace):
     fs, work = workspace
     path = work / "file 'one'.txt"
     assert fs.write_text(path.name, "old", max_bytes=3) == (str(path), 3)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
     text = "héllo\r\n"
     size = len(text.encode())
     with pytest.raises(SshWorkspaceFsError, match="EFBIG"):

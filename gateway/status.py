@@ -241,7 +241,10 @@ def _get_process_hermes_home() -> Path:
     """Launch-home HGNULL_HOME for identity files (PID, lock, status, markers):
     ``get_hermes_home()`` honors the per-session ``_HERMES_HOME_OVERRIDE`` and would misroute
     them."""
-    return get_process_hermes_home()
+    home = get_process_hermes_home()
+    # Normalize parent components in the trusted launch setting before appending
+    # metadata names. Preserve ordinary profile aliases and never resolve a leaf.
+    return home.resolve(strict=False) if ".." in home.parts else home
 
 
 def _canonical_hermes_home(path: Path | str) -> Path:

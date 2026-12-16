@@ -1,6 +1,7 @@
 """Regression checks for dashboard host, path and redirect selection."""
 
 import socket
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
@@ -110,6 +111,8 @@ async def test_password_login_keeps_next_in_query_only(target, expected, monkeyp
 def test_wildcard_resolution_only_probes_concrete_hosts(monkeypatch):
     from hermes_cli import web_server_lifecycle, web_server_port_holder, webapp_access
 
+    interface = SimpleNamespace(family=socket.AF_INET, address="192.0.2.1")
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(net_if_addrs=lambda: {"test": [interface]}))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args: [(None, None, None, None, ("0.0.0.0", 0))])
     monkeypatch.setattr(web_server_port_holder, "gateway_port_after_migration", lambda port: None)
     conflict, free = Mock(return_value=False), Mock(return_value=True)
@@ -118,8 +121,7 @@ def test_wildcard_resolution_only_probes_concrete_hosts(monkeypatch):
     assert not web_server_lifecycle._port_bind_conflict("host.invalid", 9000)
     assert webapp_access._port_free("host.invalid", 9000)
     for probe in (conflict, free):
-        assert probe.called
-        assert all(call.args[0] not in ("host.invalid", "0.0.0.0") for call in probe.call_args_list)
+        assert {call.args[0] for call in probe.call_args_list} == {"127.0.0.1", "192.0.2.1"}
 
     monkeypatch.setattr(socket, "getaddrinfo", Mock(side_effect=socket.gaierror()))
     assert not webapp_access._port_free("host.invalid", 9000)

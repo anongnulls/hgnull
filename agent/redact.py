@@ -1238,12 +1238,20 @@ def _is_sensitive_url_param(name: str) -> bool:
             or _is_python_repr_secret_key(_JSON_VALUE_SUFFIX_RE.sub("", decoded)))
 
 
-def _redact_strict_url_credentials(text: str) -> str:
+_PRIVATE_LINK_PARAMS = frozenset({
+    "token", "code", "signature", "sig", "x-amz-signature", "x-amz-credential",
+    "x-amz-security-token", "x-goog-signature", "x-goog-credential",
+})
+
+
+def _redact_strict_url_credentials(text: str, *, private_link: bool = False) -> str:
     """Strict egress-boundary redaction of URL credentials (absolute, relative and
     network references); preserves keys, separators, public params, hosts, paths."""
     text = _STRICT_URL_PARAM_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}=***"
-        if _is_sensitive_url_param(m.group(2)) else m.group(0), text)
+        if _is_sensitive_url_param(m.group(2))
+        and not (private_link and m.group(2).casefold() in _PRIVATE_LINK_PARAMS)
+        else m.group(0), text)
     return _STRICT_URL_USERINFO_RE.sub("//***:***@", text)
 
 
@@ -1817,6 +1825,15 @@ def redact_for_egress(text: str, *, urls: bool = False, keep_phone_numbers: bool
     if "earer" in text.lower():  # IGNORECASE regex; the gate must fold case too (#108807)
         text = _BEARER_RESIDUE_RE.sub("Bearer [redacted]", text)
     return text
+
+
+def redact_for_private_terminal(text: str) -> str:
+    """Preserve signed HTTPS links on opt-in, still masking URL passwords and API keys."""
+    clean = redact_for_egress(text)
+    # Only the captured HTTPS URLs (odd indexes) can contain navigable link parameters.
+    parts = re.split(r"""((?:^|[\s(<\[])https://[^\s<>"']+)""", clean, flags=re.IGNORECASE)
+    return "".join(_redact_strict_url_credentials(part, private_link=bool(i % 2))
+                   for i, part in enumerate(parts))
 
 
 def redact_terminal_output(output: str, command: str | None = None, *, force: bool = False) -> str:

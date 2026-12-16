@@ -84,12 +84,14 @@ def test_scratch_home_update_never_rewrites_the_account_unit_or_another_checkout
     unit = _unit(tmp_path, other, root)
     update_launch_files.refresh_launch_files()
     assert unit.read_text(encoding="utf-8").endswith(STALE) and events == []
-    assert f"another Hermes checkout ({other.resolve()})" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "another hgnull checkout" in out and str(other.resolve()) not in out
     unit.write_text(f'[Service]\nExecStart="/usr/bin/python3" "-I" "-c" "import sys; sys.path.insert(0, \'{spaced}\')" '
                     f'"gateway" "run"\nEnvironment="HGNULL_HOME={root}"\n{STALE}', encoding="utf-8")
     update_launch_files.refresh_launch_files()
     assert unit.read_text(encoding="utf-8").endswith(STALE) and events == []
-    assert f"another Hermes checkout ({spaced.resolve()})" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "another hgnull checkout" in out and str(spaced.resolve()) not in out
 
     # The launchd restart applies the same checkout rule before ``launchd_restart`` refreshes the plist.
     import plistlib
@@ -100,7 +102,7 @@ def test_scratch_home_update_never_rewrites_the_account_unit_or_another_checkout
     monkeypatch.setattr(gateway_cli, "get_launchd_plist_path", lambda: plist)
     monkeypatch.setattr(gateway_cli, "launchd_restart", lambda: events.append(("launchd_restart",)))
     assert fleet._restart_launchd_gateway_after_update(supervision_verify=False) == ([], [])
-    assert events == [] and "launchd job of another Hermes checkout" in capsys.readouterr().out
+    assert events == [] and "launchd job of another hgnull checkout" in capsys.readouterr().out
 
     # Control: this checkout's own stale unit is still rewritten and reloaded.
     unit = _unit(tmp_path, _updater_code_root(), root)

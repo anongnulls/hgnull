@@ -71,7 +71,7 @@ def _model_flow_openrouter(config, current_model=""):
     selected = _prompt_model_selection(
         openrouter_models, current_model=current_model, pricing=pricing, confirm_provider="openrouter",
         confirm_base_url=OPENROUTER_BASE_URL, confirm_api_key=_resolved or existing_key)
-    _finish_model(selected, "openrouter", f"Default model set to: {selected} (via OpenRouter)",
+    _finish_model(selected, "openrouter", "Default model saved for OpenRouter.",
                   base_url=OPENROUTER_BASE_URL, api_mode="chat_completions")
 
 
@@ -95,7 +95,7 @@ def _model_flow_ai_gateway(config, current_model=""):
     models_list = ai_gateway_model_ids(force_refresh=True)
     pricing = get_pricing_for_provider("ai-gateway", force_refresh=True)
     selected = _prompt_model_selection(models_list, current_model=current_model, pricing=pricing)
-    _finish_model(selected, "ai-gateway", f"Default model set to: {selected} (via Vercel AI Gateway)",
+    _finish_model(selected, "ai-gateway", "Default model saved for Vercel AI Gateway.",
                   base_url=AI_GATEWAY_BASE_URL, api_mode="chat_completions")
 
 
@@ -498,10 +498,10 @@ def _model_flow_kimi(config, current_model=""):
     is_coding_plan = existing_key.startswith("sk-kimi-")
     if is_coding_plan:
         effective_base = resolve_provider_base_url(provider_id, existing_key, pconfig.inference_base_url, "", bundled_only=True)
-        print(f"  Detected Kimi Coding Plan key → {effective_base}")
+        print("  Detected Kimi Coding Plan key.")
     else:
         effective_base = pconfig.inference_base_url
-        print(f"  Using Moonshot endpoint → {effective_base}")
+        print("  Using the Moonshot endpoint.")
     # Clear any manual base URL override so auto-detection works at runtime
     if base_url_env and get_env_value(base_url_env):
         save_env_value(base_url_env, "")
@@ -512,7 +512,8 @@ def _model_flow_kimi(config, current_model=""):
         model_list, "Enter model name: ", current_model=current_model, confirm_provider=provider_id,
         confirm_base_url=effective_base, confirm_api_key=existing_key)
     # api_mode is dropped so the runtime auto-detects it from the URL.
-    _finish_model(selected, provider_id, f"Default model set to: {selected} (via {'Kimi Coding' if is_coding_plan else 'Moonshot'})",
+    _finish_model(selected, provider_id,
+                  "Default model saved for Kimi Coding." if is_coding_plan else "Default model saved for Moonshot.",
                   base_url=effective_base, drop_api_mode=True)
 
 
@@ -564,7 +565,7 @@ def _model_flow_stepfun(config, current_model=""):
     selected = _pick_model_or_prompt(
         model_list, "Model name: ", current_model=current_model, confirm_provider=provider_id,
         confirm_base_url=effective_base, confirm_api_key=existing_key)
-    model = _finish_model(selected, provider_id, f"Default model set to: {selected} (via {pconfig.name})",
+    model = _finish_model(selected, provider_id, "Default model saved.",
                           base_url=effective_base, drop_api_mode=True)
     if model is not None:
         # Sync the caller's config dict so the setup wizard's final save_config(config) preserves our model
@@ -813,7 +814,7 @@ def _model_flow_api_key_provider(config, provider_id, current_model=""):
         selected = normalize_opencode_model_id(provider_id, selected)
     # OpenCode pins its api_mode; everyone else drops it so the runtime auto-detects.
     _finish_model(
-        selected, provider_id, f"Default model set to: {selected} (via {pconfig.name})", base_url=effective_base,
+        selected, provider_id, "Default model saved.", base_url=effective_base,
         api_mode=opencode_model_api_mode(provider_id, selected) if selected and is_opencode else None,
         drop_api_mode=not is_opencode)
 
@@ -855,7 +856,7 @@ def _model_flow_anthropic(config, current_model=""):
         current_model=current_model, confirm_provider="anthropic")
     # Clear base_url: resolve_runtime_provider() always hardcodes Anthropic's URL, and a
     # stale value can contaminate other providers on a later switch.
-    _finish_model(selected, "anthropic", f"Default model set to: {selected} (via Anthropic)", drop_base_url=True, drop_api_mode=True)
+    _finish_model(selected, "anthropic", "Default model saved for Anthropic.", drop_base_url=True, drop_api_mode=True)
 
 
 # ── Generic flow for plugin providers without a bespoke `_model_flow_*` ────────────────────────────
@@ -1016,5 +1017,5 @@ def _model_flow_plugin_provider(config, provider_id, current_model=""):
     selected = _pick_model_or_prompt(
         model_list, "Model name: ", current_model=current_model, confirm_provider=provider_id,
         confirm_base_url=base_url, confirm_api_key=api_key, notes=notes)
-    _finish_model(selected, provider_id, f"Default model set to: {selected} (via {profile.display_name or provider_id})",
+    _finish_model(selected, provider_id, "Default model saved for this provider.",
                   base_url=base_url or None, api_mode=profile.api_mode or None)

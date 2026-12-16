@@ -149,6 +149,10 @@ def _append_spent_rotation_sidecar(source_path: Path, fingerprints: list) -> Non
     sidecar = _spent_rotation_sidecar_path(source_path)
     try:
         merged = _read_spent_rotation_sidecar(source_path)
+        from agent.credential_persistence import is_legacy_secret_fingerprint
+        if any(is_legacy_secret_fingerprint(fp) for fp in merged):
+            # Preserve the source quarantine even when the rolling list fills.
+            return
         merged.update(fingerprints)
         payload = json.dumps({
             "version": 1,
@@ -194,8 +198,10 @@ def is_rotation_consumed_uncommitted(secret: Any, *, source_path: Optional[Path]
     recorded = _read_spent_rotation_sidecar(source_path)
     if fingerprint in recorded:
         return True
-    from agent.credential_persistence import matches_secret_fingerprint
-    return any(matches_secret_fingerprint(str(secret).strip(), fp) for fp in recorded if len(fp) == 23)
+    # An old spent record cannot prove which token is safe. Quarantine just
+    # this singleton. A fresh, independently authorized grant stays eligible.
+    from agent.credential_persistence import is_legacy_secret_fingerprint
+    return any(is_legacy_secret_fingerprint(fp) for fp in recorded)
 
 
 def entry_rotation_is_spent(entry: Any) -> bool:

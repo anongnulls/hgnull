@@ -80,3 +80,16 @@ def test_save_trajectory_keeps_embedded_tool_call_and_response_json_parseable(tm
     assert len(blocks) == 6
     assert [b["name"] for b in blocks[:3]] == ["terminal", "terminal", "http_request"]
     assert blocks[2]["arguments"]["url"] == "https://api.example"
+
+
+def test_tool_secret_url_is_fully_masked_even_after_userinfo_redaction(tmp_path):
+    path = tmp_path / "trajectory.jsonl"
+    fields = {"api_key": "//user:fixture@example.invalid/private-path",
+              "url": "//user:fixture@example.invalid/public-path"}
+    text = "<tool_call>" + json.dumps(fields) + "</tool_call>"
+    save_trajectory([{"from": "gpt", "value": text}], "test-model", True, filename=str(path))
+    raw = path.read_text(encoding="utf-8")
+    assert "private-path" not in raw and "fixture" not in raw
+    assert "public-path" in raw
+    value = json.loads(raw)["conversations"][0]["value"]
+    assert json.loads(value.removeprefix("<tool_call>").removesuffix("</tool_call>"))["api_key"] == "***"

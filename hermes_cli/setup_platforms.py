@@ -54,14 +54,14 @@ def save_prompted(env_var: str, question: str, *, password: bool = False, succes
                    skip_msg: str | None = None, transform=None) -> str:
     """Prompt, persist the (optionally transformed) answer when non-empty, and report either way.
 
-    ``success_msg`` may reference ``{value}``. Returns the raw answer ("" when skipped).
+    Legacy {value} placeholders show a fixed marker. Only the caller gets the raw answer.
     """
     from hermes_cli.setup import print_success, print_warning, prompt, save_env_value
     value = prompt(question, password=password)
     if value:
         save_env_value(env_var, transform(value) if transform else value)
         if success_msg:
-            print_success(success_msg.format(value=value))
+            print_success(success_msg.format(value="[hidden]"))
     elif skip_msg:
         print_warning(skip_msg)
     return value
@@ -91,8 +91,9 @@ def _save_port(env_var: str, value: str, default: str) -> None:
     if not value:
         return
     try:
-        save_env_value(env_var, str(int(value)))
-        print_success(f"Webhook port set to {value}")
+        port = int(value)
+        save_env_value(env_var, str(port))
+        print_success(f"Webhook port set to {port}")
     except ValueError:
         print_warning(f"Invalid port number, using default {default}")
 

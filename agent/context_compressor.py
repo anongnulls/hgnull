@@ -2082,12 +2082,7 @@ class ContextCompressor(
         if not getattr(self, "_log_init_summary", False):
             return
         self._log_init_summary = False
-        logger.info(
-            "Context compressor initialized: context_length=%d threshold=%d (%.0f%%) target_ratio=%.0f%% "
-            "tail_budget=%d",
-            self._resolved_context_length, self.threshold_tokens, self.threshold_percent * 100,
-            self.summary_target_ratio * 100, self.tail_token_budget,
-        )
+        logger.info("Context compressor initialized with a resolved context window")
 
     def _resolve_context_length(self) -> int:
         """Resolve and cache the model's context length on first access."""

@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import base64
 import datetime
+import os
+from contextlib import contextmanager
 import uuid
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urljoin
 
-from tools.private_output import open_private_binary, write_private_bytes
+from tools.private_output import open_private_binary
 from utils.spill_safety import ensure_spill_dir
 
 # Generated deliverables live in ``cache/generated/<media>/``, OUTSIDE the transient
@@ -33,9 +35,25 @@ _MAX_SAVE_URL_REDIRECTS = 5
 
 def cache_dir(kind: str) -> Path:
     """Return ``$HGNULL_HOME/cache/<kind>/``, creating parents as needed."""
-    from hermes_constants import get_hermes_home
-    path = get_hermes_home() / "cache" / kind
-    return ensure_spill_dir(path)
+    from hermes_constants import get_hermes_home, get_managed_system
+    home = get_hermes_home()
+    # Managed homes inherit their shared setgid group and service umask.
+    return ensure_spill_dir(home / "cache" / kind, private=get_managed_system(home) is None)
+
+
+@contextmanager
+def _open_media(path: Path):
+    """Keep staging private and publish exclusively, honoring managed group access."""
+    from hermes_constants import get_managed_system
+    from utils.files import default_new_file_mode
+
+    with open_private_binary(path, exclusive=True) as handle:
+        yield handle
+        if os.name == "posix" and get_managed_system() is not None:
+            mode = default_new_file_mode()
+            if mode is not None:
+                handle.flush()
+                os.fchmod(handle.fileno(), mode & 0o660)
 
 
 def cache_path(kind: str, prefix: str, extension: str) -> Path:
@@ -47,7 +65,9 @@ def cache_path(kind: str, prefix: str, extension: str) -> Path:
 def save_bytes(kind: str, raw: bytes, *, prefix: str, extension: str) -> Path:
     """Write raw bytes to the cache and return the absolute path."""
     path = cache_path(kind, prefix, extension)
-    write_private_bytes(path, raw, exclusive=True)
+    with _open_media(path) as handle:
+        if handle.write(raw) != len(raw):
+            raise OSError("Incomplete media write")
     return path
 
 
@@ -122,7 +142,7 @@ def save_url(
                     )
                 path = cache_path(kind, prefix, extension)
                 bytes_written = 0
-                with open_private_binary(path, exclusive=True) as fh:
+                with _open_media(path) as fh:
                     for chunk in response.iter_bytes(chunk_size=chunk_size):
                         if not chunk:
                             continue

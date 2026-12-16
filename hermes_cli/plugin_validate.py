@@ -191,9 +191,7 @@ def _check_requires_env(report: ValidationReport, manifest: dict) -> None:
 def _check_oauth(report: ValidationReport, manifest: dict, plugin_dir: Path) -> None:
     """``oauth:`` clients (hermes_cli.plugin_oauth): shape, https and declared variables fail admission; a
     host outside the IdP's domains and plugin code that names a token URL are reviewer warnings."""
-    from hermes_cli.plugin_oauth import (
-        OAUTH_CODE_WARNING, OAUTH_HOST_WARNING, OAuthClient, oauth_admission_problems, oauth_admission_warnings,
-    )
+    from hermes_cli.plugin_oauth import OAuthClient, oauth_admission_problems, review_oauth_clients
 
     if manifest.get("oauth") in (None, []):
         report.add("oauth", True, "not declared")
@@ -212,10 +210,7 @@ def _check_oauth(report: ValidationReport, manifest: dict, plugin_dir: Path) -> 
         report.add("oauth", False, detail)
     else:
         report.add("oauth", True, "clients valid")
-    warnings = oauth_admission_warnings(manifest, plugin_dir)
-    for label in (OAUTH_HOST_WARNING, OAUTH_CODE_WARNING):
-        if label in warnings:
-            report.warn(label)
+    review_oauth_clients(manifest, plugin_dir).emit_warnings(report.warn)
 
 
 # ─── Capability probe (subprocess-isolated) ──────────────────────────────────

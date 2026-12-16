@@ -284,3 +284,22 @@ class TestCorruptCacheRowDegradation:
             out = mod.cached_provider_model_ids("openrouter")
         assert out == ["live-model"]
         live.assert_called_once()
+
+
+def test_catalog_cache_admission_skips_password_kdf_and_preserves_identity(monkeypatch):
+    from hermes_cli import models
+
+    monkeypatch.setattr("agent.fingerprints.persistent_digest", lambda *a, **k: pytest.fail("password derivation"))
+    monkeypatch.setattr(models, "_provider_env", lambda name: "fixture-one")
+    first = models._credential_fingerprint("openrouter")
+    assert first == models._credential_fingerprint("openrouter")
+    monkeypatch.setattr(models, "_provider_env", lambda name: "fixture-two")
+    assert first != models._credential_fingerprint("openrouter")
+    assert models._catalog_fingerprint("custom", ["same"]) != models._catalog_fingerprint("provider", ["same"])
+
+    custom = models._custom_endpoint_fingerprint
+    expected = custom("demo", "chat", {"x": "1", "y": "2"})
+    assert expected == custom("demo", "chat", {"y": "2", "x": "1"})
+    assert expected != custom("other", "chat", {"x": "1", "y": "2"})
+    assert expected != custom("demo", "responses", {"x": "1", "y": "2"})
+    assert expected != custom("demo", "chat", {"x": "3", "y": "2"})

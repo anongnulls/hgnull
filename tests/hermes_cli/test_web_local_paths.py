@@ -69,3 +69,13 @@ def test_git_discovery_stops_at_locked_root(tmp_path):
     assert _fs_find_git_root(child, root) is None
     (root / ".git").mkdir()
     assert _fs_find_git_root(child, root) == str(root)
+
+
+def test_windows_drive_must_be_registered(monkeypatch):
+    from hermes_cli import web_paths
+
+    monkeypatch.setattr(web_paths.os, "listdrives", lambda: ["C:\\", "Q:\\"], raising=False)
+    assert web_paths._drive_root("q:") == Path("Q:\\")
+    for drive in ("D:", "1:", "C", "Ç:", r"\\server\share", r"\\?\C:"):
+        with pytest.raises(HTTPException):
+            web_paths._drive_root(drive)

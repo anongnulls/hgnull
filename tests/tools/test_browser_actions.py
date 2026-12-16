@@ -1,7 +1,10 @@
 """The browser tool accepts browser operations, never host programs."""
 
 import json
+import re
 import subprocess
+from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -114,8 +117,6 @@ def test_browser_grant_never_approves_python(monkeypatch):
 
 
 def test_failed_capture_is_not_returned_or_kept(tmp_path, monkeypatch, calls):
-    from pathlib import Path
-
     saved = []
 
     def failed(command, payload, env, timeout):
@@ -130,3 +131,14 @@ def test_failed_capture_is_not_returned_or_kept(tmp_path, monkeypatch, calls):
     assert not result["success"] and result["output"] == ""
     assert "screenshot_path" not in result
     assert len(saved) == 1 and not saved[0].parent.exists()
+
+
+def test_dogfood_browser_examples_use_supported_actions():
+    from tools.browser_actions import parse_actions
+
+    root = Path(__file__).resolve().parents[2]
+    skill = (root / "skills/software-development/dogfood/SKILL.md").read_text(encoding="utf-8")
+    examples = re.findall(r"```python\n(.*?)```", skill, re.DOTALL)
+    assert examples
+    for example in examples:
+        assert parse_actions(dedent(example))

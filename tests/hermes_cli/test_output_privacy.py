@@ -136,3 +136,41 @@ def test_service_definition_rejects_credentials_before_writing(tmp_path):
     unit = '[Service]\nEnvironment="PATH=/bin"\n'
     _write_systemd_unit(path, unit)
     assert path.read_text() == unit
+
+
+@pytest.mark.platforms("posix")
+def test_only_system_wide_units_are_readable_by_the_service_user(tmp_path):
+    import stat
+    from hermes_cli.gateway import _write_systemd_unit
+
+    path = tmp_path / "demo.service"
+    for system, mode in ((False, 0o600), (True, 0o644), (False, 0o600)):
+        _write_systemd_unit(path, '[Service]\nEnvironment="PATH=/bin"\n', system=system)
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+    with pytest.raises(ValueError):
+        _write_systemd_unit(path, '[Service]\nEnvironment="API_KEY=hidden"\n', system=True)
+    assert "hidden" not in path.read_text()
+
+
+def test_stale_turn_limit_warning_omits_the_environment_value(monkeypatch, capsys):
+    from hermes_cli import config_show
+
+    monkeypatch.setattr(config_show._cfg, "load_env", lambda: {"HGNULL_MAX_ITERATIONS": "sensitive-demo"})
+    config_show._show_model_section({"agent": {"max_turns": 10}})
+    out = capsys.readouterr().out
+    assert "stale HGNULL_MAX_ITERATIONS" in out and "sensitive-demo" not in out
+
+
+@pytest.mark.platforms("posix")
+def test_private_system_unit_is_stale_until_rewritten_by_the_validated_writer(tmp_path, monkeypatch):
+    from hermes_cli import gateway
+
+    path = tmp_path / "demo.service"
+    unit = '[Service]\nEnvironment="PATH=/bin"\n'
+    monkeypatch.setattr(gateway, "get_systemd_unit_path", lambda system: path)
+    monkeypatch.setattr(gateway, "_sync_hermes_home_from_systemd_unit", lambda system: None)
+    monkeypatch.setattr(gateway, "generate_systemd_unit", lambda **kw: unit)
+    gateway._write_systemd_unit(path, unit)
+    assert not gateway.systemd_unit_is_current(system=True)
+    gateway._write_systemd_unit(path, unit, system=True)
+    assert gateway.systemd_unit_is_current(system=True)

@@ -101,3 +101,55 @@ def test_generic_pick_after_a_coding_plan_outage_is_probed_again(zai_home, monke
     later = _time.time() + zai_kimi._ZAI_PROBE_FAILURE_TTL_SECONDS + 1
     monkeypatch.setattr(zai_kimi.time, "time", lambda: later)
     assert resolve_api_key_provider_credentials("zai")["base_url"] == "https://api.z.ai/api/coding/paas/v4"
+
+
+def _write_old_endpoint(home, *, url="https://api.z.ai/api/coding/paas/v4"):
+    # Legacy 16-character SHA-256 prefix of the fixture string "synthetic-plan".
+    cached = {"base_url": url, "endpoint_id": "coding-global", "key_hash": "42fa695eb607508e"}
+    store = {"version": 1, "providers": {"zai": {"detected_endpoint": cached}}}
+    path = home / "auth.json"
+    path.write_text(json.dumps(store), encoding="utf-8")
+    return path, cached
+
+
+def test_old_plan_endpoint_requires_fresh_proof_and_is_rebound(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+
+    home, probed = zai_home
+    path, cached = _write_old_endpoint(home)
+    monkeypatch.setattr(zai, "_zai_unpersisted_endpoints", {})
+    for _ in range(2):
+        assert zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1]) == cached["base_url"]
+    assert probed == [cached["base_url"] + "/chat/completions"]
+    migrated = json.loads(path.read_text())["providers"]["zai"]["detected_endpoint"]
+    assert migrated["key_hash"] == persistent_digest("synthetic-plan", purpose="zai-endpoint")
+    assert migrated["endpoint_id"] == cached["endpoint_id"] and migrated["base_url"] == cached["base_url"]
+
+
+@pytest.mark.parametrize("status", [401, 503])
+def test_old_plan_outage_never_charges_wallet_or_overwrites_binding(zai_home, monkeypatch, status):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.auth_constants import AuthError
+
+    home, probed = zai_home
+    path, cached = _write_old_endpoint(home)
+    before = path.read_bytes()
+    monkeypatch.setattr(zai, "_zai_unpersisted_endpoints", {})
+    monkeypatch.setattr(zai.httpx, "post", lambda url, **kw: probed.append(url) or _Resp(status))
+    for _ in range(2):
+        with pytest.raises(AuthError, match="GLM_BASE_URL") as exc:
+            zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1])
+        assert exc.value.retryable == (status == 503)
+    assert set(probed) == {cached["base_url"] + "/chat/completions"}
+    assert path.read_bytes() == before
+
+
+def test_unknown_legacy_endpoint_is_never_contacted(zai_home):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.auth_constants import AuthError
+
+    home, probed = zai_home
+    _write_old_endpoint(home, url="https://other.invalid/example")
+    with pytest.raises(AuthError, match="GLM_BASE_URL"):
+        zai.detect_cached_zai_base_url("synthetic-plan", zai.ZAI_ENDPOINTS[2][1])
+    assert not probed

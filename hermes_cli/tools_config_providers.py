@@ -1002,7 +1002,7 @@ def _configure_vision_backend() -> None:
         else:
             vision_cfg.pop("model", None)
         save_config(config)
-        _print_success(f"  Vision set to custom endpoint{f' ({model})' if model else ''}")
+        _print_success("  Vision set to custom endpoint")
     else:
         _print_info("  Skipped vision configuration")
 

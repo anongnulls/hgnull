@@ -307,11 +307,22 @@ def _process_single_prompt(
         return _failure_result(prompt_index, batch_num, str(e))
 
 
-def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
+def _prompt_fingerprint(prompt: str) -> str:
+    """Identify distinct prompts that display the same redaction across worker restarts."""
+    from agent.fingerprints import persistent_digest
+
+    return persistent_digest(prompt, purpose="batch-resume-v1")
+
+
+def _append_jsonl(path: Path, row: dict[str, Any], *, original_prompt: str) -> None:
     """Append one JSON row and fsync so a crash never loses an acknowledged prompt."""
     # Discarded prompts and metadata need the same protection as conversations.
+    safe_row = redact_trajectory_value(row)
+    if original_prompt and redact_trajectory_value(original_prompt) != original_prompt:
+        # Keep resume metadata local to the batch file. Never hash the masked copy.
+        safe_row["prompt_fingerprint"] = _prompt_fingerprint(original_prompt)
     with open_private_text(path) as f:
-        f.write(json.dumps(redact_trajectory_value(row), ensure_ascii=False) + "\n")
+        f.write(json.dumps(safe_row, ensure_ascii=False) + "\n")
         f.flush()
         os.fsync(f.fileno())
 
@@ -340,6 +351,7 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
         result = _process_single_prompt(prompt_index, prompt_data, batch_num, config)
 
         if result["success"] and result["trajectory"]:
+            original_prompt = _entry_prompt_text(prompt_data)
             reasoning = result.get("reasoning_stats", {})
             if not reasoning.get("has_any_reasoning", True):
                 print(f"   🚫 Prompt {prompt_index} discarded (no reasoning in any turn)")
@@ -352,8 +364,8 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
                 _append_jsonl(batch_output_file, {
                     "prompt_index": prompt_index,
                     "discarded": "no_reasoning",
-                    "prompt": _entry_prompt_text(prompt_data),
-                })
+                    "prompt": original_prompt,
+                }, original_prompt=original_prompt)
                 continue
 
             # Normalize for a consistent schema across all entries.
@@ -372,7 +384,7 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
                 "toolsets_used": result["toolsets_used"],
                 "tool_stats": _normalize_tool_stats(raw_tool_stats),  # {tool: {count, success, failure}}
                 "tool_error_counts": _normalize_tool_error_counts(raw_error_counts)  # {tool: failure_count}
-            })
+            }, original_prompt=original_prompt)
         _merge_tool_stats(batch_tool_stats, result.get("tool_stats", {}))
         _merge_reasoning_stats(batch_reasoning_stats, result.get("reasoning_stats", {}))
 
@@ -549,7 +561,7 @@ class BatchRunner:
             atomic_json_write(self.checkpoint_file, checkpoint_data)
 
     def _scan_completed_prompts_by_content(self) -> set:
-        """Prompt texts already processed, scanned from every ``batch_*.jsonl``.
+        """Original texts or tagged fingerprints of completed prompts from every ``batch_*.jsonl``.
 
         Matching on content rather than index lets resume recover even when indices
         don't line up. Failed entries are skipped (retried); discard tombstones count
@@ -570,8 +582,10 @@ class BatchRunner:
                             entry = json.loads(line.strip())
                             if not isinstance(entry, dict) or entry.get("failed", False):
                                 continue
-                            prompt_text = _entry_prompt_text(entry)
-                            if prompt_text:
+                            fingerprint = entry.get("prompt_fingerprint")
+                            if isinstance(fingerprint, str) and fingerprint:
+                                completed_prompts.add(("fingerprint", fingerprint))
+                            elif prompt_text := _entry_prompt_text(entry):
                                 completed_prompts.add(prompt_text)
                         except json.JSONDecodeError:
                             continue
@@ -585,20 +599,15 @@ class BatchRunner:
         filtered_dataset = []
         skipped_indices = []
 
+        fingerprints = {item[1] for item in completed_prompts if isinstance(item, tuple)}
         for idx, entry in enumerate(self.dataset):
-            prompt_text = entry.get("prompt", "").strip()
-
-            # Also check conversations format
-            if not prompt_text:
-                conversations = entry.get("conversations", [])
-                for msg in conversations:
-                    role = msg.get("role") or msg.get("from")
-                    if role in {"user", "human"}:
-                        prompt_text = (msg.get("content") or msg.get("value", "")).strip()
-                        break
-
-            # Saved rows carry the redacted human turn, so match that form too.
-            if prompt_text in completed_prompts or redact_trajectory_value(prompt_text) in completed_prompts:
+            prompt_text = _entry_prompt_text(entry)
+            # Older files only have text. A masked legacy row cannot prove that
+            # a different original prompt was completed, so retry on ambiguity.
+            if prompt_text in completed_prompts or (
+                fingerprints and prompt_text != redact_trajectory_value(prompt_text)
+                and _prompt_fingerprint(prompt_text) in fingerprints
+            ):
                 skipped_indices.append(idx)
             else:
                 filtered_dataset.append((idx, entry))
@@ -617,6 +626,7 @@ class BatchRunner:
             print("\n✅ All prompts have already been processed!")
             return False
         self.batches = _chunk(filtered_entries, self.batch_size)
+        self._resumed_indices = set(skipped_indices)
         _banner("📊 RESUME SUMMARY")
         print(f"   Original dataset size:     {len(self.dataset):,} prompts")
         print(f"   Already completed:         {len(skipped_indices):,} prompts")
@@ -753,6 +763,9 @@ class BatchRunner:
                                 invalid_preview = invalid_tools[0][:50] + "..." if len(invalid_tools[0]) > 50 else invalid_tools[0]
                                 print(f"   ⚠️  Filtering corrupted entry (batch {batch_num}): invalid tool '{invalid_preview}'")
                                 continue
+                            if "prompt_fingerprint" in data:
+                                del data["prompt_fingerprint"]
+                                line = json.dumps(data, ensure_ascii=False) + "\n"
                             outfile.write(line)
                         except json.JSONDecodeError:
                             filtered_entries += 1
@@ -819,6 +832,9 @@ class BatchRunner:
 
         # Index tracking is secondary to content matching (backward compatibility).
         completed_prompts_set = set(checkpoint_data.get("completed_prompts", []))
+        if resume and hasattr(self, "_resumed_indices"):
+            # A reordered dataset can give a pending prompt an old completed index.
+            completed_prompts_set = self._resumed_indices.copy()
         start_time = time.time()
 
         # Checkpoint writes happen in the parent process; keep a lock for safety.

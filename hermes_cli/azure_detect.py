@@ -110,11 +110,11 @@ def _http_get_json(url: str, api_key: Any, timeout: float = 6.0, *,
                 return resp.status, None
     except HTTPError as exc:
         return exc.code, None
-    except (URLError, TimeoutError, OSError) as exc:
-        logger.debug("azure_detect: GET %s failed: %s", url, exc)
+    except (URLError, TimeoutError, OSError):
+        logger.debug("Azure model discovery request failed")
         return 0, None
-    except Exception as exc:  # pragma: no cover — defensive
-        logger.debug("azure_detect: GET %s unexpected error: %s", url, exc)
+    except Exception:  # pragma: no cover — defensive
+        logger.debug("Unexpected Azure model discovery error")
         return 0, None
 
 
@@ -157,7 +157,7 @@ def _probe_openai_models(base_url: str, api_key: Any, *, token_provider: TokenPr
         if status == 200 and body is not None:
             ids = _extract_model_ids(body)
             if ids:
-                logger.info("azure_detect: /models probe OK at %s (%d models)", url, len(ids))
+                logger.info("Azure model discovery succeeded (%d models)", len(ids))
                 return True, ids
             # 200 + empty list still counts as "OpenAI shape, no models listed".
             if isinstance(body, dict) and "data" in body:
@@ -261,8 +261,8 @@ def lookup_context_length(model: str, base_url: str, api_key: Any = "", *,
     token, _mode = _resolve_credential(api_key, token_provider)
     try:
         n = get_model_context_length(model_id, base_url=base_url, api_key=token or "")
-    except Exception as exc:
-        logger.debug("azure_detect: context length lookup failed: %s", exc)
+    except Exception:
+        logger.debug("Azure context length lookup failed")
         return None
     return n if isinstance(n, int) and n > 0 and n != DEFAULT_FALLBACK_CONTEXT else None
 

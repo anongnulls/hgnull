@@ -23,6 +23,26 @@ def _under_root(base: Path, relative: Path) -> Path:
     return Path(resolved)
 
 
+def _drive_root(drive: str) -> Path:
+    """Select a registered Windows drive without probing a client-supplied device."""
+    if len(drive) != 2 or not drive.isascii() or not drive[0].isalpha() or drive[1] != ":":
+        raise HTTPException(400, "Invalid drive")
+    try:
+        if hasattr(os, "listdrives"):
+            drives = os.listdrives()
+        else:  # Python 3.11 on Windows
+            import ctypes
+
+            mask = ctypes.windll.kernel32.GetLogicalDrives()
+            drives = [f"{chr(65 + i)}:\\" for i in range(26) if mask & (1 << i)]
+    except OSError:
+        raise HTTPException(400, "Cannot list local drives") from None
+    for root in drives:
+        if root.upper() == drive.upper() + "\\":
+            return Path(root)
+    raise HTTPException(400, "Unknown drive")
+
+
 def local_path(text: str, *, session_base: str | None = None) -> Path:
     """Rebuild a local selection from ordinary filesystem components.
 
@@ -43,9 +63,9 @@ def local_path(text: str, *, session_base: str | None = None) -> Path:
         parts = parts[1:]
     elif path.anchor:
         if path.drive:
-            if not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isalpha():
+            if not path.is_absolute():
                 raise HTTPException(400, "Invalid drive")
-            result = Path(path.drive + os.sep)
+            result = _drive_root(path.drive)
         else:
             result = Path(os.sep)
         parts = parts[1:]

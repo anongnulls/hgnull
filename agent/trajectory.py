@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List
 
-from agent.redact import redact_for_egress
+from agent.redact import is_secret_field_name, redact_for_egress
 from utils.private_output import open_private_text
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,9 @@ def _redact_json(value: Any) -> Any:
 
 
 def _redact_field(key: Any, value: str) -> str:
+    # A URL pass can remove userinfo but leave an opaque credential in the path.
+    if value and (is_secret_field_name(key) or str(key).casefold() in {"cookie", "set-cookie", "x-api-key"}):
+        return "***"
     cleaned = _redact_text(value)
     if cleaned != value:
         return cleaned

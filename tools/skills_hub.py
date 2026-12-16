@@ -18,8 +18,9 @@ import socket
 import stat
 import threading
 import time
+import uuid
 from contextvars import ContextVar
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, List, Optional
@@ -32,7 +33,6 @@ from utils.url_safety import is_safe_url
 from utils.url_safety import create_ssrf_safe_client
 from tools.website_policy import check_website_access
 from tools.skills_hub_models import _normalize_lock_install_path, _validate_skill_name
-from utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -341,24 +341,27 @@ class _JsonStateFile:
         self.path = path if path is not None else type(self).DEFAULT_PATH()
 
     @contextmanager
-    def _open_state(self):
+    def _state_directory(self, *, create: bool = False):
         # The profile itself may be a configured symlink. Once resolved,
         # neither the hub subdirectories nor the state file may redirect it.
         path = self.path
         if path.name not in {"lock.json", "taps.json"}:
             raise OSError("Unexpected hub state filename")
         profile_layout = path.parent.parts[-2:] == ("skills", ".hub")
-        base = (path.parents[2] if profile_layout else path.parent).resolve(strict=True)
+        profile = path.parents[2] if profile_layout else path.parent
+        if create:
+            from hermes_constants import mkdir_under_hermes_home
+            mkdir_under_hermes_home(profile)
+        base = profile.resolve(strict=True)
         parts = ("skills", ".hub") if profile_layout else ()
         if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
-            target = base.joinpath(*parts, path.name)
-            expected = target.lstat()
-            if target.resolve(strict=True) != target or not stat.S_ISREG(expected.st_mode):
-                raise OSError("Invalid hub state path")
-            with target.open(encoding="utf-8-sig") as handle:
-                if not os.path.samestat(expected, os.fstat(handle.fileno())):
-                    raise OSError("Hub state changed during open")
-                yield handle
+            for part in parts:
+                base = base / part
+                if create:
+                    base.mkdir(exist_ok=True)
+                if base.resolve(strict=True) != base:
+                    raise OSError("Invalid hub directory")
+            yield base / path.name, None
             return
 
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -366,26 +369,77 @@ class _JsonStateFile:
             directory = os.open(base, flags)
             stack.callback(os.close, directory)
             for part in parts:
+                if create:
+                    try:
+                        os.mkdir(part, dir_fd=directory)
+                    except FileExistsError:
+                        pass
                 directory = os.open(part, flags, dir_fd=directory)
                 stack.callback(os.close, directory)
-            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            yield path.name, directory
+
+    @staticmethod
+    def _state_stat(target, directory):
+        info = os.stat(target, dir_fd=directory, follow_symlinks=False)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise OSError("Invalid hub state file")
+        return info
+
+    @contextmanager
+    def _open_state(self):
+        with self._state_directory() as (target, directory):
+            expected = self._state_stat(target, directory) if directory is None else None
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(target, flags, dir_fd=directory)
             with os.fdopen(fd, encoding="utf-8-sig") as handle:
-                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                    raise OSError("Invalid hub state file")
+                opened = os.fstat(fd)
+                if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink > 1
+                        or (expected is not None and not os.path.samestat(expected, opened))):
+                    raise OSError("Hub state changed during open")
                 yield handle
 
-    def _read(self) -> dict:
+    def _read(self, *, updating: bool = False) -> dict:
         try:
             with self._open_state() as state:
                 return json.load(state)
-        except (ValueError, OSError):
-            return json.loads(json.dumps(self.EMPTY))
+        except (ValueError, FileNotFoundError):
+            pass
+        except OSError:
+            # A rejected path can look empty to readers but must never seed a rewrite.
+            if updating:
+                raise
+        return json.loads(json.dumps(self.EMPTY))
 
     def _write(self, data: dict, **dumps_kwargs) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Temp + rename: another process (CLI vs desktop install) reading mid-write would see an
-        # empty file, load EMPTY and save a lock that drops every other installed skill.
-        atomic_write_text(self.path, json.dumps(data, indent=2, **dumps_kwargs) + "\n", preserve_mode=True)
+        # Keep the validated parent open through publication. Unlike the general
+        # symlink-preserving writer, replace only an ordinary hub state entry.
+        from utils.files import default_new_file_mode
+
+        with self._state_directory(create=True) as (target, directory):
+            try:
+                previous = self._state_stat(target, directory)
+            except FileNotFoundError:
+                previous = None
+            name = f".hub-{uuid.uuid4().hex}.tmp"
+            temp = name if directory is not None else target.with_name(name)
+            fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(json.dumps(data, indent=2, **dumps_kwargs) + "\n")
+                    handle.flush()
+                    if previous is not None and hasattr(os, "fchown"):
+                        with suppress(OSError):
+                            os.fchown(fd, previous.st_uid, previous.st_gid)
+                    mode = stat.S_IMODE(previous.st_mode) if previous is not None else default_new_file_mode()
+                    if mode is not None and hasattr(os, "fchmod"):
+                        os.fchmod(fd, mode & 0o666)
+                    os.fsync(fd)
+                os.replace(temp, target, src_dir_fd=directory, dst_dir_fd=directory)
+            except BaseException:
+                with suppress(OSError):
+                    os.unlink(temp, dir_fd=directory)
+                raise
 
     def _update(self, mutate: Callable[[dict], bool], **dumps_kwargs) -> bool:
         """Re-read, ``mutate`` and save under a cross-process lock; the file is rewritten only
@@ -403,7 +457,7 @@ class _JsonStateFile:
                 ))
             except (OSError, TimeoutError):
                 logger.warning("Updating %s without its lock", self.path, exc_info=True)
-            data = self._read()
+            data = self._read(updating=True)
             changed = mutate(data)
             if changed:
                 self._write(data, **dumps_kwargs)

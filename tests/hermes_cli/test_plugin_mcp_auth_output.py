@@ -120,3 +120,31 @@ def test_token_cache_debug_omits_server_and_exception(monkeypatch, caplog):
         assert not mcp_config._oauth_tokens_saved(marker)
     assert "Could not check" in caplog.text
     assert marker not in caplog.text
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_plugin_review_reports_only_decisions(tmp_path, capsys, monkeypatch, as_json):
+    marker = "opaque-example-value"
+    endpoint = f"https://sign.example.org/token?info={marker}"
+    client = {"id": "test", "authorize_url": "https://sign.example.org/auth",
+              "token_url": endpoint, "scopes": ["read"], "hosts": [f"{marker}.example.net"],
+              "client_id_env": "SAMPLE_CLIENT_ID"}
+    manifest = {
+        "name": "sample", "version": "1", "description": "sample", "oauth": [client],
+        "requires_env": ["SAMPLE_CLIENT_ID"],
+    }
+    (tmp_path / "plugin.yaml").write_text(json.dumps(manifest))
+    (tmp_path / "client.py").write_text(f"# {endpoint}\n")
+    review = plugin_oauth.review_oauth_clients(manifest, tmp_path)
+    assert vars(review) == {"foreign_host": True, "endpoint_in_source": True}
+    warnings = plugin_oauth.oauth_admission_warnings(manifest, tmp_path)
+    assert len(warnings) == 2 and all(marker not in warning for warning in warnings)
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit):
+        plugins_cmd_catalog.cmd_validate(str(tmp_path), as_json=as_json)
+    output = capsys.readouterr()
+    assert marker not in output.out + output.err
+    if as_json:
+        assert set(warnings).issubset(json.loads(output.out)["warnings"])
+    else:
+        assert all(warning in output.out for warning in warnings)

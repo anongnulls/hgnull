@@ -41,9 +41,9 @@ def _entry(cred_id: str, token: str, **over) -> dict:
 
 def _fp(token: str) -> str:
     """The stable non-secret identity the cache assigns to an opaque API-key token."""
-    from agent.fingerprints import persistent_digest
+    from agent.fingerprints import cache_digest
 
-    return "fp:" + persistent_digest(token, purpose="account-usage")[:32]
+    return "fp:" + cache_digest("account-usage", token).hex()[:32]
 
 
 def _snapshot(used: float, *, resets_in_hours: float = 2.0, scope: str = "account") -> AccountUsageSnapshot:

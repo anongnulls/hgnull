@@ -5,7 +5,7 @@ import json
 import logging
 from dataclasses import asdict
 
-from agent.credential_persistence import fingerprint_secret_value, matches_secret_fingerprint
+from agent.credential_persistence import fingerprint_secret_value, is_legacy_secret_fingerprint, matches_secret_fingerprint
 from persistence.core.errors import AuthorityRefusal
 
 logger = logging.getLogger(__name__)
@@ -433,6 +433,9 @@ def recover_config_secrets(authority, policy, skip=None):
             if value is _ABSENT or not _matches(value, fingerprint):
                 if route is None:
                     route = _route_paths(policy)
+                if value is not _ABSENT and tuple(path) in route and is_legacy_secret_fingerprint(fingerprint):
+                    raise AuthorityRefusal('launch_credentials_unavailable', field=_field(path),
+                                           detail='older credential binding; verify provider settings and use /new')
                 _refuse_or_drop(path, value, route, source.get('session'), dropped, reported_as)
                 continue
             values[tuple(path)] = value

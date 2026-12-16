@@ -1380,35 +1380,36 @@ def cmd_mcp_reauth(args):
     name = getattr(args, "name", None)
     flow = getattr(args, "flow", None)
     if getattr(args, "all", False):
-        # Keep public names separate from their OAuth configuration. Resolve
-        # only the current server's credentials at the point of use.
-        oauth_servers = [
-            server_name for server_name in servers
-            if servers[server_name].get("auth") == "oauth" and servers[server_name].get("url")
-        ]
-        if not oauth_servers:
+        # Retain only validated public names in the list used for display and
+        # routing. Look up each configuration when that server is contacted.
+        public_names: list[str] = []
+        for label, config in servers.items():
+            if config.get("auth") != "oauth" or not config.get("url"):
+                continue
+            if not isinstance(label, str) or not label.strip() or not label.isprintable():
+                _error("Invalid server name")
+                continue
+            public_names.append(label)
+        if not public_names:
             _info("No OAuth-based MCP servers found in config.")
             return
         print()
-        _info(f"Re-authenticating {len(oauth_servers)} OAuth server(s) one at a time...")
+        _info(f"Re-authenticating {len(public_names)} OAuth server(s) one at a time...")
         succeeded = 0
-        for index, n in enumerate(oauth_servers, 1):
-            if not n.isprintable() or display_text(n) != n:
-                _error("Invalid server name")
-                continue
+        for index, server_name in enumerate(public_names, 1):
             print()
-            print(color(f"  ── Server {index} of {len(oauth_servers)} ──", Colors.CYAN + Colors.BOLD))
-            server_config = servers[n]
-            if (_reauth_oauth_server(n, server_config, flow=flow) if flow is not None else _reauth_oauth_server(n, server_config)):
+            print(color(f"  ── Server {index} of {len(public_names)} ──", Colors.CYAN + Colors.BOLD))
+            options = {"flow": flow} if flow is not None else {}
+            if _reauth_oauth_server(server_name, servers[server_name], **options):
                 succeeded += 1
         print()
-        _success(f"Re-authenticated {succeeded}/{len(oauth_servers)} server(s)")
+        _success(f"Re-authenticated {succeeded}/{len(public_names)} server(s)")
         return
     if not name:
         _error("Specify a server name, or use --all to re-auth every OAuth server.")
         _info("Usage: hgnull mcp reauth <name>   |   hgnull mcp reauth --all")
         return
-    if not name.isprintable() or display_text(name) != name:
+    if not isinstance(name, str) or not name.strip() or not name.isprintable():
         _error("Invalid server name")
         return
     cfg = _lookup_server(name, servers)

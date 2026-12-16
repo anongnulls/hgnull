@@ -133,15 +133,22 @@ def probe_addresses(host: str) -> tuple[str, ...]:
                 return ()
         if not is_wildcard(ip):
             return (ip.compressed,)
-    addresses = {"::1" if family == socket.AF_INET6 else "127.0.0.1"}
+    # A loopback-only fallback can miss a listener on another interface.
+    # An empty tuple means the automatic port chooser cannot prove availability.
     try:
         import psutil
+    except ImportError:
+        return ()
+    addresses = set()
+    try:
         for group in psutil.net_if_addrs().values():
             for interface in group:
                 if interface.family == family and not is_wildcard(ipaddress.ip_address(interface.address)):
                     addresses.add(interface.address)
-    except (ImportError, OSError, ValueError):
-        pass  # The eventual listener still handles any conflicts on unavailable interfaces.
+    except (OSError, ValueError, psutil.Error):
+        return ()
+    if addresses:
+        addresses.add("::1" if family == socket.AF_INET6 else "127.0.0.1")
     return tuple(sorted(addresses))
 
 

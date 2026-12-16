@@ -1608,8 +1608,8 @@ def kill_gateway_processes(force: bool = False, exclude_pids: set | None = None,
     if all_profiles:
         from hermes_cli.update_fleet_scope import partition_gateway_pids_by_scope
         pids, foreign = partition_gateway_pids_by_scope(pids)
-        for pid, home in foreign:
-            ownership = "another hgnull home" if home else "an unreadable home"
+        for pid, reason in foreign:
+            ownership = "another hgnull home" if reason == "foreign" else "an unreadable home"
             print(f"↷ PID {pid}: gateway of {ownership} — left alone")
     for pid in pids:
         try:
@@ -3034,7 +3034,7 @@ def _prepare_service_launcher(*, system: bool = False, run_as_user: str | None =
         reset_hermes_home_override(token)
 
 
-def _write_systemd_unit(path: Path, unit: str) -> None:
+def _write_systemd_unit(path: Path, unit: str, *, system: bool = False) -> None:
     """Only non-credential runtime pointers belong in a service definition."""
     from hermes_cli.gateway_bundled_env import BUNDLED_RESOURCE_ENV_VARS
     from utils.files import atomic_write_text
@@ -3047,7 +3047,8 @@ def _write_systemd_unit(path: Path, unit: str) -> None:
             assignments = shlex.split(value)
             if not assignments or any(pair.partition("=")[0] not in allowed for pair in assignments):
                 raise ValueError("Unexpected environment setting in service definition")
-    atomic_write_text(path, unit, mode=0o600)
+    # Unprivileged gateway status also reads root-installed system units.
+    atomic_write_text(path, unit, mode=0o644 if system else 0o600)
 
 
 def generate_systemd_unit(system: bool = False, run_as_user: str | None = None) -> str:
@@ -3189,7 +3190,14 @@ def systemd_unit_is_current(system: bool = False) -> bool:
     if not unit_path.exists():
         return False
 
-    installed = unit_path.read_text(encoding="utf-8-sig")
+    # Regenerate old root-only units through the validated writer. Never
+    # broaden an existing definition's permissions without checking its contents.
+    if system and not unit_path.stat().st_mode & 0o004:
+        return False
+    try:
+        installed = unit_path.read_text(encoding="utf-8-sig")
+    except PermissionError:
+        return False
     expected_user = _read_systemd_user_from_unit(unit_path) if system else None
     expected = generate_systemd_unit(system=system, run_as_user=expected_user)
     # Ignore directives older systemd drops (RestartMaxDelaySec, RestartSteps) to avoid a perpetual "outdated" flag.
@@ -3245,7 +3253,7 @@ def refresh_systemd_unit_if_needed(system: bool = False) -> bool:
         return False
 
     _prepare_service_launcher(system=system, run_as_user=expected_user)
-    _write_systemd_unit(unit_path, new_unit)
+    _write_systemd_unit(unit_path, new_unit, system=system)
     _run_systemctl(["daemon-reload"], system=system, check=True, timeout=30)
     print(f"↻ Updated gateway {_service_scope_label(system)} service definition to match the current hgnull install")
     return True
@@ -3478,7 +3486,7 @@ def systemd_install(
         sys.exit(1)
     print(f"Installing {scope_label} systemd service to: {unit_path}")
     _prepare_service_launcher(system=system, run_as_user=run_as_user)
-    _write_systemd_unit(unit_path, new_unit)
+    _write_systemd_unit(unit_path, new_unit, system=system)
 
     _run_systemctl(["daemon-reload"], system=system, check=True, timeout=30)
     if enable_on_startup:

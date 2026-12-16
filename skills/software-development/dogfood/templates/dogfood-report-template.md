@@ -50,10 +50,9 @@
 **Screenshot:**
 MEDIA:{screenshot_path}
 
-**Console Errors** (if applicable):
-```
-{console_error_output}
-```
+**Diagnostic evidence** (if collected separately)
+
+{diagnostic_source_and_observation}
 
 ---
 
@@ -72,6 +71,10 @@ MEDIA:{screenshot_path}
 
 ### Features Tested
 - {list_of_features_exercised}
+
+### Unavailable through `browser_exec`
+- Console-error collection
+- Accessibility-tree inspection and scripted keyboard navigation
 
 ### Not Tested / Out of Scope
 - {areas_not_covered_and_why}

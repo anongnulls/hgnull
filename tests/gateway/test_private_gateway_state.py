@@ -165,3 +165,139 @@ def test_single_profile_routes_require_registered_home(tmp_path, monkeypatch):
         home.rmdir()
         assert resolve("worker") is module._PROFILE_REJECTED
         home.mkdir()
+
+
+def test_mapping_opens_checked_absolute_path_only(tmp_path, monkeypatch):
+    from pathlib import Path
+    from gateway import whatsapp_identity
+
+    opened = []
+
+    def record_read(path):
+        opened.append(path)
+        return '"456"'
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(whatsapp_identity, "read_metadata", record_read)
+    assert whatsapp_identity._read_mapping(Path("session"), "123") == "456"
+    assert whatsapp_identity._read_mapping(Path("session/../other"), "123") == ""
+    assert opened == [Path.cwd() / "session" / "lid-mapping-123.json"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+@pytest.mark.parametrize("linked", ["cron", "cron/output", "cron/output/job"])
+def test_delivery_rejects_linked_directories_before_mkdir(tmp_path, monkeypatch, linked):
+    from gateway import delivery
+
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    outside.mkdir()
+    link = home / linked
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(delivery, "get_hermes_home", lambda: home)
+    router = delivery.DeliveryRouter(delivery.GatewayConfig())
+    with pytest.raises(PermissionError):
+        router._deliver_local("sample", "job", None, None)
+    if linked != "cron/output/job":
+        with pytest.raises(PermissionError):
+            router._save_full_output("sample", "job")
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_delivery_allows_linked_home_but_rejects_linked_leaf(tmp_path, monkeypatch):
+    from datetime import datetime
+    from pathlib import Path
+    from types import SimpleNamespace
+    from gateway import delivery
+
+    root, home = tmp_path / "root", tmp_path / "home"
+    root.mkdir()
+    home.symlink_to(root, target_is_directory=True)
+    monkeypatch.setattr(delivery, "get_hermes_home", lambda: home)
+    monkeypatch.setattr(delivery, "datetime", SimpleNamespace(now=lambda: datetime(2026, 1, 1)))
+    router = delivery.DeliveryRouter(delivery.GatewayConfig())
+    output = Path(router._deliver_local("sample", "job", None, None)["path"])
+    assert "sample" in output.read_text()
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    private = tmp_path / "outside"
+    output.unlink()
+    output.symlink_to(private)
+    with pytest.raises(PermissionError):
+        router._deliver_local("sample", "job", None, None)
+    assert not private.exists()
+    assert router._save_full_output("sample", "job").read_text() == "sample"
+
+
+def test_media_denies_normalized_home_and_rejects_parent_in_candidate(tmp_path, monkeypatch):
+    from gateway.platforms import base
+    from gateway import media_policy
+
+    home = tmp_path / "private"
+    home.mkdir()
+    (tmp_path / "other").mkdir()
+    store = home / "auth.json"
+    store.write_text("{}")
+    public = tmp_path / "report.txt"
+    public.write_text("sample")
+    monkeypatch.setattr(base, "get_hermes_home", lambda: tmp_path / "other" / ".." / "private")
+    monkeypatch.setattr(base, "_media_delivery_allowed_roots", lambda: [])
+    monkeypatch.setattr(media_policy, "media_delivery_strict", lambda: False)
+    assert base.validate_media_delivery_path(str(public)) == str(public.resolve())
+    assert base.validate_media_delivery_path(str(store)) is None
+    assert base.validate_media_delivery_path(str(home / ".." / public.name)) is None
+
+
+def test_authority_matches_only_normalized_served_home(tmp_path):
+    from types import SimpleNamespace
+    from gateway.session_authorities import SessionAuthorities, authority_for_home
+
+    home = tmp_path / "worker"
+    home.mkdir()
+    registry = SessionAuthorities(home)
+    authority = object()
+    registry.add(home, authority)
+    runner = SimpleNamespace(session_authorities=registry)
+    assert authority_for_home(runner, home / ".." / "worker") is authority
+    assert authority_for_home(runner, home / ".." / "foreign") is None
+
+
+def test_runtime_metadata_uses_normalized_process_home(tmp_path, monkeypatch):
+    from gateway import status
+    from gateway.runtime_ownership import ProfileOwnership
+
+    profiles = tmp_path / "profiles"
+    (profiles / "x").mkdir(parents=True)
+    home = profiles / "worker"
+    home.mkdir()
+    monkeypatch.setenv("HGNULL_HOME", str(profiles / "x" / ".." / "worker"))
+    ownership = ProfileOwnership()
+    try:
+        ownership.reserve([status._get_process_hermes_home()])
+        assert status._get_pid_path().parent == home.resolve()
+        assert status._get_runtime_status_path().parent == home.resolve()
+        assert status._read_gateway_lock_record()["hermes_home"] == str(home.resolve())
+    finally:
+        ownership.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory descriptors")
+def test_delivery_parent_swap_cannot_redirect_publish(tmp_path, monkeypatch):
+    from gateway import delivery
+
+    output = tmp_path / "cron" / "output"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    original_replace = os.replace
+
+    def swap_then_publish(source, target, **kwargs):
+        output.rename(tmp_path / "original")
+        output.symlink_to(outside, target_is_directory=True)
+        return original_replace(source, target, **kwargs)
+
+    monkeypatch.setattr(delivery, "get_hermes_home", lambda: tmp_path)
+    router = delivery.DeliveryRouter(delivery.GatewayConfig())
+    monkeypatch.setattr(os, "replace", swap_then_publish)
+    saved = router._save_full_output("sample", "job")
+    assert not list(outside.iterdir())
+    assert (tmp_path / "original" / saved.name).read_text() == "sample"

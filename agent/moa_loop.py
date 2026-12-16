@@ -609,11 +609,7 @@ def _trim_messages_for_reference(
     trimmed = messages[:head_count] + messages[start:]
     dropped = len(messages) - len(trimmed)
     if dropped:
-        logger.info(
-            "MoA reference: estimated %d tokens exceeds budget %d (window %d, output reserve %d). Dropped "
-            "%d oldest messages.",
-            estimated, budget, context_length, reserve, dropped,
-        )
+        logger.info("MoA reference exceeded its context budget. Dropped %d oldest messages.", dropped)
     return trimmed
 
 

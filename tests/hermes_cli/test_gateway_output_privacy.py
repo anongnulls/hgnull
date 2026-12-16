@@ -92,3 +92,35 @@ def test_replaced_backend_does_not_echo_user_supplied_fingerprint(capsys):
     assert status == engine.EXIT_PLAN_CHANGED
     out = capsys.readouterr().out
     assert value not in out and json.loads(out)["plan_changed"] is True
+
+
+def test_partition_returns_decisions_without_environment_paths(monkeypatch, tmp_path):
+    from hermes_cli import update_fleet_scope as scope
+
+    homes = {1: str(tmp_path), 2: "/fixture-private", 3: None}
+    monkeypatch.setattr(scope, "gateway_pid_home", homes.get)
+    owned, skipped = scope.partition_gateway_pids_by_scope(homes, {tmp_path.resolve()})
+    assert owned == [1] and skipped == [(2, "foreign"), (3, None)]
+    message = scope.describe_skipped_runtime("gateway", "PID 2", homes[2], checkout="/fixture-checkout")
+    assert "another hgnull checkout" in message and "fixture-" not in message
+
+
+def test_public_plan_lists_known_names_and_counts_other_settings(capsys):
+    settings = {"HGNULL_DASHBOARD_BASIC_AUTH_USERNAME": "fixture-user", "HGNULL_DASHBOARD_fixture-private": "fixture-data"}
+    plan = BackendPlan(home="/example", carry=settings, generate_secret=True)
+    engine._plan_exit(plan, dry_run=True, as_json=True)
+    out = capsys.readouterr().out
+    public = json.loads(out)["plan"]
+    assert public["copy_env_keys"] == ["HGNULL_DASHBOARD_BASIC_AUTH_USERNAME"]
+    assert public["additional_env_key_count"] == 1 and public["generate_secret"] is True
+    assert "fixture-" not in out and plan.carry == settings
+
+
+def test_url_instructions_disclose_no_provider_or_unknown_manager_details(monkeypatch, tmp_path):
+    from hermes_cli.gateway_migrate_backends_plan import secret_source_blocker
+
+    monkeypatch.setenv("HGNULL_MANAGED", "fixture-unknown")
+    host = SimpleNamespace(home=tmp_path, effective_config=lambda: {"secrets": {"fixture-provider": {"enabled": True}}})
+    message = secret_source_blocker(host, address=("127.0.0.1", 9119))
+    assert "fixture-" not in message and "http://127.0.0.1:9119" in message
+    assert "managed configuration" in message and "config set" not in message

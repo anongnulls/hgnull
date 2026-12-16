@@ -693,12 +693,8 @@ def _spawn_import(archive: str, force: bool, profile: Optional[str] = None, *, k
                          prefix="Failed to run import", profile=profile)
 
 
-@router.post("/api/ops/import")
-async def run_import(body: ImportRequest, profile: Optional[str] = None):
-    profile = destructive_profile(profile, "POST /api/ops/import")
-    archive = (body.archive or "").strip()
-    if not archive:
-        raise HTTPException(status_code=400, detail="archive path is required")
+def _checked_import_path(archive: str) -> Path:
+    """Authorize a local ZIP selection before dispatching a restore."""
     source = local_path(archive)
     if not source.is_absolute() or source.suffix.lower() != ".zip":
         raise HTTPException(400, "Select a local ZIP archive")
@@ -708,19 +704,35 @@ async def run_import(body: ImportRequest, profile: Optional[str] = None):
     if root is not None and not source.is_relative_to(root):
         raise HTTPException(403, "Archive outside the managed read boundary")
     try:
+        selected_dir = os.path.realpath(source.parent, strict=True)
         resolved = os.path.realpath(source, strict=True)
     except FileNotFoundError:
         raise HTTPException(404, "Archive not found") from None
     except (OSError, ValueError):
         raise HTTPException(400, "Invalid archive path") from None
-    if root is not None and not resolved.startswith(os.path.join(root, "")):
-        raise HTTPException(403, "Archive outside the managed read boundary")
-    target = Path(resolved)
-    _hosted_fs_read_guard(target)
-    if source.is_symlink() or target.suffix.lower() != ".zip":
-        raise HTTPException(400, "Select a local ZIP archive")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Archive not found")
+
+    # A desktop user may select a local folder. A hosted selection must also
+    # stay inside the managed root. In either case refuse a redirected leaf.
+    boundary = root if root is not None else selected_dir
+    if resolved.startswith(os.path.join(boundary, "")):
+        target = Path(resolved)
+        if target != Path(selected_dir, source.name):
+            raise HTTPException(400, "Select a local ZIP archive")
+        _hosted_fs_read_guard(target)
+        with _open_dashboard_backup(target) as handle:
+            if not zipfile.is_zipfile(handle):
+                raise HTTPException(400, "Invalid ZIP archive")
+        return target
+    raise HTTPException(403, "Archive outside the selected directory")
+
+
+@router.post("/api/ops/import")
+async def run_import(body: ImportRequest, profile: Optional[str] = None):
+    profile = destructive_profile(profile, "POST /api/ops/import")
+    archive = (body.archive or "").strip()
+    if not archive:
+        raise HTTPException(status_code=400, detail="archive path is required")
+    target = await asyncio.to_thread(_checked_import_path, archive)
     return _spawn_import(str(target), body.force, profile, keep_host=body.keep_host)
 
 

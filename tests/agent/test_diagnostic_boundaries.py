@@ -75,7 +75,7 @@ def test_generated_bytes_stay_private_and_preserve_binary_content(tmp_path, monk
         assert result.stat().st_mode & 0o077 == 0
 
 
-def test_legacy_and_new_credentials_verify_without_cross_matching():
+def test_only_current_credentials_and_endpoints_authorize_resume():
     import hashlib
     from agent.credential_persistence import fingerprint_secret_value, matches_secret_fingerprint
     from agent.fingerprints import cache_digest, persistent_digest
@@ -88,10 +88,10 @@ def test_legacy_and_new_credentials_verify_without_cross_matching():
     assert cache_digest("a", "bc") != cache_digest("ab", "c")
     assert persistent_digest(value, purpose="a") != persistent_digest(value, purpose="b")
     for fp in (new, f"sha256:{old[:16]}"):
-        assert matches_secret_fingerprint(value, fp)
+        assert matches_secret_fingerprint(value, fp) == (fp == new)
         assert not matches_secret_fingerprint(value + "-", fp)
     for endpoint in (endpoint_identity("one", value), ("one", old)):
-        assert endpoint_matches("one", value, endpoint)
+        assert endpoint_matches("one", value, endpoint) == (endpoint[1] != old)
         assert not endpoint_matches("two", value, endpoint)
         assert not endpoint_matches("one", value + "-", endpoint)
 
@@ -108,7 +108,7 @@ def test_fenced_board_rejects_ambiguous_paths(tmp_path, monkeypatch):
     assert not kanban_path_is_fenced(tmp_path / "other.db")
 
 
-def test_launch_and_config_bindings_preserve_legacy_records(monkeypatch):
+def test_launch_and_config_bindings_require_fresh_authorization_for_legacy_records(monkeypatch):
     import hashlib
     import json
     from types import SimpleNamespace
@@ -129,10 +129,17 @@ def test_launch_and_config_bindings_preserve_legacy_records(monkeypatch):
         authority = SimpleNamespace(sessions={"test": SimpleNamespace(source=source)})
         with pytest.raises(session_policy.AuthorityRefusal):
             session_policy.rebind_launch_key(authority, session, "changed")
-        session_policy.rebind_launch_key(authority, session, "fixture")
+        if fingerprint == old:
+            with pytest.raises(session_policy.AuthorityRefusal) as refusal:
+                session_policy.rebind_launch_key(authority, session, "fixture")
+            assert refusal.value.reason == "launch_credentials_unavailable"
+            assert "/new" in refusal.value.detail
+            assert not authority._local_launch_keys
+        else:
+            session_policy.rebind_launch_key(authority, session, "fixture")
         key = ("model", "api_key")
         ref = session_policy_credentials.PREFIX + json.dumps({"entries": [[key, fingerprint]]})
-        assert not session_policy_credentials.secrets_moved(ref, {key: "fixture"}, {"model"})
+        assert session_policy_credentials.secrets_moved(ref, {key: "fixture"}, {"model"}) == (fingerprint == old)
         assert session_policy_credentials.secrets_moved(ref, {key: "changed"}, {"model"})
 
 

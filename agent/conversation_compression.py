@@ -1926,11 +1926,7 @@ def _lower_threshold_to_aux_context(
             f"{recomputed_threshold:,} tokens, still above the compression model's {aux_context:,}.)"
         )
     _emit_feasibility_notice(agent, msg)
-    logger.warning(
-        "Auxiliary compression model has %d tokens of context, below the main threshold of %d. Lowered "
-        "the session threshold to %d.",
-        aux_context, old_threshold, new_threshold,
-    )
+    logger.warning("Lowered the session compression threshold to fit the auxiliary model's context window")
 
 
 def _aux_inherits_main_route(agent: Any, aux_model: str, aux_base_url: str) -> bool:

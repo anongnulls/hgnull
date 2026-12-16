@@ -187,3 +187,16 @@ def test_control_without_sidecar_still_resolves(profile):
     _seed_pool(profile, (_STALE_ACCESS, _STALE_REFRESH))
     assert not AA._spent_rotation_sidecar_path(AA.spent_rotation_source_path("hermes_pkce")).exists()
     assert AA.resolve_anthropic_token() == _STALE_ACCESS
+
+
+def test_legacy_quarantine_is_local_to_the_affected_source(profile):
+    source = AA.spent_rotation_source_path("hermes_pkce")
+    old = "sha256:" + "a" * 16
+    AA._append_spent_rotation_sidecar(source, [old])
+    # Even a different value cannot establish a trusted rotation of this source.
+    assert AA.is_rotation_consumed_uncommitted(_ROTATED_ACCESS, source_path=source)
+    AA._append_spent_rotation_sidecar(source, ["sha256:pbkdf2-v1:" + f"{i:064x}" for i in range(300)])
+    assert old in AA._read_spent_rotation_sidecar(source)
+    assert not AA.is_rotation_consumed_uncommitted(_INDEPENDENT_ACCESS, source_path=profile / "other")
+    _seed_pool(profile, (_INDEPENDENT_ACCESS, _INDEPENDENT_REFRESH))
+    assert AA.resolve_anthropic_token() == _INDEPENDENT_ACCESS

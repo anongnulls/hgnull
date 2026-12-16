@@ -3047,6 +3047,25 @@ def _normalize_chain_label(provider: str) -> str:
 
 
 _AUX_UNHEALTHY_PAYMENT_REASON = "payment / credit error"
+_AUX_HEALTH_REASONS = frozenset({
+    _AUX_UNHEALTHY_PAYMENT_REASON, aux_errors.AUTH_ERROR, aux_errors.PAYMENT_ERROR,
+    aux_errors.MODEL_INCOMPATIBLE, aux_errors.MODEL_NOT_FOUND, "rate limit", "invalid provider response",
+    "provider overloaded", "server error", "long context tier", "connection error", "request timed out",
+    "structured provider error", "stale fallback credential", "OPENROUTER_API_KEY not set",
+    "no usable OpenRouter credentials found", "no Nous authentication found",
+    "no usable Nous inference JWT", "Custom Portal rate-limited",
+    "OpenRouter credential pool has no usable entries (credentials may be exhausted)",
+    "OpenRouter credential pool entry is missing a runtime API key",
+})
+
+
+def _health_reason(reason: str) -> str:
+    """Return a known diagnostic label. Plugin and policy messages may contain runtime data."""
+    return next((known for known in _AUX_HEALTH_REASONS if reason == known), "provider unavailable")
+
+
+def _health_label(label: str) -> str:
+    return _AUX_UNHEALTHY_LABEL_ALIASES.get(label, "provider")
 
 
 def _mark_provider_unhealthy(
@@ -3060,14 +3079,14 @@ def _mark_provider_unhealthy(
     if not label:
         return
     key = _unhealthy_cache_key(label, base_url, model)
-    label = f"{label} model {model}" if model else label
     ttl = _AUX_UNHEALTHY_TTL_SECONDS if ttl is None else ttl
     expires_at = time.time() + ttl
     _aux_unhealthy_until[key] = expires_at
-    _aux_unhealthy_reason[key] = reason
+    diagnostic_reason = _health_reason(reason)
+    _aux_unhealthy_reason[key] = diagnostic_reason
     logger.log(
-        level, "Auxiliary route marked unhealthy for %ds. Calls will skip this route during the cooldown.",
-        int(ttl),
+        level, "Auxiliary: marking %s unhealthy for %ds (%s). Calls will skip this route during the cooldown.",
+        _health_label(label), int(ttl), diagnostic_reason,
     )
 
 
@@ -3100,8 +3119,8 @@ def _log_skip_unhealthy(
         _aux_unhealthy_logged_at[key] = now
         expires_at = _aux_unhealthy_until.get(key, now)
         logger.info(
-            "Auxiliary %s: skipping %s (%s, retry in %ds)",
-            task or "call", label, _aux_unhealthy_reason.get(key, _AUX_UNHEALTHY_PAYMENT_REASON),
+            "Auxiliary: skipping %s (%s, retry in %ds)",
+            _health_label(label), _aux_unhealthy_reason.get(key, "provider unavailable"),
             max(0, int(expires_at - now)),
         )
 
@@ -3791,9 +3810,10 @@ def _quarantine_fallback_candidate(
         fb_provider or fb_label, ttl=fallback_candidate_quarantine_ttl(reason),
         base_url=base_url, reason=reason or "stale fallback credential",
         model=model if reason in (aux_errors.MODEL_NOT_FOUND, aux_errors.MODEL_INCOMPATIBLE) else None)
-    why = f"is out of capacity ({reason})" if reason else "has a stale/unrefreshable credential"
-    logger.warning("Auxiliary %s%s: fallback candidate %s %s (%s) — skipping to next fallback",
-                   task or "call", tag, fb_label, why, fb_err)
+    logger.warning(
+        "Auxiliary fallback candidate unavailable (%s, %s). Trying the next fallback.",
+        _health_reason(reason or "stale fallback credential"), type(fb_err).__name__,
+    )
 
 
 def _plan_fallback_auth_retry(
@@ -4067,7 +4087,7 @@ def _candidate_context_window(provider: str, model: str, base_url: str = "", api
 
 def _context_too_small(
     entry: dict[str, Any], provider: str, model: str, min_ctx: Optional[int], *,
-    task: Optional[str], label: str, name_model: bool = False,
+    label: str,
 ) -> Optional[str]:
     """Screen one fallback candidate by context window; returns the ``tried`` note when it is too small."""
     if min_ctx is None:
@@ -4076,16 +4096,7 @@ def _context_too_small(
         provider, model, base_url=str(entry.get("base_url") or ""), api_key=_fallback_entry_api_key(entry) or "")
     if fb_ctx is None or fb_ctx >= min_ctx:
         return None
-    if name_model:
-        logger.info(
-            "Skipping auxiliary fallback because its context size is below the minimum (%d < %d)",
-            fb_ctx, min_ctx,
-        )
-    else:
-        logger.info(
-            "Skipping auxiliary fallback because its context size is below the minimum (%d < %d)",
-            fb_ctx, min_ctx,
-        )
+    logger.info("Skipping auxiliary fallback because its context window is below the task minimum")
     return f"{label} (context too small: {fb_ctx}<{min_ctx})"
 
 
@@ -4127,7 +4138,7 @@ def _try_configured_fallback_chain(
             fb_client, resolved_model = None, None
         if fb_client is not None and _fallback_lane(fb_client, resolved_model or fb_model, label) not in skip_lanes:
             too_small = _context_too_small(
-                entry, fb_provider, resolved_model, min_ctx, task=task, label=label, name_model=True,
+                entry, fb_provider, resolved_model, min_ctx, label=label,
             ) if resolved_model else None
             if too_small:
                 tried.append(too_small)
@@ -4218,7 +4229,7 @@ def _try_main_fallback_chain(
             fb_client, resolved_model = None, None
         if fb_client is not None and _fallback_lane(fb_client, resolved_model or fb_model, fb_provider) not in skip_lanes:
             too_small = _context_too_small(
-                entry, fb_provider, resolved_model or fb_model, min_ctx, task=task, label=label,
+                entry, fb_provider, resolved_model or fb_model, min_ctx, label=label,
             )
             if too_small:
                 tried.append(too_small)

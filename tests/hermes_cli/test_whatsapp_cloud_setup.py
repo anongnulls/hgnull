@@ -183,6 +183,7 @@ class TestWizardFlow:
             assert run_whatsapp_cloud_setup() == 0
         assert _env_value(isolated_home, "WHATSAPP_CLOUD_VERIFY_TOKEN") == verify_token
         transcript = buf.getvalue() + "".join(prompts)
+        assert transcript.count("WHATSAPP_CLOUD_VERIFY_TOKEN from the active profile’s .env") == 4
         for field in (verify_token[:8], "EAA" + "x" * 10, "01234567", "15551234567"):
             assert field not in transcript
 
@@ -222,3 +223,24 @@ class TestProfilePolishGuidance:
         assert waba not in out
         assert "business.facebook.com/wa/manage/phone-numbers/" in out
         assert "select your WhatsApp Business Account" in out
+
+
+@pytest.mark.parametrize("reply", ["", "n"])
+def test_verify_token_kept_in_environment(isolated_home, monkeypatch, capsys, reply):
+    from plugins.platforms.whatsapp_cloud import setup_wizard as wizard
+
+    key = "WHATSAPP_CLOUD_VERIFY_TOKEN"
+    marker = "fixture-" + reply + "-only"
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+    monkeypatch.setenv(key, marker)
+    monkeypatch.setattr(wizard, "_CREDENTIAL_STEPS", ())
+    monkeypatch.setattr(wizard, "_step_optional_ids", lambda: None)
+    monkeypatch.setattr(wizard, "_step_allowlist", lambda: None)
+    monkeypatch.setattr("builtins.input", lambda *args: reply)
+    assert run_whatsapp_cloud_setup() == 0
+    output = capsys.readouterr().out
+    assert "Keeping existing verify token" in output
+    assert marker not in output
+    assert output.count(f"{key} from the process environment") == 2
+    assert f"{key} from the active profile" not in output
+    assert _env_value(isolated_home, key) is None

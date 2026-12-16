@@ -39,3 +39,12 @@ def test_callback_failure_does_not_log_error_body(caplog):
     assert result == "cancelled"
     assert "private-failure-marker" not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+def test_discontinued_login_uses_current_profile_model_picker(monkeypatch):
+    from agent.turn_failure_copy import discontinued_login_remedy, oauth_relogin_command
+
+    monkeypatch.setattr("hermes_constants.profile_cli_selector", lambda: "-p sample ")
+    picker = oauth_relogin_command("qwen-oauth")
+    assert picker == "hgnull -p sample model"
+    assert f"`{picker}`" in discontinued_login_remedy("QWEN-OAUTH")

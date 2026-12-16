@@ -14,7 +14,7 @@ import os
 import re
 from pathlib import Path
 
-from gateway.private_state import read_metadata
+from gateway.private_state import read_metadata, state_path
 from hermes_constants import get_hermes_dir, get_hermes_home, get_routing_process_hermes_home
 
 logger = logging.getLogger(__name__)
@@ -128,12 +128,14 @@ def _read_mapping(session_dir: Path, identifier: str, *, reverse: bool = False) 
     if len(identifier) > 255 - len(f"lid-mapping-{suffix}.json") or not _SAFE_IDENTIFIER_RE.fullmatch(identifier):
         return ""
     filename = f"lid-mapping-{identifier}{suffix}.json"
-    mapping_path = session_dir / os.path.basename(filename)
-    if not os.path.abspath(mapping_path).startswith(os.path.join(os.path.abspath(session_dir), "")):
-        return ""
     try:
-        # utf-8-sig: our fix for BOM'd lid-mapping files written on Windows.
-        return normalize_whatsapp_identifier(json.loads(read_metadata(mapping_path)))
+        # Check and open the same absolute path, even if the configured root is relative.
+        # Keep the leaf unresolved so read_metadata can reject links.
+        root = os.path.abspath(state_path(session_dir))
+        mapping_path = os.path.abspath(os.path.join(root, filename))
+        if mapping_path.startswith(os.path.join(root, "")):
+            return normalize_whatsapp_identifier(json.loads(read_metadata(Path(mapping_path))))
+        return ""
     except FileNotFoundError:
         return ""
     except (OSError, ValueError) as exc:

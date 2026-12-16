@@ -51,3 +51,29 @@ def test_config_diagnostics_omit_path_and_parser_input(tmp_path, caplog, capsys)
     err = capsys.readouterr().err
     assert "config edit" in err and "ValueError" in err
     assert "opaque" not in err + caplog.text
+
+
+@pytest.mark.parametrize(("key", "value", "expected"), [
+    ("UNLISTED_PLUGIN_FLAG", "opaque-input", "[redacted]"),
+    ("TELEGRAM_GROUP_ALLOWED_USERS", "111,222", "[redacted]"),
+    ("HGNULL_TIMEZONE", "UTC", "UTC"),
+    ("HGNULL_TIMEZONE", "opaque-input", "[redacted]"),
+    ("TERMINAL_ENV", "ssh", "ssh"),
+    ("TERMINAL_ENV", "opaque-input", "[redacted]"),
+    ("DISCORD_REPLY_TO_MODE", "first", "first"),
+    ("API_SERVER_ENABLED", "true", "true"),
+    ("API_SERVER_ENABLED", "opaque-input", "[redacted]"),
+])
+def test_config_env_emits_only_known_public_choices(key, value, expected, monkeypatch, capsys):
+    monkeypatch.setattr(config, "get_env_value", lambda name: value)
+    config.get_config_value(key, raw=True, as_json=True)
+    assert json.loads(capsys.readouterr().out) == expected
+
+
+def test_collector_restricts_terminal_output_to_prompt_labels_and_masks():
+    parts = []
+    chars = iter("sample\r")
+    result = secret_prompt._collect_masked_input(
+        lambda: next(chars), parts.append, "API key [opaque input]: ", mask="opaque")
+    assert result == "sample"
+    assert "".join(parts) == "API key: ******\r\n"

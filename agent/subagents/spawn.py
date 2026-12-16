@@ -286,6 +286,8 @@ def _build_child_agent(
         # An inherited route re-resolves from the parent, which may have switched provider since: its transcript
         # must not continue on another backend (or send another provider's key to its endpoint).
         if expect_endpoint is not None and not endpoint_matches(rt["provider"], rt["base_url"], tuple(expect_endpoint)):
+            if len(expect_endpoint) == 2 and isinstance(expect_endpoint[1], str) and len(expect_endpoint[1]) == 64:
+                raise ValueError("This task uses an older endpoint binding. Spawn a new task after the upgrade.")
             raise ValueError(
                 f"Subagent '{subagent_id}' ran on provider '{expect_endpoint[0]}', and its route now resolves to "
                 f"provider '{rt['provider']}' or a different endpoint (the parent switched since), so its "

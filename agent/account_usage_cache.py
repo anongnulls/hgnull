@@ -65,7 +65,7 @@ def has_account_usage(provider: str) -> bool:
 
 
 def _identity_id_for(provider: str, entry: Any) -> str:
-    """Stable non-secret account id of one pool entry, for slot keys and wire ``accounts[].id``.
+    """Process-stable non-secret account id of one pool entry, for slot keys and wire ``accounts[].id``.
 
     A trusted decoded identity (Codex JWT principal) wins: several credentials of one account
     share a slot, so the account is counted once. Without one, the entry's token fingerprint
@@ -81,9 +81,11 @@ def _identity_id_for(provider: str, entry: Any) -> str:
         principal = _codex_principal_identity(token)
         if principal:
             return f"codex:{principal[0]}:{principal[1]}"
-    from agent.fingerprints import persistent_digest
+    from agent.fingerprints import cache_digest
 
-    return "fp:" + persistent_digest(token, purpose="account-usage")[:32]
+    # These slots never survive a restart. A process-keyed digest keeps
+    # picker requests cheap even on a cold pool with many credentials.
+    return "fp:" + cache_digest("account-usage", token).hex()[:32]
 
 
 def remember_account_usage(

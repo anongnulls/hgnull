@@ -1086,7 +1086,7 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     """Persist a discovered context length under ``model@base_url`` (same model, different providers, different limits)."""
     # 0/negative is always a bug and would make get_model_context_length() return 0 (`0 is not None`).
     if length <= 0:
-        logger.warning("Refusing to cache a non-positive context length (%d tokens)", length)
+        logger.warning("Refusing to cache a non-positive context length")
         return
     key = _context_cache_key(model, base_url)
     document = _load_context_cache_document()
@@ -1105,9 +1105,9 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     cache[key] = length
     try:
         _write_context_cache(cache, confirmed)
-        logger.info("Cached context length of %s tokens", f"{length:,}")
+        logger.info("Cached the resolved context length")
     except Exception as e:
-        logger.debug("Failed to save context length cache: %s", e)
+        logger.debug("Failed to save context length cache (%s)", type(e).__name__)
 
 
 def save_provider_context_length(model: str, base_url: str, length: int, provider: str = "") -> None:
@@ -2014,10 +2014,10 @@ def _resolve_custom_codex_route_context_length(model: str, base_url: str, api_ke
         _fetch_codex_oauth_context_lengths_with_source(api_key, base_url)
         cap = _cached_codex_catalog_max(api_key, base_url, _bare_codex_slug(strip_codex_context_variant_suffix(model)))
         if cap and cap < ctx:
-            logger.info("Route catalog limits max_context_window to %s tokens", f"{cap:,}")
+            logger.info("Applied the route catalog limit to the Codex context window")
             ctx = cap
     if ctx:
-        logger.info("Using Codex OAuth context length of %s tokens for the Responses route", f"{ctx:,}")
+        logger.info("Using the Codex OAuth context window for the Responses route")
         return ctx
     return _resolve_custom_endpoint_context_length(model, base_url, api_key, provider)
 

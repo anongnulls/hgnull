@@ -108,3 +108,32 @@ def read_env_setting(key: str) -> Optional[str]:
             print(f"  (note: {key} is a stale top-level config.yaml copy; `hgnull config set {key} <value>` "
                   f"moves it to .env, `hgnull config unset {key}` removes it)", file=sys.stderr)
     return value
+
+# Only these closed choices are suitable for a transcript. Arbitrary names
+# (including those registered by plugins) can carry credentials or private IDs.
+_PUBLIC_MODES = {
+    "DISCORD_REPLY_TO_MODE": ("off", "first", "all"),
+    "TERMINAL_ENV": ("local", "docker", "modal", "ssh", "daytona", "vercel_sandbox"),
+    "WHATSAPP_MODE": ("bot", "self-chat"),
+    "TOOL_GATEWAY_SCHEME": ("http", "https"),
+}
+_PUBLIC_SWITCHES = frozenset({
+    "API_SERVER_ENABLED", "WEBHOOK_ENABLED", "WHATSAPP_ENABLED", "GATEWAY_ALLOW_ALL_USERS",
+    "MATRIX_REQUIRE_MENTION", "MATRIX_AUTO_THREAD", "MATRIX_DM_AUTO_THREAD", "MATTERMOST_REQUIRE_MENTION",
+})
+
+
+def env_setting_for_display(key: str) -> Optional[str]:
+    """Report a known public choice, a fixed mask, or None for an unset variable."""
+    value = read_env_setting(key)
+    if value is None:
+        return None
+    name = key.upper()
+    if name == "HGNULL_TIMEZONE":
+        from zoneinfo import available_timezones
+        choices = available_timezones()
+    elif name in _PUBLIC_SWITCHES:
+        choices = ("true", "false", "yes", "no", "1", "0", "on", "off")
+    else:
+        choices = _PUBLIC_MODES.get(name, ())
+    return next((choice for choice in choices if value == choice), "[redacted]")

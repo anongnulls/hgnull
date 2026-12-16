@@ -283,6 +283,12 @@ def _provider_credential_present(provider: str) -> bool:
         str((auth.get_provider_auth_state("minimax-oauth") or {}).get("refresh_token") or "").strip())
 
 
+def _provider_for_report(provider: str) -> str:
+    """Return a known provider ID without ever echoing an alias or credential store value."""
+    from hermes_cli.models_catalog_static import _PROVIDER_LABELS
+    return next((name for name in _PROVIDER_LABELS if name == provider), "selected")
+
+
 def _config_credential_source(cfg: dict) -> str:
     """Where a turn of the configured provider finds its credential, else ``""``.
 
@@ -305,14 +311,14 @@ def _config_credential_source(cfg: dict) -> str:
     if field is not None:
         key_env = field("key_env") or field("api_key_env")
         if field("api_key") or field("key_cmd") or (key_env and _env_set(key_env)):
-            return f"from provider '{provider_raw}' in config.yaml"
-        return f"custom endpoint '{provider_raw}', no key"
+            return "from provider in config.yaml"
+        return "custom endpoint, no key"
     key_env = str(model_cfg.get("key_env") or "").strip()
     if str(model_cfg.get("api_key") or "").strip() or (key_env and _env_set(key_env)):
         return "from model in config.yaml"
     base_url = str(model_cfg.get("base_url") or "").strip()
     if provider_raw.lower() in {"", "auto", "custom"} and _config_base_url_trustworthy_for_bare_custom(base_url, provider_raw):
-        return f"custom endpoint {base_url}"
+        return "custom endpoint"
     if source := _direct_alias_credential_source(provider_raw):
         return source
     try:
@@ -322,9 +328,9 @@ def _config_credential_source(cfg: dict) -> str:
     # Local-server aliases (ollama, vllm, llamacpp, local) resolve to custom, and LM Studio runs
     # keyless on loopback: the runtime accepts both without a key.
     if provider in {"custom", "lmstudio"} and _keyless_local_endpoint_ok(provider, base_url, provider_raw):
-        return f"custom endpoint {base_url}" if base_url else f"local {provider} endpoint"
+        return "custom endpoint" if base_url else "local endpoint"
     if provider != "custom" and _provider_credential_present(provider):
-        return f"for provider '{provider}'"
+        return f"for provider '{_provider_for_report(provider)}'"
     return ""
 
 
@@ -340,7 +346,7 @@ def _direct_alias_credential_source(provider_raw: str) -> str:
     if expanded != "custom" or not alias_base:
         return ""
     if main_endpoint_key_for({"provider": "custom", "base_url": alias_base}, alias_base):
-        return f"for provider '{provider_raw}'"
+        return f"for provider '{_provider_for_report(provider_raw)}'"
     return ""
 
 
@@ -448,9 +454,10 @@ def _validate_model_config(config_path, issues: list) -> None:
         from hermes_cli.doctor import _DHH
         with warn_on_error(""):
             if not _provider_has_credentials(runtime_provider):
-                _fail_and_issue(f"model.provider '{runtime_provider}' is set but no API key is configured",
+                label = _provider_for_report(runtime_provider)
+                _fail_and_issue(f"model.provider '{label}' is set but no API key is configured",
                                 f"(add it to {_DHH}/.env or run 'hgnull setup')",
-                                f"No credentials found for provider '{runtime_provider}'. Run 'hgnull setup' or set the provider's "
+                                f"No credentials found for provider '{label}'. Run 'hgnull setup' or set the provider's "
                                 f"API key in {_DHH}/.env, or switch providers with 'hgnull config set model.provider <name>'", issues)
     with warn_on_error(""):
         # Presence-sensitive: the key must be read where a turn reads it (managed overlay, ${VAR}).
@@ -615,6 +622,17 @@ def _drift_stale_root_keys(f: Finding, should_fix: bool, config_path) -> None:
     f.fixed += 1
 
 
+def _iteration_limit_for_report(value) -> str:
+    from hermes_cli.config import TURN_LIMIT_UNLIMITED, resolve_turn_limit
+    try:
+        limit = resolve_turn_limit(value, default=-1)
+    except (ValueError, OverflowError):
+        return "(invalid)"
+    if limit == TURN_LIMIT_UNLIMITED:
+        return "unlimited"
+    return str(limit) if limit > 0 else "(invalid)"
+
+
 def _drift_max_iterations_ghost(f: Finding, should_fix: bool, config_path) -> None:
     """A stale HGNULL_MAX_ITERATIONS in .env shadows agent.max_turns in config.yaml.
 
@@ -638,12 +656,14 @@ def _drift_max_iterations_ghost(f: Finding, should_fix: bool, config_path) -> No
     env_ghost = load_env().get("HGNULL_MAX_ITERATIONS")
     if cfg_max_turns is None or env_ghost is None or str(cfg_max_turns).strip() == str(env_ghost).strip():
         return
-    check_warn(f"HGNULL_MAX_ITERATIONS={env_ghost} in .env shadows agent.max_turns={cfg_max_turns} in config.yaml",
+    env_limit = _iteration_limit_for_report(env_ghost)
+    config_limit = _iteration_limit_for_report(cfg_max_turns)
+    check_warn(f"HGNULL_MAX_ITERATIONS={env_limit} in .env shadows agent.max_turns={config_limit} in config.yaml",
                "(stale ghost from an earlier `hgnull setup` run)")
     if not should_fix:
         f.issues.append("Stale HGNULL_MAX_ITERATIONS in .env shadows config.yaml — run 'hgnull doctor --fix'")
     elif remove_env_value("HGNULL_MAX_ITERATIONS"):
-        check_ok(f"Removed stale HGNULL_MAX_ITERATIONS from .env (config.yaml agent.max_turns={cfg_max_turns} is now authoritative)")
+        check_ok(f"Removed stale HGNULL_MAX_ITERATIONS from .env (config.yaml agent.max_turns={config_limit} is now authoritative)")
         f.fixed += 1
     else:
         check_warn("Could not remove HGNULL_MAX_ITERATIONS from .env")

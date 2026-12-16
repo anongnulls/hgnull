@@ -99,3 +99,17 @@ def test_endpoint_normalization_retains_path_only_in_the_result(caplog):
         custom = f"https://{_MARKER}.example.invalid/anthropic"
         assert _to_openai_base_url(custom) == custom
     _assert_private(caplog)
+
+
+def test_unhealthy_route_uses_closed_labels_for_mark_and_skip(caplog, monkeypatch):
+    from agent import auxiliary_client
+
+    for key in ("_aux_unhealthy_until", "_aux_unhealthy_reason", "_aux_unhealthy_logged_at"):
+        monkeypatch.setattr(auxiliary_client, key, {})
+    with caplog.at_level(logging.INFO, logger="agent.auxiliary_client"):
+        auxiliary_client._mark_provider_unhealthy(_MARKER, ttl=60, reason=_MARKER, model=_MARKER)
+        auxiliary_client._log_skip_unhealthy(_MARKER, _MARKER, model=_MARKER)
+    _assert_private(caplog)
+    assert "marking provider unhealthy" in caplog.text
+    assert "skipping provider" in caplog.text
+    assert "payment" not in caplog.text

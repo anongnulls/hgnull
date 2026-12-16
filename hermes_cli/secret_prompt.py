@@ -6,6 +6,7 @@ import getpass
 import os
 import sys
 from collections.abc import Callable
+from enum import Enum
 
 
 _BACKSPACE_CHARS = {"\b", "\x7f"}
@@ -18,7 +19,8 @@ def _collect_masked_input(
 ) -> str:
     """Read one secret line while writing a mask character per typed char."""
     value: list[str] = []
-    write(prompt)
+    write(_PromptLabel.select(prompt).value)
+    mask = _mask_character(mask)
     while True:
         ch = read_char()
         if ch in _ENTER_CHARS:
@@ -44,26 +46,41 @@ def _collect_masked_input(
             write(mask)
 
 
-def _secret_label(prompt: str) -> str:
-    """Prompt descriptions can include current values, account names and endpoint URLs."""
-    lowered = prompt.lower()
-    if "authorization code" in lowered:
-        return "Authorization code: "
-    if "password" in lowered:
-        return "Password: "
-    if "token" in lowered:
-        return "Access token: "
-    if "key" in lowered:
-        if "blank = no key" in lowered:
-            return "API key [blank = no key]: "
-        if "optional" in lowered:
-            return "API key [optional]: "
-        return "API key: "
-    if "enter keeps" in lowered:
-        return "New value (Enter keeps the current one): "
-    if "skip" in lowered:
-        return "Secret (empty Enter to skip): "
-    return "Secret: "
+class _PromptLabel(str, Enum):
+    """Fixed terminal labels. Prompt descriptions may contain account names and current values."""
+
+    CODE = "Authorization code: "
+    PASSWORD = "Password: "
+    TOKEN = "Access token: "
+    NO_KEY = "API key [blank = no key]: "
+    OPTIONAL_KEY = "API key [optional]: "
+    API_KEY = "API key: "
+    KEEP = "New value (Enter keeps the current one): "
+    SKIP = "Secret (empty Enter to skip): "
+    DEFAULT = "Secret: "
+
+    @classmethod
+    def select(cls, description: str) -> _PromptLabel:
+        if isinstance(description, cls):
+            return description
+        lowered = description.lower()
+        if "authorization code" in lowered:
+            return cls.CODE
+        if "password" in lowered:
+            return cls.PASSWORD
+        if "token" in lowered:
+            return cls.TOKEN
+        if "key" in lowered:
+            if "blank = no key" in lowered:
+                return cls.NO_KEY
+            return cls.OPTIONAL_KEY if "optional" in lowered else cls.API_KEY
+        if "enter keeps" in lowered:
+            return cls.KEEP
+        return cls.SKIP if "skip" in lowered else cls.DEFAULT
+
+
+def _mask_character(mask: str) -> str:
+    return "•" if mask == "•" else ("*" if mask else "")
 
 
 def masked_secret_prompt(prompt: str, *, mask: str = "*") -> str:
@@ -72,17 +89,16 @@ def masked_secret_prompt(prompt: str, *, mask: str = "*") -> str:
     Falls back to ``getpass.getpass`` when stdin/stdout are not interactive or when raw terminal
     handling is unavailable.
     """
-    prompt = _secret_label(prompt)
-    mask = "•" if mask == "•" else ("*" if mask else "")
+    label = _PromptLabel.select(prompt)
     if not _stream_is_tty(sys.stdin) or not _stream_is_tty(sys.stdout):
-        return getpass.getpass(prompt)
+        return getpass.getpass(label.value)
     masked = _masked_secret_prompt_windows if os.name == "nt" else _masked_secret_prompt_posix
     try:
-        return masked(prompt, mask=mask)
+        return masked(label, mask=_mask_character(mask))
     except (KeyboardInterrupt, EOFError):
         raise
     except Exception:
-        return getpass.getpass(prompt)
+        return getpass.getpass(label.value)
 
 
 def _stream_is_tty(stream) -> bool:

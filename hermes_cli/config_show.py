@@ -66,8 +66,8 @@ def _show_model_section(config: dict[str, Any]) -> None:
     except Exception:
         env_ghost = None
     if env_ghost is not None and str(env_ghost).strip() != str(cfg_max_turns).strip():
-        print(color(f"                ⚠ .env has stale HGNULL_MAX_ITERATIONS "
-                    f"(run 'hgnull doctor --fix' to remove)", Colors.YELLOW))
+        print(color("                ⚠ .env has stale HGNULL_MAX_ITERATIONS "
+                    "(run 'hgnull doctor --fix' to remove)", Colors.YELLOW))
 
 
 def _show_display_section(config: dict[str, Any]) -> None:
