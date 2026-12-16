@@ -203,7 +203,7 @@ def _zai_cached_endpoint(key_hash: str, default_url: str) -> tuple[str | None, s
 
 def resolve_explicit_zai_route(pconfig, api_key, base_url):
     """Apply the same endpoint and credential precedence to CLI and fallback clients."""
-    from hermes_cli.auth import _resolve_api_key_provider_secret, resolve_api_key_provider_credentials
+    from hermes_cli.auth import _resolve_api_key_provider_secret
     from hermes_cli.auth_declared_providers import provider_env_base_url, resolve_provider_base_url
 
     if not base_url:
@@ -215,11 +215,15 @@ def resolve_explicit_zai_route(pconfig, api_key, base_url):
             return api_key, env_url
         base_url = resolve_provider_base_url("zai", api_key, pconfig.inference_base_url, env_url)
     elif not api_key:
-        if any(base_url == ep[1] for ep in ZAI_ENDPOINTS):
-            # The operator chose a built-in plan. Avoid probing any other plan for this key.
-            api_key, _ = _resolve_api_key_provider_secret("zai", pconfig)
-        else:
-            api_key = resolve_api_key_provider_credentials("zai").get("api_key", "")
+        # A caller-supplied endpoint (including a custom proxy) already selects the
+        # route. Resolve only the key, without consulting the auto-detected plan.
+        try:
+            target = httpx.URL(base_url)
+        except httpx.InvalidURL:
+            target = None
+        if not target or target.scheme not in {"https", "http"} or not target.host or target.userinfo:
+            raise AuthError("Enter a valid HTTP(S) endpoint for Z.AI.", provider="zai", code="invalid_endpoint")
+        api_key, _ = _resolve_api_key_provider_secret("zai", pconfig)
     return api_key, base_url
 
 

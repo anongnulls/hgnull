@@ -301,9 +301,19 @@ def notify_serve_backend(name: str, home: Path) -> Optional[dict[str, Any]]:
             return None
         # Resolve a CLI home alias here, never a path from an HTTP request.
         # Named profiles keep their registered spelling, including local aliases.
-        named_profile = profile_layout_name(home) is not None
-        if not named_profile:
+        profile = profile_layout_name(home)
+        named_profile = profile is not None
+        if profile is None:
             home = home.resolve()
+        else:
+            from hermes_cli.profiles import get_profile_dir
+            registered = get_profile_dir(profile)
+            # A CLI launch root can be a symlink to the installation root.
+            # Normalize only that root. Never rebind a same-named foreign
+            # profile or dereference the leaf selected for the dashboard.
+            if (registered != home and registered.name == home.name
+                    and registered.parent.parent.samefile(home.parent.parent)):
+                home = registered
         token = hr.read_token(record.role)
         request = urllib.request.Request(
             f"http://{format_url_host(hr.dial_host(record))}:{record.port}"

@@ -289,8 +289,11 @@ def test_explicit_zai_url_and_provider_env_bypass_unverified_binding(zai_home, m
 
     runtime = resolve_runtime_provider(requested="zai", explicit_base_url=coding)
     assert runtime["base_url"] == coding and runtime["api_key"] == "synthetic-stored"
+    proxy = "https://proxy.invalid/example"
+    runtime = resolve_runtime_provider(requested="zai", explicit_base_url=proxy)
+    assert runtime["base_url"] == proxy and runtime["api_key"] == "synthetic-stored"
     with pytest.raises(zai.AuthError) as exc:
-        resolve_runtime_provider(requested="zai", explicit_base_url="https://other.invalid/example")
+        resolve_runtime_provider(requested="zai")
     assert exc.value.code == "endpoint_confirmation_required"
     monkeypatch.setenv("GLM_BASE_URL", other)
     runtime = resolve_runtime_provider(requested="zai", explicit_api_key="synthetic-explicit")
@@ -383,35 +386,37 @@ def test_zai_static_fallback_preserves_binding_and_restores_live_detection(zai_h
     assert probed and runtime["base_url"] == coding
 
 
-@pytest.mark.parametrize("route_type", ["bound", "base_url", "env_url", "url_only", "key_env"])
+@pytest.mark.parametrize("route_type", ["bound", "base_url", "env_url", "url_only", "proxy_only", "key_env"])
 def test_zai_live_and_swap_use_the_same_selected_key_and_endpoint(zai_home, monkeypatch, route_type):
     from agent import auxiliary_client
     from agent.route_binding import resolve_route_entry_client
     from hermes_cli import auth_zai_kimi as zai, fallback_check
 
     home, probed = zai_home
-    coding = zai.ZAI_ENDPOINTS[0][1]
+    expected_url = "https://proxy.invalid/v1" if route_type == "proxy_only" else zai.ZAI_ENDPOINTS[0][1]
     expected_key = "synthetic-explicit"
     monkeypatch.setenv("GLM_API_KEY", "synthetic-other")
     entry = {"provider": "zai", "model": "glm-5", "api_key": expected_key}
     if route_type in ("bound", "key_env"):
         _write_old_endpoint(home)
-        zai.confirm_zai_endpoint(expected_key, coding)
+        zai.confirm_zai_endpoint(expected_key, expected_url)
         probed.clear()
         if route_type == "key_env":
             monkeypatch.setenv("FALLBACK_GLM_KEY", entry.pop("api_key"))
             entry["key_env"] = "FALLBACK_GLM_KEY"
     elif route_type == "env_url":
-        monkeypatch.setenv("GLM_BASE_URL", coding)
+        monkeypatch.setenv("GLM_BASE_URL", expected_url)
     else:
         _write_old_endpoint(home)
-        entry["base_url"] = coding
-        if route_type == "url_only":
+        entry["base_url"] = expected_url
+        if route_type in ("url_only", "proxy_only"):
             entry.pop("api_key")
             expected_key = "synthetic-other"
+    state = home / "auth.json"
+    before = state.read_bytes() if state.exists() else None
     route = resolve_route_entry_client(entry, "zai", "glm-5")
     assert not probed
-    assert str(route.client.base_url).rstrip("/") == coding
+    assert str(route.client.base_url).rstrip("/") == expected_url
     assert route.client.api_key == expected_key
     route.client.close()
 
@@ -427,7 +432,9 @@ def test_zai_live_and_swap_use_the_same_selected_key_and_endpoint(zai_home, monk
     monkeypatch.setattr(auxiliary_client, "_create_with_progress_once", complete)
     result, = fallback_check.run_checks([entry], live=True)
     assert result.inference_ready, result.error
-    assert calls == [coding] and not probed
+    assert calls == [expected_url] and not probed
+    if before is not None:
+        assert state.read_bytes() == before
 
 
 def test_zai_live_without_binding_never_guesses_a_billing_plan(zai_home, monkeypatch):
@@ -459,3 +466,17 @@ def test_dynamic_zai_key_requires_an_operator_selected_endpoint(zai_home, monkey
     monkeypatch.setenv("GLM_BASE_URL", coding)
     assert zai.resolve_explicit_zai_route(pconfig, key, "") == (key, coding)
     assert not probed
+
+
+@pytest.mark.parametrize("url", ["file:///invalid", "https:///missing-host", "https://proxy.invalid:bad/v1",
+                                 "https://user@proxy.invalid/v1"])
+def test_invalid_zai_proxy_never_resolves_a_stored_secret(zai_home, monkeypatch, url):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.auth import PROVIDER_REGISTRY
+
+    _, probed = zai_home
+    monkeypatch.setattr("hermes_cli.auth._resolve_api_key_provider_secret",
+                        lambda *a: pytest.fail("invalid proxy must not read the key"))
+    with pytest.raises(zai.AuthError) as exc:
+        zai.resolve_explicit_zai_route(PROVIDER_REGISTRY["zai"], "", url)
+    assert exc.value.code == "invalid_endpoint" and not probed

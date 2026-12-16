@@ -102,5 +102,27 @@ def test_a2a_existing_peer_tokens_stay_hidden_on_enter(monkeypatch, capsys):
     out = capsys.readouterr()
     assert peers not in out.out + out.err
     assert all(peers not in call.args[0] for reader in (public, private) for call in reader.call_args_list)
-    assert any("Per-peer tokens" in call.args[0] for call in private.call_args_list)
+    first, second = [call.args[0] for call in private.call_args_list]
+    assert "Per-peer tokens" in first and "Shared bearer token" in second
     assert saved["A2A_PEER_TOKENS"] == peers
+
+
+def test_slack_wizard_identifies_the_bot_and_app_tokens(monkeypatch, capsys):
+    from hermes_cli import cli_output, config, secret_prompt, setup_platforms
+    from plugins.platforms.slack import adapter
+
+    saved = {}
+    reader = Mock(side_effect=["fixture-bot", "fixture-app"])
+    monkeypatch.setattr(secret_prompt, "_stream_is_tty", lambda _: False)
+    monkeypatch.setattr(secret_prompt.getpass, "getpass", reader)
+    monkeypatch.setattr(setup_platforms, "declines_reconfigure", lambda *args: False)
+    monkeypatch.setattr(adapter, "_write_slack_manifest_and_instruct", lambda: None)
+    monkeypatch.setattr(config, "save_env_value", saved.__setitem__)
+    monkeypatch.setattr(config, "remove_env_value", lambda key: False)
+    monkeypatch.setattr(cli_output, "line_input", lambda label: "")
+    adapter.interactive_setup()
+    assert saved == {"SLACK_BOT_TOKEN": "fixture-bot", "SLACK_APP_TOKEN": "fixture-app"}
+    first, second = [call.args[0] for call in reader.call_args_list]
+    assert "Slack bot token" in first and "Slack app token" in second
+    out = capsys.readouterr()
+    assert "fixture-" not in first + second + out.out + out.err

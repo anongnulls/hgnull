@@ -26,7 +26,7 @@ from hermes_cli.config import (
 )
 from hermes_cli.colors import Colors, color
 from hermes_cli.cli_output import print_error, print_info, print_success, print_warning
-from hermes_cli.secret_prompt import masked_secret_prompt
+from hermes_cli.secret_prompt import SecretPromptLabel, masked_secret_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -118,10 +118,13 @@ def prompt_text(question: str, default: str | None = None) -> str:
 
 def prompt(question: str, default: str | None = None, password: bool = False) -> str:
     """Read a setup answer, keeping any existing secret out of the prompt."""
-    if not password:
+    if isinstance(question, SecretPromptLabel):
+        display = question
+    elif password:
+        hint = " [Enter to keep current value]" if default else ""
+        display = color(f"{question}{hint}: ", Colors.YELLOW)
+    else:
         return prompt_text(question, default)
-    hint = " [Enter to keep current value]" if default else ""
-    display = color(f"{question}{hint}: ", Colors.YELLOW)
     try:
         return _sanitize_pasted_input(masked_secret_prompt(display)).strip() or default or ""
     except (KeyboardInterrupt, EOFError):

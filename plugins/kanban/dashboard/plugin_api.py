@@ -1448,8 +1448,9 @@ def _validate_workdir(raw: str, request: Request) -> str:
     # In unlocked mode a parent junction may legitimately lead to a
     # different drive. Only a configured managed root limits the selection.
     if policy.locked_root is not None:
-        root = str(policy.locked_root)
-        if selected != root and not selected.startswith(os.path.join(root, "")):
+        selected_key = os.path.normcase(selected)
+        root_key = os.path.normcase(policy.locked_root)
+        if selected_key != root_key and not selected_key.startswith(os.path.join(root_key, "")):
             raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
     workdir = selected
     try:

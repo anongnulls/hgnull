@@ -115,6 +115,22 @@ def test_direct_agent_setup_guidance_only_for_missing_provider(monkeypatch, caps
     assert ("hgnull model" in out and "hgnull setup" in out) == missing
 
 
+def test_direct_agent_exhaustion_gives_private_recovery_guidance(monkeypatch, capsys):
+    import run_agent
+    from agent.auxiliary_unavailable import ProviderCredentialsExhaustedError
+
+    monkeypatch.setattr("agent.ssl_verify.install_truststore", lambda: None)
+    failure = ProviderCredentialsExhaustedError(_PRIVATE, provider=_PRIVATE)
+    monkeypatch.setattr(run_agent, "AIAgent", Mock(side_effect=failure))
+    run_agent.main()
+    out, err = capsys.readouterr()
+    assert _PRIVATE not in out + err
+    assert "wait for the reset" in out.lower()
+    assert "billing" in out.lower()
+    assert "hgnull model" in out and "hgnull setup" not in out
+    assert "Failed to initialize" not in out
+
+
 @pytest.mark.parametrize("opened", [True, False])
 def test_device_prompt_reports_browser_delivery_without_using_redirected_streams(monkeypatch, capsys, opened):
     from hermes_cli import auth_device_flow

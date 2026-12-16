@@ -49,6 +49,7 @@ def is_connected(config) -> bool:
 
 def interactive_setup() -> None:
     """`hgnull gateway setup` flow for A2A."""
+    from hermes_cli.secret_prompt import SecretPromptLabel
     from hermes_cli.setup import prompt, prompt_yes_no, save_env_value, get_env_value, print_header, print_info, print_warning
     from .security import _parse_peer_tokens
     print_header("A2A (Agent-to-Agent)")
@@ -75,7 +76,7 @@ def interactive_setup() -> None:
                  "remote agent has its own authenticated identity."):
         print_info(line)
     if prompt_yes_no("Configure tokens to allow REMOTE A2A peers?", False):
-        peer_tokens = prompt("Per-peer tokens (name:token, comma-separated)",
+        peer_tokens = prompt(SecretPromptLabel.A2A_PEERS,
                              default=get_env_value("A2A_PEER_TOKENS") or "", password=True).strip()
         if peer_tokens and not _parse_peer_tokens(peer_tokens):
             # The runtime refuses every caller for this value; catch it here instead of at 401.
@@ -83,7 +84,7 @@ def interactive_setup() -> None:
             peer_tokens = ""
         if peer_tokens:
             save_env_value("A2A_PEER_TOKENS", peer_tokens)
-        token = prompt("Shared bearer token (blank to skip)", password=True)
+        token = prompt(SecretPromptLabel.A2A_BEARER, password=True)
         if token:
             save_env_value("A2A_BEARER_TOKEN", token)
         if peer_tokens or token:

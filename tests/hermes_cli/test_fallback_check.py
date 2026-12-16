@@ -91,10 +91,16 @@ def test_static_named_custom_provider_uses_its_own_endpoint_and_key():
     assert result.base_url == "http://127.0.0.1:9/v1"
 
 
-def test_static_entry_key_env_counts_as_credential(monkeypatch):
+@pytest.mark.parametrize("opt_in", [False, True])
+def test_static_entry_key_env_counts_as_credential(monkeypatch, opt_in):
+    if opt_in:
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+    else:
+        monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
     monkeypatch.setenv("FB_CHECK_KEY", _KEY)
     result = fc.check_entry_static({"provider": "deepseek", "model": "deepseek-chat", "key_env": "FB_CHECK_KEY"})
-    assert result.auth_ready, result.error
+    assert result.auth_ready is opt_in, result.error
+    assert _KEY not in repr(result)
 
 
 def test_live_mismatch_fails_and_sends_exactly_one_request(monkeypatch):

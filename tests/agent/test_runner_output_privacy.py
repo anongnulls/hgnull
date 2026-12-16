@@ -94,3 +94,22 @@ def test_private_sigv4_link_still_obeys_exact_registered_values(monkeypatch):
     key_id, signed = _signed_download()
     monkeypatch.setattr(redact, "redact_secret_source_values", lambda text: text.replace(key_id, "***"))
     assert key_id not in redact.redact_for_private_terminal(signed)
+
+
+@pytest.mark.parametrize("delimiter", ["", "`", "'", '"'])
+def test_private_links_preserve_markdown_and_quote_boundaries(delimiter):
+    from agent.redact import redact_for_egress, redact_for_private_terminal
+
+    _, signed = _signed_download()
+    login = "https://example.test/login?token=fixture-only-link"
+    other = "https://user:fixture-password@example.test/path?api_key=fixture-only-api"
+    text = "Download " + " and ".join(f"{delimiter}{item}{delimiter}" for item in (login, signed, other))
+    strict = redact_for_egress(text, urls=True)
+    visible = redact_for_private_terminal(text)
+    for link in (login, signed):
+        assert f"{delimiter}{link}{delimiter}" in visible
+        assert link not in strict
+    assert "fixture-password" not in visible + strict
+    assert "fixture-only-api" not in visible + strict
+    if delimiter:
+        assert visible.count(delimiter) == text.count(delimiter)

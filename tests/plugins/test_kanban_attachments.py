@@ -500,6 +500,33 @@ def test_auto_description_uses_only_installed_profiles(client, tmp_path, monkeyp
     assert seen == [("local", True)]
 
 
+def test_locked_workdir_matches_platform_case_rules(client, tmp_path, monkeypatch):
+    import os
+    from unittest.mock import Mock
+    from hermes_cli import web_server_files
+
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "WORKSPACE-private"
+    sibling.mkdir()
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    resolver = Mock(wraps=web_server_files._resolve_managed_path)
+    monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolver)
+    endpoint = "/api/plugins/kanban/boards"
+    expected = 200 if os.name == "nt" else 403
+    alias = str(tmp_path / "workspace")
+    assert client.post(endpoint, json={"slug": "one", "default_workdir": alias}).status_code == expected
+    if os.name == "nt":
+        resolver.assert_called_once()
+        assert Path(kb.read_board_metadata("one")["default_workdir"]) == root.resolve()
+    else:
+        resolver.assert_not_called()
+        assert client.post(endpoint, json={"slug": "one", "default_workdir": str(root)}).status_code == 200
+    assert client.patch(endpoint + "/one", json={"default_workdir": alias}).status_code == expected
+    assert client.patch(endpoint + "/one", json={"default_workdir": str(sibling)}).status_code == 403
+    assert Path(kb.read_board_metadata("one")["default_workdir"]) == root.resolve()
+
+
 def test_unlocked_workdir_accepts_cross_drive_junction(client, tmp_path, monkeypatch):
     """Simulate a Windows parent junction while exercising the real route and directory checks."""
     import ntpath

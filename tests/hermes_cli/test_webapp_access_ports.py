@@ -354,6 +354,16 @@ def test_wildcard_selection_never_saves_a_port_if_discovery_is_incomplete(machin
         webapp_access._port_to_serve(machine["solo"], "0.0.0.0")
     assert "port" not in _webapp_block(machine["solo"])
 
+    # Startup can still establish a positive conflict on loopback.
+    from hermes_cli import web_server_lifecycle, web_server_port_holder
+    monkeypatch.setattr(web_server_port_holder, "gateway_port_after_migration", lambda port: None)
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        assert web_server_lifecycle._port_bind_conflict("0.0.0.0", held.getsockname()[1])
+    assert web_server_port_holder.probe_addresses("::", for_conflict=True) == ("::1",)
+    assert web_server_port_holder.probe_addresses("::") == ()
+
 
 def test_the_probe_sees_a_port_a_listener_holds():
     """On a port the OS picked, not a real service's."""

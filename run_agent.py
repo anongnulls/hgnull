@@ -1604,7 +1604,7 @@ def main(
     # requests/urllib included) resolves a CA bundle — see agent/ssl_verify.py.
     # The `hermes` CLI does this in hermes_cli.main; this console script
     # bypasses it. Never raises.
-    from agent.auxiliary_unavailable import ProviderNotConfiguredError
+    from agent.auxiliary_unavailable import ProviderCredentialsExhaustedError, ProviderNotConfiguredError
     from agent.ssl_verify import install_truststore
 
     install_truststore()
@@ -1624,6 +1624,10 @@ def main(
         )
     except ProviderNotConfiguredError:
         print("❌ No usable provider credentials. Run hgnull model to select a provider or hgnull setup to configure credentials.")
+        return
+    except ProviderCredentialsExhaustedError:
+        print("❌ Provider credentials are exhausted or cooling down. Wait for the reset, check provider billing, "
+              "or run hgnull model to select another provider.")
         return
     except RuntimeError as e:
         print(f"❌ Failed to initialize agent ({type(e).__name__})")

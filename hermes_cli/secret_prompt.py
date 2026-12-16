@@ -20,7 +20,7 @@ def _collect_masked_input(
 ) -> str:
     """Read one secret line while writing a mask character per typed char."""
     value: list[str] = []
-    write(_PromptLabel.select(prompt).value)
+    write(SecretPromptLabel.select(prompt).value)
     mask = _mask_character(mask)
     while True:
         ch = read_char()
@@ -47,12 +47,16 @@ def _collect_masked_input(
             write(mask)
 
 
-class _PromptLabel(str, Enum):
+class SecretPromptLabel(str, Enum):
     """Fixed terminal labels. Prompt descriptions may contain account names and current values."""
 
     CODE = "Authorization code: "
     PASSWORD = "Password: "
     TOKEN = "Access token: "
+    SLACK_BOT = "Slack bot token (xoxb-...): "
+    SLACK_APP = "Slack app token (xapp-...): "
+    A2A_PEERS = "Per-peer tokens (name:token, comma-separated, Enter keeps existing tokens): "
+    A2A_BEARER = "Shared bearer token (blank to skip): "
     NO_KEY = "API key [blank = no key]: "
     OPTIONAL_KEY = "API key [optional]: "
     API_KEY = "API key: "
@@ -61,7 +65,7 @@ class _PromptLabel(str, Enum):
     DEFAULT = "Secret: "
 
     @classmethod
-    def select(cls, description: str) -> _PromptLabel:
+    def select(cls, description: str) -> SecretPromptLabel:
         if isinstance(description, cls):
             return description
         lowered = description.lower()
@@ -100,7 +104,7 @@ def masked_secret_prompt(prompt: str, *, mask: str = "*") -> str:
     Falls back to ``getpass.getpass`` when stdin/stdout are not interactive or when raw terminal
     handling is unavailable.
     """
-    label = _PromptLabel.select(prompt)
+    label = SecretPromptLabel.select(prompt)
     if not _stream_is_tty(sys.stdin) or not _stream_is_tty(sys.stdout):
         return getpass.getpass(label.value)
     masked = _masked_secret_prompt_windows if os.name == "nt" else _masked_secret_prompt_posix

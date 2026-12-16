@@ -1238,7 +1238,7 @@ def _is_sensitive_url_param(name: str) -> bool:
             or _is_python_repr_secret_key(_JSON_VALUE_SUFFIX_RE.sub("", decoded)))
 
 
-_PRIVATE_HTTPS_LINK = re.compile(r"""((?:^|[\s(<\[])https://[^\s<>"']+)""", re.IGNORECASE)
+_PRIVATE_HTTPS_LINK = re.compile(r"""((?:^|(?<=[\s(<\["'`]))https://[^\s<>"'`]+)""", re.IGNORECASE)
 _SIGV4_SCOPE = re.compile(
     r"(?:^|&)X-Amz-Credential=(AKIA[A-Z0-9]{16})(?:%2[Ff]|/)\d{8}"
     r"(?:%2[Ff]|/)[a-z0-9-]+(?:%2[Ff]|/)[a-z0-9-]+(?:%2[Ff]|/)aws4_request(?=&|$)"

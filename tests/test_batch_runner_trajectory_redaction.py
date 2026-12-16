@@ -362,3 +362,131 @@ def test_unverified_pre_generation_discard_cannot_hide_legacy_trajectory(tmp_pat
     _resume_path(old).unlink()
     assert not r._apply_resume()
     assert r._combine_batch_files() == (1, 2)
+
+
+def test_short_row_write_rolls_back_even_when_full_json_was_written(tmp_path, monkeypatch):
+    r = _disk_runner(tmp_path, ["<tool_call>[1,2]</tool_call>"])
+    batch = tmp_path / "batch_0_g1.jsonl"
+    original = os.write
+    fail = False
+
+    def short_write(fd, data):
+        nonlocal fail
+        if fail:
+            raise OSError("no space for newline")
+        if b'"prompt_redacted"' in bytes(data):
+            fail = True
+            return original(fd, data[:-1])
+        return original(fd, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", short_write)
+        with pytest.raises(OSError, match="no space"):
+            _append_jsonl(batch, _row("<tool_call>[1,2]</tool_call>"), original_prompt="<tool_call>[1,2]</tool_call>", dataset_stamp=r._dataset_stamp)
+    assert batch.read_bytes() == b""
+    assert r._apply_resume()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", lambda fd, data: original(fd, data[:7]))
+        _append_jsonl(batch, _row("<tool_call>[1,2]</tool_call>"), original_prompt="<tool_call>[1,2]</tool_call>", dataset_stamp=r._dataset_stamp)
+    assert not r._apply_resume()
+
+
+def test_malformed_conversations_never_interrupt_resume_or_export(tmp_path):
+    r = _disk_runner(tmp_path, ["valid", "last"])
+    rows = [
+        {"prompt": "valid"}, {"conversations": 17},
+        {"messages": [{"role": []}]}, {"conversations": [{"from": {}}]},
+        {"messages": [{"role": "user", "content": "last"}]},
+    ]
+    (tmp_path / "batch_0.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert r._scan_completed_prompts_by_content() == {"valid", "last"}
+    assert r._combine_batch_files() == (2, 1)
+    assert [json.loads(line) for line in (tmp_path / "trajectories.jsonl").read_text().splitlines()] == [
+        rows[0], rows[-1],
+    ]
+
+
+def test_rejected_bom_row_never_replaces_exportable_result(tmp_path):
+    r = _disk_runner(tmp_path, ["<tool_call>[1,2]</tool_call>"])
+    for version in (1, 2):
+        batch = tmp_path / f"batch_0_g{version}.jsonl"
+        _append_jsonl(batch, _row("<tool_call>[1,2]</tool_call>", version), original_prompt="<tool_call>[1,2]</tool_call>", dataset_stamp=r._dataset_stamp)
+    batch.write_bytes(b"\xef\xbb\xbf" + batch.read_bytes())
+    assert not r._apply_resume()
+    assert r._combine_batch_files() == (1, 2)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text())["version"] == 1
+
+
+def test_unmarked_generation_row_matches_its_literal_prompt_despite_mask_collision(tmp_path):
+    first, second = "<tool_call>[1,2]</tool_call>", "<tool_call>[1, 2]</tool_call>"
+    r = _disk_runner(tmp_path, [first, second])
+    assert redact_trajectory_value(first) == redact_trajectory_value(second) == second
+    row = dict(_row(second), prompt_index=1)
+    (tmp_path / "batch_0.jsonl").write_text(json.dumps(row) + "\n")
+    assert r._scan_completed_prompts_by_content() == set()
+    for version in (1, 2):
+        batch = tmp_path / f"batch_0_g{version}.jsonl"
+        _append_jsonl(batch, dict(row, version=version), original_prompt=second, dataset_stamp=r._dataset_stamp)
+    assert r._scan_completed_prompts_by_content() == {second}
+    assert r._combine_batch_files() == (1, 3)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text())["version"] == 2
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt", "mismatched"])
+def test_failed_retry_retains_earlier_export_and_dispatches_despite_checkpoint(tmp_path, monkeypatch, damage):
+    prompt = "<tool_call>[1,2]</tool_call>"
+    dataset = tmp_path / "input.jsonl"
+    dataset.write_text(json.dumps({"prompt": prompt}) + "\n")
+    monkeypatch.chdir(tmp_path)
+    r = BatchRunner(str(dataset), batch_size=1, run_name="stale", num_workers=1)
+    _append_jsonl(r.output_dir / "batch_0_g1.jsonl", _row(prompt),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    newer = r.output_dir / "batch_0_g2.jsonl"
+    _append_jsonl(newer, dict(prompt_index=0, prompt=prompt, discarded="no_reasoning"),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    journal = _resume_path(newer)
+    if damage == "missing":
+        journal.unlink()
+    elif damage == "corrupt":
+        journal.write_text("invalid")
+    else:
+        journal.write_text(json.dumps(dict(offset=0, index=0, dataset=[])) + "\n")
+    r._save_checkpoint(dict(r._empty_checkpoint(), completed_prompts=[0]))
+    dispatched = []
+
+    def pool(config, checkpoint, completed, lock):
+        return [_process_batch_worker((0, r.batches[0], r.output_dir, completed, config))]
+
+    def fail(index, *args):
+        dispatched.append(index)
+        return {"success": False}
+
+    monkeypatch.setattr(r, "_run_pool", pool)
+    monkeypatch.setattr("batch_runner._process_single_prompt", fail)
+    r.run(resume=True)
+    assert dispatched == [0]
+    assert r._load_checkpoint()["completed_prompts"] == []
+    assert r._apply_resume()
+    assert json.loads((r.output_dir / "trajectories.jsonl").read_text())["version"] == "first"
+
+
+def test_legacy_scan_classifies_each_display_bucket_once(tmp_path, monkeypatch):
+    """Literal copies first force a per-row linear search to traverse the whole bucket."""
+    import batch_runner
+
+    literal = "<tool_call>[1, 2]</tool_call>"
+    count = 128
+    r = _disk_runner(tmp_path, [literal] * count + ["<tool_call>[1,2]</tool_call>"])
+    (tmp_path / "batch_0.jsonl").write_text((json.dumps({"prompt": literal}) + "\n") * count)
+    compared = 0
+
+    class MeasuredText(str):
+        def __ne__(self, other):
+            nonlocal compared
+            compared += 1
+            return super().__ne__(other)
+
+    extract = batch_runner._entry_prompt_text
+    monkeypatch.setattr(batch_runner, "_entry_prompt_text", lambda row: MeasuredText(extract(row)))
+    assert r._scan_completed_prompts_by_content() == set()
+    assert compared <= len(r.dataset)

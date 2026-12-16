@@ -108,8 +108,8 @@ def _requested_address(host: str, port: int):
         return None
 
 
-def probe_addresses(host: str) -> tuple[str, ...]:
-    """Test wildcard availability on concrete interfaces without acquiring a wildcard socket."""
+def probe_addresses(host: str, *, for_conflict: bool = False) -> tuple[str, ...]:
+    """Probe concrete addresses only. A partial set can prove a conflict but never availability."""
     import ipaddress
     import socket
 
@@ -133,12 +133,14 @@ def probe_addresses(host: str) -> tuple[str, ...]:
                 return ()
         if not is_wildcard(ip):
             return (ip.compressed,)
-    # A loopback-only fallback can miss a listener on another interface.
-    # An empty tuple means the automatic port chooser cannot prove availability.
+    # If discovery fails, startup can still detect a listener on loopback.
+    # The automatic port chooser must leave the port unclaimed.
+    loopback = "::1" if family == socket.AF_INET6 else "127.0.0.1"
+    fallback = (loopback,) if for_conflict else ()
     try:
         import psutil
     except ImportError:
-        return ()
+        return fallback
     addresses = set()
     try:
         for group in psutil.net_if_addrs().values():
@@ -146,9 +148,10 @@ def probe_addresses(host: str) -> tuple[str, ...]:
                 if interface.family == family and not is_wildcard(ipaddress.ip_address(interface.address)):
                     addresses.add(interface.address)
     except (OSError, ValueError, psutil.Error):
-        return ()
-    if addresses:
-        addresses.add("::1" if family == socket.AF_INET6 else "127.0.0.1")
+        return fallback
+    if not addresses:
+        return fallback
+    addresses.add(loopback)
     return tuple(sorted(addresses))
 
 

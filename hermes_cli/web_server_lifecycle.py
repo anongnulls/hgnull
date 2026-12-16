@@ -490,7 +490,7 @@ def _port_bind_conflict(host: str, port: int) -> bool:
     if gateway_port_after_migration(port) is not None:
         return True
     from hermes_cli.web_server_port_holder import probe_addresses
-    return any(_address_bind_conflict(address, port) for address in probe_addresses(host))
+    return any(_address_bind_conflict(address, port) for address in probe_addresses(host, for_conflict=True))
 
 
 def _address_bind_conflict(host: str, port: int) -> bool:

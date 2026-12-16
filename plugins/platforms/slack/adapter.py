@@ -6950,6 +6950,7 @@ def interactive_setup() -> None:
     from hermes_cli.config import remove_env_value, save_env_value
     from hermes_cli.cli_output import (
         prompt, prompt_yes_no, print_header, print_info, print_success, print_warning)
+    from hermes_cli.secret_prompt import SecretPromptLabel
     from hermes_cli.setup_platforms import declines_reconfigure
 
     print_header("Slack")
@@ -6968,11 +6969,11 @@ def interactive_setup() -> None:
     # Write the manifest up-front for the "Create from manifest" flow.
     _write_slack_manifest_and_instruct()
     print()
-    bot_token = prompt("Slack Bot Token (xoxb-...)", password=True)
+    bot_token = prompt(SecretPromptLabel.SLACK_BOT, password=True)
     if not bot_token:
         return
     save_env_value("SLACK_BOT_TOKEN", bot_token)
-    app_token = prompt("Slack App Token (xapp-...)", password=True)
+    app_token = prompt(SecretPromptLabel.SLACK_APP, password=True)
     if app_token:
         save_env_value("SLACK_APP_TOKEN", app_token)
     print_success("Slack tokens saved")

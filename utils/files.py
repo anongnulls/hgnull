@@ -130,22 +130,31 @@ def _restore_file_metadata(path: Path, owner: tuple[int, int] | None, mode: int 
 
 
 def default_new_file_mode() -> int | None:
-    """The mode ``open(path, "w")`` gives a file it has to create (``0o666 & ~umask``); ``None``
-    when the umask cannot be read or on non-POSIX hosts (Windows mode bits are synthesized).
+    """Return the ordinary creation mode without changing the process-wide umask.
 
-    ``mkstemp`` always creates at 0600, so publishing a *new* non-secret file through a temp
-    file would tighten it to owner-only — the Docker/NAS volume-mount hazard
-    :func:`_restore_file_metadata` documents. The transient mask is 0o077: a thread that opens
-    a file in the read window gets a tighter file, never a looser one.
+    Atomic writes stage at 0600. A new non-secret file on a shared volume needs
+    the service's normal permissions when published. If the mode cannot be
+    determined, callers retain the private staging permissions.
     """
     if os.name != "posix":
         return None
+    # Linux exposes the mask read-only. This avoids creating a probe for
+    # every write and works with read-only temporary directories.
     try:
-        current = os.umask(0o077)
-        os.umask(current)
+        with open("/proc/self/status", "rb") as status:
+            for line in status:
+                if line.startswith(b"Umask:"):
+                    return 0o666 & ~int(line.partition(b":")[2], 8)
+    except (OSError, ValueError):
+        pass
+    # Other POSIX hosts can measure creation permissions on an empty file.
+    # The probe is exclusive and its directory is accessible only to us.
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            with (Path(directory) / "mode").open("xb") as probe:
+                return os.fstat(probe.fileno()).st_mode & 0o666
     except OSError:
         return None
-    return 0o666 & ~current
 
 
 def restore_file_owner(path: Path, owner: tuple[int, int] | None) -> None:

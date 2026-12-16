@@ -5,7 +5,7 @@ import sys
 from hermes_cli.output_privacy import display_text
 from agent.i18n import t
 from hermes_cli.colors import Colors, color
-from hermes_cli.secret_prompt import masked_secret_prompt
+from hermes_cli.secret_prompt import SecretPromptLabel, masked_secret_prompt
 
 
 def print_info(text: str) -> None:
@@ -68,6 +68,8 @@ def line_input(prompt_text: str) -> str:
 def prompt(question: str, default: str | None = None, password: bool = False) -> str:
     """Prompt for input (stripped), or ``default`` on plain Enter; "" on Ctrl-C/EOF."""
     try:
+        if isinstance(question, SecretPromptLabel):
+            return masked_secret_prompt(question).strip() or default or ""
         if password:
             hint = " [Enter to keep current value]" if default else ""
             return masked_secret_prompt(color(f"  {question}{hint}: ", Colors.YELLOW)).strip() or default or ""
