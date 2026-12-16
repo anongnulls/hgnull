@@ -550,22 +550,30 @@ def test_zai_proxy_keeps_selected_url_and_key_at_transport(zai_home, monkeypatch
     assert not probed and path.read_bytes() == before
 
 
-def test_invalid_zai_custom_picker_url_never_saved_or_probed(zai_home, monkeypatch, capsys):
-    from hermes_cli import auth_zai_kimi as zai, model_setup_flows as flows
+@pytest.mark.parametrize("legacy", [False, True])
+def test_invalid_zai_custom_picker_url_never_saved_or_probed(zai_home, monkeypatch, capsys, legacy):
+    from hermes_cli import model_setup_flows as flows
 
-    _, probed = zai_home
+    home, probed = zai_home
+    if legacy:
+        path, _ = _write_old_endpoint(home)
+        before = path.read_bytes()
     monkeypatch.setattr(flows, "_ensure_flow_api_key", lambda *a: ("", "synthetic-stored", False))
     monkeypatch.setattr(flows, "_env_base_url", lambda _: "")
     monkeypatch.setattr("hermes_cli.config.load_config", dict)
     monkeypatch.setattr("hermes_cli.config.save_env_value", lambda *a: pytest.fail("saved insecure URL"))
+    monkeypatch.setattr("hermes_cli.auth._save_auth_store", lambda *a: pytest.fail("saved endpoint binding"))
     monkeypatch.setattr("hermes_cli.main_provider_setup._prompt_provider_choice",
-                        lambda *a, **k: len(zai.ZAI_ENDPOINTS))
+                        lambda choices, **kwargs: choices.index("Custom proxy URL"))
     monkeypatch.setattr(flows, "_ask", lambda *a, **k: "http://proxy.invalid/private")
     monkeypatch.setattr(flows, "_api_key_provider_model_list", lambda *a: pytest.fail("attempted catalog probe"))
     flows._model_flow_api_key_provider({}, "zai")
     output = capsys.readouterr().out
-    assert "HTTPS" in output and "proxy.invalid" not in output
+    assert "Use HTTPS for Z.AI" in output and "direct loopback" in output
+    assert "proxy.invalid" not in output and "synthetic-stored" not in output
     assert not probed
+    if legacy:
+        assert path.read_bytes() == before
 
 
 def test_zai_loopback_normalizes_case_without_dns_or_proxy(zai_home, monkeypatch):

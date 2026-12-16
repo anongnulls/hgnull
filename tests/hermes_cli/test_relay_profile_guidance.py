@@ -14,6 +14,12 @@ from hermes_cli.web_routers import profiles, webapp_relay_proxy as proxy
 from persistence import DeclarativeDrift
 
 
+def test_reconnect_message_returns_remote_platform_advice_for_chained_refusal():
+    with pytest.raises(reach.Unreachable) as refusal:
+        raise reach.Unreachable("private-example-marker") from remote.UnsupportedRemotePlatform()
+    assert proxy._reconnect_message(refusal.value) == remote.UnsupportedRemotePlatform.advice
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["local", "remote", "other"])
 @pytest.mark.parametrize("during_send", [False, True])

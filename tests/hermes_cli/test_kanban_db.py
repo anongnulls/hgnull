@@ -551,6 +551,45 @@ def test_respawn_guard_ignores_auth_words_in_crashed_worker_output(kanban_home):
         assert kbd.check_respawn_guard(conn, spawn_failed_id) == "blocker_auth"
 
 
+def test_dispatch_records_spawn_body_type_error_once(kanban_home, all_assignees_spawnable):
+    calls = []
+
+    def spawn(task, workspace, *, board=None):
+        calls.append((task.id, task.current_run_id, board))
+        raise TypeError("launcher rejected a field")
+
+    with kbc.connect_closing() as conn:
+        task_id = kb.create_task(conn, title="failed launch", assignee="alice")
+        result = kbd.dispatch_once(conn, board=kb.DEFAULT_BOARD, spawn_fn=spawn, failure_limit=2)
+        task = kb.get_task(conn, task_id)
+        run, = kb.list_runs(conn, task_id)
+        assert calls == [(task_id, run.id, kb.DEFAULT_BOARD)]
+        assert not result.spawned and not result.auto_blocked
+        assert task.status == "ready" and task.consecutive_failures == 1
+        assert task.current_run_id is task.claim_lock is task.claim_expires is None
+        assert run.outcome == "spawn_failed" and run.ended_at is not None
+        assert run.error == "launcher rejected a field"
+        failures = [event for event in kb.list_events(conn, task_id) if event.kind == "spawn_failed"]
+        assert [event.run_id for event in failures] == [run.id]
+
+
+def test_dispatch_still_accepts_two_argument_spawn(kanban_home, all_assignees_spawnable):
+    calls = []
+
+    def spawn(task, workspace):
+        calls.append((task.id, workspace))
+
+    with kbc.connect_closing() as conn:
+        task_id = kb.create_task(conn, title="legacy launch", assignee="alice")
+        result = kbd.dispatch_once(conn, board=kb.DEFAULT_BOARD, spawn_fn=spawn)
+        task = kb.get_task(conn, task_id)
+        assert calls == [(task_id, task.workspace_path)]
+        assert result.spawned == [(task_id, "alice", task.workspace_path)]
+        assert task.status == "running" and task.consecutive_failures == 0
+        run, = kb.list_runs(conn, task_id)
+        assert run.id == task.current_run_id and run.ended_at is None
+
+
 def test_infrastructure_spawn_refusal_never_charges_the_card(
     kanban_home, monkeypatch, all_assignees_spawnable,
 ):
