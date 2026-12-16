@@ -482,16 +482,19 @@ def test_stream_file_uri_uses_host_resolution_without_bypassing_policy(
     assert client.get("/api/files/read", params={"path": str(artifact)}).status_code == 413
 
 
-def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_client, monkeypatch):
+def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_client, monkeypatch, tmp_path):
     import ntpath
     import urllib.parse
     from pathlib import PureWindowsPath
     from fastapi import HTTPException
-    from starlette.responses import Response
     from hermes_cli import web_paths
 
     client, _ = local_files_client
     probes = []
+    backing = tmp_path / "media.mp4"
+    backing.write_bytes(b"first")
+    replacement = tmp_path / "replacement.mp4"
+    replacement.write_bytes(b"different")
 
     class MediaPath(PureWindowsPath):
         def expanduser(self):
@@ -514,9 +517,10 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
             return True
 
         def lstat(self):
-            pytest.fail("out-of-scope share metadata was requested")
+            probes.append(("lstat", self))
+            return backing.lstat()
 
-    # No host filesystem or SMB access, even when this test runs on Windows.
+    # Only the temporary backing files are touched, even when running on Windows.
     for module in (web_paths, web_server_files):
         monkeypatch.setattr(module, "os", SimpleNamespace(name="nt", path=ntpath, sep="\\"))
         monkeypatch.setattr(module, "Path", MediaPath)
@@ -528,23 +532,32 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
     policy = web_server_files.ManagedFilesPolicy(root, None, True)
     monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
     monkeypatch.setattr(_rt_files, "_is_local_sensitive_path", lambda target: False)
-    monkeypatch.setattr(_rt_files, "_refuse_live_database", lambda target: None)
     sent = []
 
-    def respond(*, path, **kwargs):
-        sent.append(MediaPath(path))
-        return Response(status_code=204)
+    def open_media(path):
+        sent.append(path)
+        return backing.open("rb")
 
-    monkeypatch.setattr(_rt_files, "FileResponse", respond)
+    monkeypatch.setattr(_rt_files, "open_regular", open_media)
+    monkeypatch.setattr(_rt_files, "offline_file_access", lambda path, **kwargs: contextlib.nullcontext())
     uri = "file://127.0.0.1/media/clips/video%20clip.mp4"
-    assert client.get("/api/files/stream", params={"path": uri}).status_code == 204
+    response = client.get("/api/files/stream", params={"path": uri}, headers={"Range": "bytes=1-3"})
+    assert (response.status_code, response.content, response.headers["content-range"]) == (206, b"irs", "bytes 1-3/5")
     assert sent == [root / "video clip.mp4"]
-    for method in ("resolve", "exists", "is_file"):
+    for method in ("resolve", "exists", "is_file", "lstat"):
         assert (method, sent[0]) in probes
     authority = _rt_files.file_tickets.FileAuthority(sent[0], ())
+    with _rt_files._open_ticket_file(None, authority, media_only=True) as handle:
+        assert handle.read() == b"first"
     with monkeypatch.context() as patch:
-        patch.setattr(_rt_files, "_pin_ticket_file", lambda authority, checked: checked())
-        assert _rt_files._open_ticket_file(None, authority, media_only=True) == (sent[0], None)
+        patch.setattr(_rt_files, "open_regular", lambda path: replacement.open("rb"))
+        assert client.get("/api/files/stream", params={"path": uri}).status_code == 403
+    # Some shares cannot provide a stable file ID. Do not equate two missing IDs.
+    with monkeypatch.context() as patch:
+        unknown = SimpleNamespace(st_dev=0, st_ino=0, st_size=5)
+        patch.setattr(MediaPath, "lstat", lambda self: unknown)
+        patch.setattr(_rt_files, "open_regular", lambda path: pytest.fail("unverifiable file identity"))
+        assert client.get("/api/files/stream", params={"path": uri}).status_code == 403
     # A locked root cannot let a lookup follow even an in-root junction.
     policy = web_server_files.ManagedFilesPolicy(root, root, False)
     probes.clear()

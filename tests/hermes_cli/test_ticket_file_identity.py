@@ -1,11 +1,13 @@
 """Local file-ticket checks with synthetic files and no network shares."""
 
+import asyncio
 import contextlib
 import ntpath
 import os
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
 
+import anyio
 import pytest
 from fastapi import HTTPException
 
@@ -149,3 +151,125 @@ def test_stream_ticket_still_checks_managed_root(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         files._open_ticket_file(None, FileAuthority(target, ()), media_only=True)
     assert exc.value.status_code == 403
+
+
+async def _direct_response(monkeypatch, target, route="stream"):
+    policy = web_server_files.ManagedFilesPolicy(target.parent, target.parent, False)
+    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setattr(files, "_is_local_sensitive_path", lambda path: False)
+    monkeypatch.setattr(files, "_remote_fs_backend", lambda *a: None)
+    request = SimpleNamespace(state=SimpleNamespace(), headers={})
+    if route == "workspace":
+        return await files.fs_download(str(target), request)
+    if route == "attachment":
+        return await files.download_managed_file(request, str(target))
+    return await files.stream_managed_file(request, str(target))
+
+
+async def _dispatch(response, *, method="GET", byte_range=None, on_start=None):
+    events = []
+    headers = [] if byte_range is None else [(b"range", byte_range)]
+
+    async def send(event):
+        events.append(event)
+        if on_start and event["type"] == "http.response.start":
+            on_start()
+
+    scope = {"type": "http", "method": method, "asgi": {"spec_version": "2.4"}, "headers": headers,
+             "extensions": {"http.response.pathsend": {}}}
+    await response(scope, None, send)
+    assert all(event["type"] != "http.response.pathsend" for event in events)
+    return events[0]["status"], dict(events[0]["headers"]), b"".join(event["body"] for event in events[1:])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["stream", "attachment", "workspace"])
+@pytest.mark.parametrize("swap", ["before-open", "during-check"])
+async def test_direct_response_refuses_replaced_file(tmp_path, monkeypatch, route, swap):
+    target = tmp_path.resolve() / "clip.mp4"
+    replacement = target.with_name("replacement.mp4")
+    target.write_bytes(b"first")
+    replacement.write_bytes(b"different")
+    response = await _direct_response(monkeypatch, target, route)
+    if swap == "before-open":
+        os.replace(replacement, target)
+    else:
+        @contextlib.contextmanager
+        def replace_at_admission(path, *, what):
+            assert path == target and what == "serve"
+            os.replace(replacement, target)
+            yield
+
+        monkeypatch.setattr(files, "offline_file_access", replace_at_admission)
+    with pytest.raises(HTTPException) as exc:
+        await _dispatch(response, byte_range=b"bytes=1-3")
+    assert exc.value.status_code == 403
+    assert not replacement.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["stream", "attachment", "workspace"])
+async def test_direct_response_checks_database_at_open(tmp_path, monkeypatch, route):
+    target = tmp_path.resolve() / "clip.mp4"
+    target.write_bytes(b"first")
+    response = await _direct_response(monkeypatch, target, route)
+    sqlite_safe_read.track_connection(target)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await _dispatch(response, method="HEAD")
+        assert exc.value.status_code == 409
+    finally:
+        sqlite_safe_read.untrack_connection(target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["body", "range", "head", "invalid", "disconnect", "cancel", "setup"])
+async def test_direct_response_descriptor_headers_and_cleanup(tmp_path, monkeypatch, outcome):
+    target = tmp_path.resolve() / "clip.mp4"
+    target.write_bytes(b"first")
+    response = await _direct_response(monkeypatch, target)
+    handles = []
+    original = files.open_regular
+
+    def track_open(path):
+        handles.append(original(path))
+        return handles[-1]
+
+    def after_open():
+        if outcome == "disconnect":
+            raise ConnectionResetError
+        if outcome == "cancel":
+            raise asyncio.CancelledError
+        if os.name == "posix":
+            target.rename(target.with_name("original"))
+            target.write_bytes(b"different")
+
+    monkeypatch.setattr(files, "open_regular", track_open)
+    if outcome == "setup":
+        def fail_wrap(handle):
+            raise OSError("setup failure")
+
+        monkeypatch.setattr(anyio, "wrap_file", fail_wrap)
+        with pytest.raises(OSError, match="setup failure"):
+            await _dispatch(response)
+    elif outcome in {"disconnect", "cancel"}:
+        with pytest.raises(ConnectionResetError if outcome == "disconnect" else asyncio.CancelledError):
+            await _dispatch(response, on_start=after_open)
+    else:
+        byte_range = {"range": b"bytes=1-3", "invalid": b"bytes=50-60"}.get(outcome)
+        status, headers, body = await _dispatch(
+            response, method="HEAD" if outcome == "head" else "GET", byte_range=byte_range, on_start=after_open,
+        )
+        if outcome == "invalid":
+            assert status == 416 and headers[b"content-range"] == b"bytes */5"
+        else:
+            assert headers[b"content-type"] == b"video/mp4"
+            assert headers[b"x-content-type-options"] == b"nosniff"
+            assert headers[b"content-disposition"].startswith(b"inline;")
+            assert headers[b"etag"] and headers[b"last-modified"]
+            if outcome == "range":
+                assert (status, body, headers[b"content-range"]) == (206, b"irs", b"bytes 1-3/5")
+            else:
+                assert status == 200 and headers[b"content-length"] == b"5"
+                assert body == (b"" if outcome == "head" else b"first")
+    assert len(handles) == 1 and handles[0].closed

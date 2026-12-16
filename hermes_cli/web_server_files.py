@@ -91,7 +91,10 @@ def _file_url_path(url: str) -> str:
         if os.name != "nt":
             raise ValueError("file: URL names another host")
         uri_path = f"//{host}{uri_path}"
-    return urllib.request.url2pathname(uri_path)
+    native = urllib.request.url2pathname(uri_path)
+    if "\0" in native:
+        raise ValueError("file: URL contains a NUL")
+    return native
 
 
 def _fs_path(
