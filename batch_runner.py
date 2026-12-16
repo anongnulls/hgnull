@@ -18,6 +18,7 @@ import json
 import logging
 import contextlib
 import os
+import re
 import time
 import traceback
 from datetime import datetime
@@ -384,13 +385,19 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
     batch_num, batch_data, output_dir, completed_prompts_set, config = args
     output_dir = Path(output_dir)
     print(f"\n🔄 Batch {batch_num}: Starting ({len(batch_data)} prompts)")
-    batch_output_file = output_dir / f"batch_{batch_num}.jsonl"
+    generation = config.get("batch_generation")
+    suffix = f"_g{generation}" if generation else ""
+    batch_output_file = output_dir / f"batch_{batch_num}{suffix}.jsonl"
     prompts_to_process = [(idx, data) for idx, data in batch_data if idx not in completed_prompts_set]
 
     if not prompts_to_process:
         print(f"✅ Batch {batch_num}: Already completed (skipping)")
         return {"batch_num": batch_num, "processed": 0, "skipped": len(batch_data), "tool_stats": {}, "completed_prompts": []}
     print(f"   Processing {len(prompts_to_process)} prompts (skipping {len(batch_data) - len(prompts_to_process)} already completed)")
+    if generation:
+        # Never let a racing resume append to another invocation's batch.
+        with open_private_text(batch_output_file, "x"):
+            pass
     batch_tool_stats = {}
     batch_reasoning_stats = dict.fromkeys(_REASONING_KEYS, 0)
     completed_in_batch = []
@@ -485,17 +492,49 @@ def _valid_completion(entry: Any) -> bool:
     return isinstance(tools, dict) and all(name in ALL_POSSIBLE_TOOLS for name in tools)
 
 
-def _redacted_replays(paths: list[Path]) -> dict[tuple[int, str], tuple[int, Path, int]]:
-    """Locate successful replacements by original index and displayed prompt.
+def _batch_generation(path: Path) -> int:
+    """One generation per invocation. Older clients only created unversioned files."""
+    match = re.fullmatch(r"batch_[0-9]+_g([1-9][0-9]{0,18})", path.stem)
+    return int(match[1]) if match else 0
 
-    Batch numbers can change across resumes. A later successful retry, even
-    a discard, supersedes the older row. Unindexed rows cannot safely be paired.
+
+def _prompt_groups(dataset):
+    prompts = [_entry_prompt_text(item) for item in dataset]
+    candidates = {}
+    for index, text in enumerate(prompts):
+        candidates.setdefault(redact_trajectory_value(text), []).append(index)
+    unique_masks = {
+        text: indices[0] for text, indices in candidates.items()
+        if len(indices) == 1 and prompts[indices[0]] != text
+    }
+    return prompts, candidates, unique_masks
+
+
+def _replay_key(row: dict, unique_masks: dict[str, int]) -> tuple[int, str] | None:
+    text = _entry_prompt_text(row)
+    index = row.get("prompt_index", unique_masks.get(text))
+    if type(index) is int and text:
+        return index, text
+    return None
+
+
+def _redacted_replays(paths: list[Path], unique_masks: dict[str, int]) -> dict[tuple[int, str], tuple[Path, int]]:
+    """Select the same masked completion for resume and export.
+
+    Each new generation schedules an index once. Within a file the last
+    successful row wins. Across old files the order is unknowable, so prefer
+    evidence of publication, then a visible result over a discard, then a
+    stable filename. Never rank a row by the last write to its container.
     """
     latest = {}
     for path in paths:
+        generation = _batch_generation(path)
+        records = _resume_records(path) if not generation else {}
+        per_file = {}
         with path.open("rb") as source:
-            modified = os.fstat(source.fileno()).st_mtime_ns
+            offset = 0
             for number, line in enumerate(source):
+                start, offset = offset, offset + len(line)
                 if b'"prompt_redacted"' not in line and b'"prompt_fingerprint"' not in line:
                     continue
                 try:
@@ -504,12 +543,16 @@ def _redacted_replays(paths: list[Path]) -> dict[tuple[int, str], tuple[int, Pat
                     continue
                 if not _valid_completion(row) or not (row.get("prompt_redacted") or row.get("prompt_fingerprint")):
                     continue
-                index, text = row.get("prompt_index"), _entry_prompt_text(row)
-                if type(index) is int and text:
-                    key = (index, text)
-                    current = (modified, path, number)
-                    latest[key] = max(current, latest.get(key, current))
-    return latest
+                key = _replay_key(row, unique_masks)
+                if key is not None:
+                    evidence = bool(row.get("prompt_fingerprint")) or records.get(start, {}).get("index") == key[0]
+                    if not generation and row.get("discarded") and not evidence:
+                        # An unverified old discard cannot suppress a legacy trajectory.
+                        continue
+                    per_file[key] = (generation, evidence, not row.get("discarded"), path, number)
+        for key, rank in per_file.items():
+            latest[key] = max(rank, latest.get(key, rank))
+    return {key: rank[-2:] for key, rank in latest.items()}
 
 
 def _banner(title: str) -> None:
@@ -654,26 +697,30 @@ class BatchRunner:
             return completed_prompts
         print(f"📂 Scanning {len(batch_files)} batch files for completed prompts...")
         stamp = getattr(self, "_dataset_stamp", None)
-        prompts = [_entry_prompt_text(item) for item in getattr(self, "dataset", ())]
-        candidates = {}
-        for index, text in enumerate(prompts):
-            candidates.setdefault(redact_trajectory_value(text), []).append(index)
+        prompts, candidates, unique_masks = _prompt_groups(getattr(self, "dataset", ()))
+        fingerprints = {}
+        try:
+            winners = _redacted_replays(batch_files, unique_masks)
+        except OSError:
+            print("  ⚠️  Warning: Unable to establish batch completion order. Retrying.")
+            return set()
 
         for batch_file in batch_files:
             records = _resume_records(batch_file)
             try:
                 with open(batch_file, "rb") as f:
                     modified = os.fstat(f.fileno()).st_mtime_ns
-                    while True:
-                        offset = f.tell()
-                        line = f.readline()
-                        if not line:
-                            break
+                    end = 0
+                    for number, line in enumerate(f):
+                        offset, end = end, end + len(line)
                         try:
                             entry = json.loads(line)
                         except ValueError:
                             continue
                         if not _valid_completion(entry):
+                            continue
+                        winner = winners.get(_replay_key(entry, unique_masks))
+                        if winner and winner != (batch_file, number):
                             continue
                         text = _entry_prompt_text(entry)
                         if not text:
@@ -696,15 +743,22 @@ class BatchRunner:
                         elif "prompt_fingerprint" in entry:
                             # Read transitional records without creating new offline verifiers.
                             from agent.fingerprints import persistent_digest
-                            for i in matches:
-                                if persistent_digest(prompts[i], purpose="batch-resume-v1") == entry["prompt_fingerprint"]:
-                                    completed_prompts.add(prompts[i])
+                            if text not in fingerprints:
+                                fingerprints[text] = {
+                                    persistent_digest(original, purpose="batch-resume-v1"): original
+                                    for original in {prompts[i] for i in matches}
+                                }
+                            fingerprint = entry["prompt_fingerprint"]
+                            if isinstance(fingerprint, str) and fingerprint in fingerprints[text]:
+                                completed_prompts.add(fingerprints[text][fingerprint])
                         elif any(prompts[i] != text for i in matches):
-                            # Old rows have no proof. Only accept a unique indexed
-                            # match on an input that predates the batch.
-                            if (type(index) is int and matches == [index]
+                            # Only infer a missing legacy index from a unique mask
+                            # on the same input. A conflicting index is never inferred.
+                            inferred = unique_masks.get(text)
+                            if (inferred is not None and ("prompt_index" not in entry
+                                    or (type(index) is int and index == inferred))
                                     and (stamp is None or max(stamp[-2:]) <= modified)):
-                                completed_prompts.add(prompts[index])
+                                completed_prompts.add(prompts[inferred])
                         else:
                             completed_prompts.add(text)
             except OSError:
@@ -769,6 +823,9 @@ class BatchRunner:
             worker_api_key = self.api_key
         config = {key: getattr(self, key) for key in _AGENT_PASSTHROUGH}
         config["api_key"] = worker_api_key
+        config["batch_generation"] = 1 + max(
+            (_batch_generation(path) for path in self.output_dir.glob("batch_*.jsonl")), default=0,
+        )
         config["dataset_stamp"] = getattr(self, "_dataset_stamp", None)
         for key in ("distribution", "model", "max_iterations", "verbose", "log_prefix_chars"):
             config[key] = getattr(self, key)
@@ -852,7 +909,8 @@ class BatchRunner:
         batch_files_found = 0
         all_batch_files = sorted(self.output_dir.glob("batch_*.jsonl"))
 
-        replacements = _redacted_replays(all_batch_files)
+        _, _, unique_masks = _prompt_groups(getattr(self, "dataset", ()))
+        replacements = _redacted_replays(all_batch_files, unique_masks)
         superseded = 0
         with open_private_text(combined_file, "w") as outfile:
             for batch_file in all_batch_files:
@@ -883,12 +941,10 @@ class BatchRunner:
                                 invalid_preview = invalid_tools[0][:50] + "..." if len(invalid_tools[0]) > 50 else invalid_tools[0]
                                 print(f"   ⚠️  Filtering corrupted entry (batch {batch_num}): invalid tool '{invalid_preview}'")
                                 continue
-                            index = data.get("prompt_index")
-                            if replacements and type(index) is int:
-                                replacement = replacements.get((index, _entry_prompt_text(data)))
-                                if replacement and replacement[1:] != (batch_file, number):
-                                    superseded += 1
-                                    continue
+                            replacement = replacements.get(_replay_key(data, unique_masks))
+                            if replacement and replacement != (batch_file, number):
+                                superseded += 1
+                                continue
                             if "prompt_fingerprint" in data or "prompt_redacted" in data:
                                 data.pop("prompt_fingerprint", None)
                                 data.pop("prompt_redacted", None)
@@ -1062,10 +1118,12 @@ def main(
             Older mergers can copy private fields from transitional batch files.
             Share only trajectories.jsonl regenerated by the current version.
             A legacy masked row has no exact identity. Resume assumes unchanged
-            input and skips it only at a unique matching index on an older input.
-            Missing evidence or collisions may repeat provider calls. Successful
-            retries replace matching indexed rows in the merged output. Rows
-            without an index cannot be reconciled safely.
+            input and skips it only for one matching prompt on an older input
+            with no conflicting index. Missing proof or collisions can repeat
+            provider calls. Newer batch generations replace earlier matching
+            results, including discards. Old files have no reliable cross-file
+            order. The runner favors recorded completions, then visible results. Unindexed
+            legacy rows with multiple possible matches may remain as duplicates.
         verbose (bool): Enable verbose logging (default: False)
         list_distributions (bool): List available toolset distributions and exit
         ephemeral_system_prompt (str): System prompt used during agent execution but NOT saved to trajectories (optional)

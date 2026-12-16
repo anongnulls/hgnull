@@ -4985,14 +4985,15 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
                                                explicit_base_url=req.explicit_base_url, requested_model=req.model)
         return _route_or_warn(req, client, default_model,
                               "resolve_provider_client: anthropic requested but no Anthropic credentials found")
-    creds = resolve_creds(provider)
-    api_key = str(creds.get("api_key", "")).strip()
-    # Explicit api_key override (fallback_model / custom_providers entry) lets callers
-    # authenticate where no built-in credential is registered for this alias.
-    api_key = _normalize_api_key(req.explicit_api_key) or api_key
-    raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
-    if req.explicit_base_url:
-        raw_base_url = req.explicit_base_url.strip().rstrip("/")
+    explicit_key = _normalize_api_key(req.explicit_api_key)
+    explicit_url = (req.explicit_base_url or "").strip().rstrip("/")
+    if provider == "zai" and (explicit_key or explicit_url):
+        from hermes_cli.auth_zai_kimi import resolve_explicit_zai_route
+        api_key, raw_base_url = resolve_explicit_zai_route(pconfig, explicit_key, explicit_url)
+    else:
+        creds = resolve_creds(provider)
+        api_key = explicit_key or str(creds.get("api_key", "")).strip()
+        raw_base_url = explicit_url or str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
     if req.pool_choice is not None and not req.explicit_api_key:
         picked = req.pool_choice.choose(req.original_provider, provider, req.model, raw_base_url)
         api_key = picked.api_key if picked is not None else api_key

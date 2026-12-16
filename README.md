@@ -47,6 +47,12 @@ See [docs/INSTALL.md](docs/INSTALL.md) for full build, uninstall, and troublesho
 - For editor integration via Agent Client Protocol, install the optional extra with `uv sync --locked --no-dev --extra acp` and invoke `.venv/bin/hgnull-acp`.
 - This fork replaces the upstream Electron wrapper with a native macOS Cocoa/WKWebView shell (`macos/main.m`), removes hosted relays and remote plugin/model catalogs, and vendors local browser automation in [packages/browser-harness-gnull/](packages/browser-harness-gnull/).
 
+### Plugin changes for linked profiles
+
+The CLI can launch a named profile whose owner linked it to an external directory. Dashboard and Desktop can apply plugin changes to open chats only when the named profile resolves directly under the installation's `profiles/` directory. This includes links to live sibling profiles.
+
+After a CLI install, enable or update, check the backend message even if the gateway reloaded successfully. If live activation failed, restart the backend serving that profile or quit and reopen Desktop to pick up saved changes. Restarting a shared dashboard does not grant it access to an external profile. Use the CLI for that profile or keep its home directly under `profiles/` for live dashboard activation.
+
 ### Provider setup
 
 The [static provider catalog](hermes_cli/models_catalog_static.py) lists supported providers including Claude Code, ChatGPT/Codex, Grok, and MiniMax. Confirm your account eligibility and billing route before running tasks.

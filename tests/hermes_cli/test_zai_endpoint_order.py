@@ -334,3 +334,128 @@ def test_endpoint_logs_exclude_private_route_details(zai_home, monkeypatch, capl
         assert zai._zai_cached_endpoint("sample", "") == (route, route)
         assert zai._zai_probe_and_persist("sample", "sample", "flight", route) == route
     assert "private-route-marker" not in caplog.text
+
+
+@pytest.mark.parametrize("source", ["inline", "key_env", "ambient", "alias", "base_url", "env_url"])
+def test_zai_static_fallback_never_probes_or_binds_a_key(zai_home, monkeypatch, source):
+    from hermes_cli import auth_zai_kimi as zai, fallback_check
+
+    _, probed = zai_home
+    entry = {"provider": "glm" if source == "alias" else "zai", "model": "glm-5"}
+    if source == "ambient":
+        monkeypatch.setenv("GLM_API_KEY", "synthetic-static")
+    elif source == "key_env":
+        monkeypatch.setenv("FALLBACK_GLM_KEY", "synthetic-static")
+        entry["key_env"] = "FALLBACK_GLM_KEY"
+    else:
+        entry["api_key"] = "synthetic-static"
+    if source == "base_url":
+        entry["base_url"] = zai.ZAI_ENDPOINTS[0][1]
+    if source == "env_url":
+        monkeypatch.setenv("GLM_BASE_URL", zai.ZAI_ENDPOINTS[0][1])
+
+    direct = fallback_check.check_entry_static(entry)
+    result, = fallback_check.run_checks([entry], live=False)
+    assert direct.status == result.status == "ready (static)"
+    assert not probed and not zai._saved_zai_endpoint()
+    assert "synthetic-static" not in repr(result)
+
+
+def test_zai_static_fallback_preserves_binding_and_restores_live_detection(zai_home):
+    from hermes_cli import auth_zai_kimi as zai, fallback_check
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+    home, probed = zai_home
+    path, _ = _write_old_endpoint(home)
+    before = path.read_bytes()
+    entry = {"provider": "zai", "model": "glm-5", "api_key": "synthetic-next"}
+    assert fallback_check.check_entry_static(entry).status == "auth"
+    assert not probed and before == path.read_bytes()
+
+    coding = zai.ZAI_ENDPOINTS[0][1]
+    zai.confirm_zai_endpoint("synthetic-original", coding)
+    before = path.read_bytes()
+    probed.clear()
+    results = fallback_check.run_checks([entry, dict(entry, api_key="synthetic-original")], live=False)
+    assert all(result.ready for result in results)
+    assert not probed and before == path.read_bytes()
+    runtime = resolve_runtime_provider(requested="zai", explicit_api_key="synthetic-next")
+    assert probed and runtime["base_url"] == coding
+
+
+@pytest.mark.parametrize("route_type", ["bound", "base_url", "env_url", "url_only", "key_env"])
+def test_zai_live_and_swap_use_the_same_selected_key_and_endpoint(zai_home, monkeypatch, route_type):
+    from agent import auxiliary_client
+    from agent.route_binding import resolve_route_entry_client
+    from hermes_cli import auth_zai_kimi as zai, fallback_check
+
+    home, probed = zai_home
+    coding = zai.ZAI_ENDPOINTS[0][1]
+    expected_key = "synthetic-explicit"
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-other")
+    entry = {"provider": "zai", "model": "glm-5", "api_key": expected_key}
+    if route_type in ("bound", "key_env"):
+        _write_old_endpoint(home)
+        zai.confirm_zai_endpoint(expected_key, coding)
+        probed.clear()
+        if route_type == "key_env":
+            monkeypatch.setenv("FALLBACK_GLM_KEY", entry.pop("api_key"))
+            entry["key_env"] = "FALLBACK_GLM_KEY"
+    elif route_type == "env_url":
+        monkeypatch.setenv("GLM_BASE_URL", coding)
+    else:
+        _write_old_endpoint(home)
+        entry["base_url"] = coding
+        if route_type == "url_only":
+            entry.pop("api_key")
+            expected_key = "synthetic-other"
+    route = resolve_route_entry_client(entry, "zai", "glm-5")
+    assert not probed
+    assert str(route.client.base_url).rstrip("/") == coding
+    assert route.client.api_key == expected_key
+    route.client.close()
+
+    calls = []
+
+    def complete(client, *args, **kwargs):
+        from types import SimpleNamespace
+        calls.append(str(client.base_url).rstrip("/"))
+        assert client.api_key == expected_key
+        return SimpleNamespace(model="glm-5", choices=[SimpleNamespace(
+            message=SimpleNamespace(content="OK"), finish_reason="stop")])
+
+    monkeypatch.setattr(auxiliary_client, "_create_with_progress_once", complete)
+    result, = fallback_check.run_checks([entry], live=True)
+    assert result.inference_ready, result.error
+    assert calls == [coding] and not probed
+
+
+def test_zai_live_without_binding_never_guesses_a_billing_plan(zai_home, monkeypatch):
+    from agent import auxiliary_client
+    from hermes_cli import fallback_check
+
+    _, probed = zai_home
+    entry = {"provider": "zai", "model": "glm-5", "api_key": "synthetic-explicit"}
+    monkeypatch.setattr(auxiliary_client, "_create_with_progress_once",
+                        lambda *a, **k: pytest.fail("unselected live endpoint"))
+    result, = fallback_check.run_checks([entry], live=True)
+    assert not result.ready and "GLM_BASE_URL" in result.error
+    assert not probed and result.latency_ms is None
+
+
+def test_dynamic_zai_key_requires_an_operator_selected_endpoint(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.auth import PROVIDER_REGISTRY
+
+    _, probed = zai_home
+    pconfig = PROVIDER_REGISTRY["zai"]
+
+    def key():
+        pytest.fail("the resolver must not execute a dynamic credential source")
+
+    with pytest.raises(zai.AuthError, match="GLM_BASE_URL"):
+        zai.resolve_explicit_zai_route(pconfig, key, "")
+    coding = zai.ZAI_ENDPOINTS[0][1]
+    monkeypatch.setenv("GLM_BASE_URL", coding)
+    assert zai.resolve_explicit_zai_route(pconfig, key, "") == (key, coding)
+    assert not probed

@@ -163,6 +163,7 @@ def _diagnostic_endpoint(value: Any) -> str:
 def check_entry_static(entry: dict[str, Any]) -> EntryCheck:
     """Resolve ``entry`` the way the fallback switch does; never sends an inference request."""
     from hermes_cli.auth import AuthError
+    from hermes_cli.auth_zai_kimi import cached_zai_endpoints_only
     from hermes_cli.fallback_config import fallback_entry_runtime_kwargs
     from hermes_cli.runtime_provider import resolve_runtime_provider
     from hermes_cli.runtime_readiness import missing_credentials_suffix, runtime_has_credentials
@@ -170,7 +171,8 @@ def check_entry_static(entry: dict[str, Any]) -> EntryCheck:
     # Lowercased as the swap's callers pass it, so ``provider: MoA`` is ``moa`` everywhere below.
     result = EntryCheck(provider=str(entry.get("provider") or "").strip().lower(), model=str(entry.get("model") or ""))
     try:
-        runtime = resolve_runtime_provider(**fallback_entry_runtime_kwargs(entry))
+        with cached_zai_endpoints_only(live=False):
+            runtime = resolve_runtime_provider(**fallback_entry_runtime_kwargs(entry))
     except AuthError as exc:
         # An unknown provider is a config error; every other AuthError is a credential problem,
         # which is also what makes the real resolution-time walker skip the entry.
@@ -201,6 +203,8 @@ def check_entry_static(entry: dict[str, Any]) -> EntryCheck:
 def check_entry_live(entry: dict[str, Any], result: EntryCheck) -> EntryCheck:
     """Send one minimal completion for ``entry`` (already statically ready) and record the verdict."""
     from agent.auxiliary_client import _build_call_kwargs, _create_with_progress_once, _elapsed_ms, _provider_requires_stream
+    from hermes_cli.auth_zai_kimi import cached_zai_endpoints_only
+    from hermes_cli.auth_constants import AuthError
     from hermes_cli.fallback_config import resolve_entry_api_key
     from hermes_cli.timeouts import get_provider_request_timeout
     from agent.error_classifier import classify_api_error
@@ -209,7 +213,8 @@ def check_entry_live(entry: dict[str, Any], result: EntryCheck) -> EntryCheck:
     provider, secrets, started = result.provider, _secret_values(resolve_entry_api_key(entry)), None
     try:
         # raw_codex=False: the chat-completions adapter, so one create() call fits every wire.
-        route = resolve_route_entry_client(entry, provider, result.model, raw_codex=False)
+        with cached_zai_endpoints_only(live=True):
+            route = resolve_route_entry_client(entry, provider, result.model, raw_codex=False)
         client, model = route.client, route.model
         if client is None:
             result.inference_ready, result.error_class = False, "auth"
@@ -229,6 +234,10 @@ def check_entry_live(entry: dict[str, Any], result: EntryCheck) -> EntryCheck:
         # here, and nothing in an odd body can fail the whole command.
         _judge_answer(result, raw, model, client, secrets)
     except Exception as exc:  # health: allow BLE001 -- the probe reports every provider failure as its verdict
+        if isinstance(exc, AuthError) and exc.provider == "zai" and exc.code == "endpoint_required":
+            result.inference_ready, result.error_class = False, "auth"
+            result.error = "Set GLM_BASE_URL or the fallback entry's base_url before a live Z.AI check."
+            return result
         if started is not None and result.latency_ms is None:  # none for an entry that sent no request
             result.latency_ms = _elapsed_ms(started)
         verdict = classify_api_error(exc, provider=provider, model=result.model)
@@ -308,7 +317,7 @@ def run_checks(chain: list[dict[str, Any]], *, live: bool) -> list[EntryCheck]:
         # IMDS stays on: an EC2 instance role is a real Bedrock credential for an inference request.
         run_probes([(r.provider, functools.partial(check_entry_live, entry, r))
                     for entry, r in zip(chain, results) if r.ready and r.provider not in _NOT_PROBED],
-                   aws_imds=True)
+                   aws_imds=True, live=True)
     return results
 
 

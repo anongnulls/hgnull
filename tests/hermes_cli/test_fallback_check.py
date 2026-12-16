@@ -25,6 +25,9 @@ def _config(chain):
 def _route_to(monkeypatch, client, sent_model=None, seen=None):
     from agent.route_binding import RouteEntryClient
 
+    # Strict egress checks the URL before HTTPX dispatches to MockTransport.
+    monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "stand.invalid")
+
     def route(entry, provider, model, raw_codex=True):
         if seen is not None:
             seen.append((provider, model, raw_codex))
@@ -36,7 +39,7 @@ def _openai_client(handler, calls):
     def record(request):
         calls.append(json.loads(request.content))
         return handler(request)
-    return OpenAI(api_key=_KEY, base_url="http://stand.in/v1", max_retries=0,
+    return OpenAI(api_key=_KEY, base_url="https://stand.invalid/v1", max_retries=0,
                   http_client=httpx.Client(transport=httpx.MockTransport(record)))
 
 
@@ -184,13 +187,18 @@ def test_cli_all_ready_exits_zero_without_inference_in_static_mode(monkeypatch, 
     assert "ready (static)" in capsys.readouterr().out
 
 
-def test_parser_wires_check_subcommand():
+def test_parser_wires_check_subcommand(capsys):
     import argparse
     from hermes_cli.subcommands.fallback import build_fallback_parser
     parser = argparse.ArgumentParser()
     build_fallback_parser(parser.add_subparsers(dest="command"))
     args = parser.parse_args(["fallback", "check", "--live", "--json"])
     assert (args.fallback_command, args.live, args.json) == ("check", True, True)
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["fallback", "check", "--help"])
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "one minimal inference request" in help_text and "Charges may apply" in help_text
 
 
 _ANSWER = {"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}
@@ -277,7 +285,7 @@ def test_live_keeps_aws_instance_metadata_and_skips_auto_and_moa(monkeypatch):
     monkeypatch.setattr(fc, "check_entry_static", ready)
     chain = [{"provider": "auto", "model": "m"}, {"provider": "moa", "model": "p"}, {"provider": "bedrock", "model": "m"}]
     assert [r.status for r in fc.run_checks(chain, live=True)] == ["ready (static)"] * 3
-    assert seen == {"aws_imds": True, "names": ["bedrock"]}
+    assert seen == {"aws_imds": True, "live": True, "names": ["bedrock"]}
 
 
 def test_no_latency_when_no_request_was_sent(monkeypatch):

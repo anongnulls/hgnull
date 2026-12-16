@@ -989,24 +989,19 @@ def _actual_url(provider: str, base_url: str) -> str:
 
 
 def _explicit_api_key_provider(provider, pconfig, requested_provider, model_cfg, api_key, base_url, target_model):
-    if not base_url:
+    if provider == "zai":
+        from hermes_cli.auth_zai_kimi import resolve_explicit_zai_route
+        api_key, base_url = resolve_explicit_zai_route(pconfig, api_key, base_url)
+    elif not base_url:
         if provider == "actual":
             base_url = (_config_base_url_for_provider(model_cfg, provider)
                         or resolve_api_key_provider_credentials(provider).get("base_url", ""))
-        elif provider == "zai":
-            # Use this key's billing plan, never the default wallet or another key's plan.
-            from hermes_cli.auth_declared_providers import resolve_provider_base_url
-            base_url = resolve_provider_base_url(provider, api_key, pconfig.inference_base_url, provider_env_base_url(pconfig))
         elif provider in {"kimi-coding", "kimi-coding-cn"}:
             base_url = resolve_api_key_provider_credentials(provider).get("base_url", "").rstrip("/")
         else:
             base_url = provider_env_base_url(pconfig).rstrip("/") or pconfig.inference_base_url
     base_url = _actual_url(provider, base_url)
-    if not api_key and provider == "zai" and any(base_url == ep[1] for ep in auth_mod.ZAI_ENDPOINTS):
-        # An explicit built-in URL already selects the plan. Avoid a second, possibly
-        # billable probe, without relaxing credential resolution for other hosts.
-        api_key, _ = auth_mod._resolve_api_key_provider_secret(provider, pconfig)
-    elif not api_key:
+    if not api_key and provider != "zai":
         creds = resolve_api_key_provider_credentials(provider)
         api_key = creds.get("api_key", "")
         if not base_url:

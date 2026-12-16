@@ -135,8 +135,27 @@ def _read_terminal_choice(stream, deadline: float) -> str | None:
                 return ""
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-                return None
+                break
             ready = True
+
+        # No complete line arrived. Discard both the terminal's unsubmitted
+        # keystrokes and any text already read ahead by the Python wrapper.
+        # Keep the read lock and nonblocking mode through both operations.
+        if os.isatty(fd):
+            import termios
+
+            try:
+                termios.tcflush(fd, termios.TCIFLUSH)
+            except termios.error as exc:
+                raise OSError("Could not clear expired terminal input") from exc
+        try:
+            while stream.read(8192):
+                # Stop at newly arriving input instead of following a busy
+                # descriptor indefinitely after the deadline.
+                if select.select([fd], [], [], 0)[0]:
+                    break
+        except BlockingIOError:
+            pass
         return None
     finally:
         os.set_blocking(fd, blocking)

@@ -10,7 +10,9 @@ import logging
 import re
 import threading
 import time
-from typing import Dict, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Dict, Literal, Optional
 from hermes_cli.auth_constants import AuthError, httpx
 from hermes_constants import get_hermes_home
 
@@ -154,6 +156,19 @@ def confirm_zai_endpoint(api_key: str, selected_url: str) -> None:
         _zai_probe_and_persist(api_key, key_hash, flight, selected_url, selected)
 
 
+_zai_check: ContextVar[Literal["static", "live"] | None] = ContextVar("zai_check", default=None)
+
+
+@contextmanager
+def cached_zai_endpoints_only(*, live: bool):
+    """Keep fallback diagnostics from making billable requests during credential resolution."""
+    token = _zai_check.set("live" if live else "static")
+    try:
+        yield
+    finally:
+        _zai_check.reset(token)
+
+
 def _zai_cached_endpoint(key_hash: str, default_url: str) -> tuple[str | None, str]:
     """Return a verified pick and the fallback if a probe fails."""
     cached = _saved_zai_endpoint()
@@ -172,11 +187,40 @@ def _zai_cached_endpoint(key_hash: str, default_url: str) -> tuple[str | None, s
         return unpersisted, unpersisted
     # A stale generic pick still beats the registry default while its re-probe fails.
     fallback = known or default_url
+    if _zai_check.get() == "static":
+        # The static verdict only needs a credential. Never cache this placeholder as a detection.
+        return fallback, fallback
+    if _zai_check.get() == "live":
+        # --live authorizes one completion, not discovery requests on other billing plans.
+        raise AuthError("Set GLM_BASE_URL or the fallback entry's base_url before a live Z.AI check.",
+                        provider="zai", code="endpoint_required")
     # Only a success is persisted, so a failing key (429/401 on every endpoint) would re-run the
     # four chat-completion probes on every credential-pool load — dozens of times per picker open.
     if _zai_probe_failed_until.get(key_hash, 0.0) > time.time():
         return fallback, fallback
     return None, fallback
+
+
+def resolve_explicit_zai_route(pconfig, api_key, base_url):
+    """Apply the same endpoint and credential precedence to CLI and fallback clients."""
+    from hermes_cli.auth import _resolve_api_key_provider_secret, resolve_api_key_provider_credentials
+    from hermes_cli.auth_declared_providers import provider_env_base_url, resolve_provider_base_url
+
+    if not base_url:
+        # Never select the ambient key's billing plan for an explicitly supplied credential.
+        env_url = provider_env_base_url(pconfig)
+        if callable(api_key):
+            if not env_url:
+                raise AuthError("Set GLM_BASE_URL for a dynamic Z.AI key.", provider="zai", code="endpoint_required")
+            return api_key, env_url
+        base_url = resolve_provider_base_url("zai", api_key, pconfig.inference_base_url, env_url)
+    elif not api_key:
+        if any(base_url == ep[1] for ep in ZAI_ENDPOINTS):
+            # The operator chose a built-in plan. Avoid probing any other plan for this key.
+            api_key, _ = _resolve_api_key_provider_secret("zai", pconfig)
+        else:
+            api_key = resolve_api_key_provider_credentials("zai").get("api_key", "")
+    return api_key, base_url
 
 
 def detect_cached_zai_base_url(api_key: str, default_url: str) -> str:

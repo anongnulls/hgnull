@@ -175,3 +175,43 @@ def test_terminal_eof_denies_without_waiting(terminal_pipe):
     sender.close()
     assert prompt._read_choice(0.1) == ""
     assert os.get_blocking(stream.fileno())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="canonical POSIX terminal")
+def test_unsubmitted_terminal_input_cannot_answer_next_prompt(monkeypatch, terminal):
+    import termios
+
+    master, slave = os.openpty()
+    with os.fdopen(master, "wb", buffering=0) as keyboard, os.fdopen(slave, encoding="utf-8") as stream:
+        assert termios.tcgetattr(stream)[3] & termios.ICANON
+        monkeypatch.setattr(sys, "stdin", stream)
+        keyboard.write(b"o")  # Still in the terminal line discipline, invisible to select().
+        assert prompt.prompt_dangerous_approval("echo first", "test", timeout_seconds=0.1) == "timeout"
+        assert os.get_blocking(slave)
+        keyboard.write(b"\n")
+        assert prompt.prompt_dangerous_approval("echo second", "test", timeout_seconds=1) == "deny"
+        keyboard.write(b"o\n")
+        assert prompt.prompt_dangerous_approval("echo third", "test", timeout_seconds=1) == "once"
+
+
+def test_expiry_discards_text_already_decoded_by_wrapper(terminal_pipe):
+    stream, sender = terminal_pipe
+    sender.write(b"prior\no\n")
+    assert stream.readline() == "prior\n"
+    assert not select.select([stream], [], [], 0)[0]
+    assert prompt._read_terminal_choice(stream, time.monotonic() - 1) is None
+    assert os.get_blocking(stream.fileno())
+    sender.write(b"d\n")
+    assert prompt._read_choice(1) == "d"
+
+
+def test_late_completed_line_does_not_discard_a_separate_answer(terminal_pipe, monkeypatch):
+    from types import SimpleNamespace
+
+    stream, sender = terminal_pipe
+    sender.write(b"o\nd\n")
+    clock = iter([0.0, 2.0])
+    with monkeypatch.context() as patch:
+        patch.setattr(prompt, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+        assert prompt._read_terminal_choice(stream, 1.0) is None
+    assert prompt._read_choice(1) == "d"

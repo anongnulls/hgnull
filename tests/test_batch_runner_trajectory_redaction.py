@@ -240,3 +240,125 @@ def test_transitional_records_resume_exactly_and_merge_without_identifier(tmp_pa
     assert r.batches == [[(1, r.dataset[1])]]
     assert r._combine_batch_files() == (1, 1)
     assert json.loads((tmp_path / "trajectories.jsonl").read_text()) == redact_trajectory_value(_row(prompt))
+
+
+def test_transitional_collision_group_derives_each_identity_once(tmp_path, monkeypatch):
+    prompts = [f"use api_key={SECRET}{i}" for i in range(257)]
+    r = _disk_runner(tmp_path, prompts)
+    displayed = redact_trajectory_value(prompts[0])
+    assert all(redact_trajectory_value(text) == displayed for text in prompts)
+    calls = []
+    identities = {text: str(i) for i, text in enumerate(prompts)}
+
+    def digest(text, *, purpose):
+        assert purpose == "batch-resume-v1"
+        calls.append(text)
+        return identities[text]
+
+    monkeypatch.setattr("agent.fingerprints.persistent_digest", digest)
+    for batch in range(2):
+        with (tmp_path / f"batch_{batch}.jsonl").open("w") as out:
+            for index in range(batch, len(prompts), 2):
+                out.write(json.dumps(dict(prompt=displayed, prompt_index=index, prompt_fingerprint=str(index))) + "\n")
+    assert r._scan_completed_prompts_by_content() == set(prompts)
+    assert len(calls) == len(prompts)
+
+
+@pytest.mark.parametrize("discarded", [True, False])
+def test_unrelated_append_never_promotes_old_batch_row(tmp_path, discarded):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, ["first", prompt, "third"])
+    old = tmp_path / "batch_1.jsonl"
+    row = dict(_row(prompt), prompt_index=1)
+    if discarded:
+        row = dict(prompt_index=1, prompt=prompt, discarded="no_reasoning")
+    _append_jsonl(old, row, original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    _resume_path(old).unlink()
+    retry = tmp_path / "batch_0.jsonl"
+    _append_jsonl(retry, dict(_row(prompt, "retry"), prompt_index=1),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    _append_jsonl(old, dict(_row("third"), prompt_index=2), original_prompt="third")
+    os.utime(old, ns=(old.stat().st_atime_ns, retry.stat().st_mtime_ns + 1000000000))
+    assert prompt in r._scan_completed_prompts_by_content()
+    assert r._combine_batch_files() == (2, 2)
+    merged = [json.loads(line) for line in (tmp_path / "trajectories.jsonl").read_text().splitlines()]
+    assert [row["version"] for row in merged if row["prompt_index"] == 1] == ["retry"]
+
+
+def test_unindexed_unique_legacy_avoids_retry_and_reconciles_indexed_replay(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    row = redact_trajectory_value(_row(prompt))
+    del row["prompt_index"]
+    (tmp_path / "batch_9.jsonl").write_text(json.dumps(row) + "\n")
+    assert not r._apply_resume()
+    _append_jsonl(tmp_path / "batch_0.jsonl", _row(prompt, "retry"),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    r.run(resume=True)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text())["version"] == "retry"
+
+
+def test_new_generations_share_resume_and_export_winner(tmp_path, monkeypatch):
+    prompt = f"use api_key={SECRET}"
+    dataset = tmp_path / "input.jsonl"
+    dataset.write_text(json.dumps({"prompt": prompt}) + "\n")
+    monkeypatch.chdir(tmp_path)
+    r = BatchRunner(str(dataset), batch_size=1, run_name="generations", num_workers=1)
+
+    def publish(version, *, discard=False):
+        result = {
+            "success": True, "trajectory": [{"from": "human", "value": prompt}],
+            "reasoning_stats": {"has_any_reasoning": not discard}, "tool_stats": {},
+            "metadata": {"version": version}, "completed": True, "api_calls": 1, "toolsets_used": [],
+        }
+        monkeypatch.setattr("batch_runner._process_single_prompt", lambda *a: result)
+        args = (0, r.batches[0], r.output_dir, set(), r._worker_config())
+        _process_batch_worker(args)
+        with pytest.raises(FileExistsError):
+            _process_batch_worker(args)
+
+    publish("first")
+    first = r.output_dir / "batch_0_g1.jsonl"
+    first_bytes = first.read_bytes()
+    publish("second", discard=True)
+    first.touch()
+    assert first.read_bytes() == first_bytes
+    assert not r._apply_resume()
+    assert r._combine_batch_files() == (0, 2)
+
+    # The current discard lacks proof. A prior completed row cannot stand in for it.
+    _resume_path(r.output_dir / "batch_0_g2.jsonl").unlink()
+    assert r._apply_resume()
+    publish("third")
+    # Simulate an older client appending a discard in an unversioned batch.
+    _append_jsonl(r.output_dir / "batch_0.jsonl",
+                  dict(prompt=prompt, prompt_index=0, discarded="no_reasoning"),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    r.run(resume=True)
+    exported = json.loads((r.output_dir / "trajectories.jsonl").read_text())
+    assert exported["metadata"] == {"version": "third"}
+
+
+def test_unindexed_legacy_collision_cannot_complete_either_input(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt, prompt + "other"])
+    row = redact_trajectory_value(_row(prompt))
+    del row["prompt_index"]
+    (tmp_path / "batch_1.jsonl").write_text(json.dumps(row) + "\n")
+    assert r._scan_completed_prompts_by_content() == set()
+    _append_jsonl(tmp_path / "batch_0_g1.jsonl", _row(prompt, "retry"),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    assert r._scan_completed_prompts_by_content() == {prompt}
+    assert r._combine_batch_files() == (2, 2)
+
+
+def test_unverified_pre_generation_discard_cannot_hide_legacy_trajectory(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    r = _disk_runner(tmp_path, [prompt])
+    (tmp_path / "batch_2.jsonl").write_text(json.dumps(redact_trajectory_value(_row(prompt))) + "\n")
+    old = tmp_path / "batch_1.jsonl"
+    _append_jsonl(old, dict(prompt=prompt, prompt_index=0, discarded="no_reasoning"),
+                  original_prompt=prompt, dataset_stamp=r._dataset_stamp)
+    _resume_path(old).unlink()
+    assert not r._apply_resume()
+    assert r._combine_batch_files() == (1, 2)

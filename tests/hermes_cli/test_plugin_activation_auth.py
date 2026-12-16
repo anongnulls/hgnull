@@ -226,3 +226,45 @@ def test_backend_failure_is_visible_independently_of_gateway_reload(
     if not gateway_reloaded:
         assert "hgnull gateway restart" in hint
     assert token not in str(result) + hint + caplog.text
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("role", [host_rendezvous.ROLE_SERVE, host_rendezvous.ROLE_DESKTOP_SERVE])
+def test_external_named_link_is_cli_only_and_reports_backend_restart(backend, tmp_path, monkeypatch, role):
+    from hermes_cli.profiles import resolve_profile_env
+
+    _client, root, secondary, token = backend
+    external = tmp_path / "external"
+    secondary.rename(external)
+    secondary.symlink_to(external, target_is_directory=True)
+    # An owner-created link still works as the CLI's launch spelling.
+    assert Path(resolve_profile_env("secondary")) == secondary
+    monkeypatch.setenv("HGNULL_HOME", str(secondary))
+    assert host_rendezvous.publish_record(role, host="127.0.0.1", port=9231, token=token)
+    monkeypatch.setattr("gateway.control_socket.reload_gateway_plugins",
+                        lambda *args, **kwargs: {"reloaded": True, "activations": []})
+
+    result = plugins_activation.activate_plugin_now("activation-probe", in_process=False)
+    hint = plugins_activation.activation_hint(result)
+
+    assert result["gateway_reloaded"] is True and not result["restart_required"]
+    assert "HTTP 404" in result["backend_error"]
+    assert not (external / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()
+    assert "CLI" in hint and "profiles directory" in hint
+    assert "Restart" in hint and "Desktop" in hint
+    assert "Gateway reloaded" in hint and "gateway restart" not in hint
+    assert str(tmp_path) not in hint and token not in hint
+
+
+@pytest.mark.require_symlinks
+def test_registered_alias_to_live_sibling_still_activates(backend):
+    _client, root, secondary, token = backend
+    alias = root / "profiles" / "alias"
+    alias.symlink_to(secondary, target_is_directory=True)
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    result = plugins_activation.notify_serve_backend("activation-probe", alias)
+    assert result and result["ok"] is True
+    assert (secondary / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()
