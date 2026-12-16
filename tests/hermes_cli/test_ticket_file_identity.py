@@ -17,7 +17,7 @@ from hermes_cli.web_server_file_tickets import FileAuthority
 
 
 @pytest.mark.asyncio
-async def test_loopback_decode_fallback_only_for_media(monkeypatch):
+async def test_session_and_decode_fallback_refuse_unc_before_lookup(monkeypatch):
     from terminal_backends import local
 
     probes = []
@@ -32,39 +32,38 @@ async def test_loopback_decode_fallback_only_for_media(monkeypatch):
             return self.name == "video clip.mp4"
 
     for module in (web_paths, web_server_files):
-        monkeypatch.setattr(module, "os", SimpleNamespace(name="nt", path=ntpath, sep="\\"))
+        monkeypatch.setattr(module, "os", SimpleNamespace(
+            name="nt", path=ntpath, sep="\\", listdrives=lambda: ["C:\\"],
+        ))
         monkeypatch.setattr(module, "Path", MediaPath)
     monkeypatch.setattr(local, "_msys_to_windows_path", lambda name: name)
-    share = "//127.0.0.1/media/"
-    policy = web_server_files.ManagedFilesPolicy(MediaPath(share), None, True)
-    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
-    raw = share + "video%20clip.mp4"
     monkeypatch.setattr(web_server_files, "_agent_container_path", lambda *a, **k: None)
     monkeypatch.setattr(web_server_files, "_is_unmapped_container_path", lambda *a, **k: False)
     monkeypatch.setattr(files, "_fs_profile_home", lambda profile: None)
     monkeypatch.setattr(files, "_agent_path_scope", lambda _: contextlib.nullcontext())
     monkeypatch.setattr(files, "_session_workspace", lambda *a: ("", ""))
-    session_path = await files._fs_download_path(raw, None, "example", session={}, media_only=True)
-    assert session_path == MediaPath(share + "video clip.mp4")
+    raw = "C:/media/video%20clip.mp4"
+    session_path = await files._fs_download_path(raw, None, "example", session={})
+    assert session_path == MediaPath("C:/media/video clip.mp4")
     assert ("exists", MediaPath(raw)) in probes
     assert ("exists", session_path) in probes
-    assert web_server_files._fs_path(raw, media_only=True, decode_fallback=False) == MediaPath(raw)
+    assert web_server_files._fs_path(raw, decode_fallback=False) == MediaPath(raw)
     probes.clear()
-    root = MediaPath(share + "clips")
-    policy = web_server_files.ManagedFilesPolicy(root, root, False)
-    for path in (raw, str(root / "video%20clip.mp4")):
+    share = "//127.0.0.1/media/"
+    for path in (share + "video%20clip.mp4", "%2F%2F127.0.0.1/media/clip.mp4",
+                 "/%5C127.0.0.1/media/clip.mp4", "%5c%5c127.0.0.1%5cmedia%5cclip.mp4"):
         with pytest.raises(HTTPException) as exc:
-            await files._fs_download_path(path, None, "example", session={}, media_only=True)
-        assert exc.value.status_code == 403
-        assert not probes
+            await files._fs_download_path(path, None, "example", session={"cwd": "C:/media"})
+        assert exc.value.status_code == 400
+        with pytest.raises(HTTPException):
+            web_server_files._decoded_candidate(path, cwd="C:/media")
     for value in (share + "%2e%2e/video%20clip.mp4", share + "a%5c..%5cvideo%20clip.mp4"):
-        assert web_server_files._decoded_candidate(value, media_only=True) is None
+        assert web_server_files._decoded_candidate(value) is None
+    monkeypatch.setattr(files, "_session_workspace", lambda *a: pytest.fail("share cwd was probed"))
     with pytest.raises(HTTPException) as exc:
-        web_server_files._fs_path(raw)
+        await files._fs_download_path("clip.mp4", None, "example", session={"cwd": share})
     assert exc.value.status_code == 400
-    with pytest.raises(HTTPException) as exc:
-        web_server_files._fs_path("//other.invalid/media/video%20clip.mp4", media_only=True)
-    assert exc.value.status_code == 400
+    assert not probes
 
 
 @pytest.mark.asyncio
@@ -80,8 +79,7 @@ async def test_ticket_rejects_replacement_during_database_guard(tmp_path, monkey
     replacement = outside / target.name
     replacement.write_bytes(b"other")
     authority = FileAuthority(target, ())
-    policy = web_server_files.ManagedFilesPolicy(root, root, False)
-    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
     monkeypatch.setattr(files, "_fs_profile_home", lambda profile: root)
     monkeypatch.setattr(files, "_is_local_sensitive_path", lambda path: False)
 
@@ -145,8 +143,7 @@ def test_stream_ticket_still_checks_managed_root(tmp_path, monkeypatch):
     root.mkdir()
     target = tmp_path.resolve() / "outside.mp4"
     target.write_bytes(b"fixture")
-    policy = web_server_files.ManagedFilesPolicy(root, root, False)
-    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
     monkeypatch.setattr(web_server_files, "_agent_container_path", lambda *a, **k: None)
     with pytest.raises(HTTPException) as exc:
         files._open_ticket_file(None, FileAuthority(target, ()), media_only=True)
@@ -154,8 +151,7 @@ def test_stream_ticket_still_checks_managed_root(tmp_path, monkeypatch):
 
 
 async def _direct_response(monkeypatch, target, route="stream"):
-    policy = web_server_files.ManagedFilesPolicy(target.parent, target.parent, False)
-    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(target.parent))
     monkeypatch.setattr(files, "_is_local_sensitive_path", lambda path: False)
     monkeypatch.setattr(files, "_remote_fs_backend", lambda *a: None)
     request = SimpleNamespace(state=SimpleNamespace(), headers={})
@@ -273,3 +269,45 @@ async def test_direct_response_descriptor_headers_and_cleanup(tmp_path, monkeypa
                 assert status == 200 and headers[b"content-length"] == b"5"
                 assert body == (b"" if outcome == "head" else b"first")
     assert len(handles) == 1 and handles[0].closed
+
+
+@pytest.fixture
+def search_only_ancestor(tmp_path):
+    if not (hasattr(os, "O_PATH") or hasattr(os, "O_SEARCH")):
+        pytest.skip("platform lacks search-only directory handles")
+    root = tmp_path.resolve() / "search-only"
+    folder = root / "files"
+    folder.mkdir(parents=True)
+    root.chmod(0o111)
+    try:
+        if os.access(root, os.R_OK):
+            pytest.skip("process can bypass directory read permissions")
+        with pytest.raises(PermissionError):
+            os.listdir(root)
+        yield folder
+    finally:
+        root.chmod(0o700)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["stream", "attachment", "workspace"])
+async def test_direct_response_through_search_only_ancestor(search_only_ancestor, monkeypatch, route):
+    target = search_only_ancestor / "clip.mp4"
+    target.write_bytes(b"first")
+    assert target.read_bytes() == b"first"
+    response = await _direct_response(monkeypatch, target, route)
+    status, headers, body = await _dispatch(response, byte_range=b"bytes=1-3")
+    assert (status, headers[b"content-range"], body) == (206, b"bytes 1-3/5", b"irs")
+
+
+def test_pinned_save_and_upload_through_search_only_ancestor(search_only_ancestor):
+    from hermes_cli.web_routers.transfer import _append
+
+    target = search_only_ancestor / "notes.txt"
+    web_paths.save_text(target, "new", None)
+    web_paths.save_text(target, "saved", target.stat())
+    assert target.read_text() == "saved"
+    upload = search_only_ancestor / "upload"
+    assert _append(upload, 0, b"one", True) == 3
+    assert _append(upload, 3, b"two", False) == 6
+    assert upload.read_bytes() == b"onetwo"

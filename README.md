@@ -81,7 +81,7 @@ If discovery tries a private URL with `/v1` added or removed, that alternate bas
 
 ### Windows dashboard media
 
-A dashboard with a locked files root rejects UNC media paths before looking up the file, including paths on a loopback share. Use a local drive path inside the configured root. An unlocked dashboard can stream from a loopback share. Remote shares remain unavailable.
+Use a local drive path or a local file URL for Windows dashboard media. If the dashboard has a locked files root, keep the file inside it. The dashboard rejects UNC paths before lookup, including loopback shares, because a share can redirect a lookup to another host.
 
 ### Resuming work after a credential upgrade
 

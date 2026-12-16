@@ -10,14 +10,14 @@ import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
 from fastapi import HTTPException, Request
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
 from hermes_cli.managed_paths import (
     MANAGED_FILES_ROOT_ENV as _MANAGED_FILES_ROOT_ENV,
     path_is_under as _path_is_under,
 )
-from hermes_cli.web_paths import local_path
+from hermes_cli.web_paths import local_path, refuse_unc_path
 
 logger = logging.getLogger(__name__)
 
@@ -31,32 +31,18 @@ class ManagedFilesPolicy:
     can_change_path: bool
 
 
-def _check_unc_scope(candidate: PurePath, policy: ManagedFilesPolicy | None = None) -> None:
-    """Only unlocked dashboards may use the Windows loopback media exception.
-
-    Even a matching UNC prefix can contain a junction. Resolving it to check
-    containment would already probe its target, so refuse before any lookup.
-    """
-    if os.name != "nt" or not candidate.drive.startswith("\\\\"):
-        return
-    if policy is None:
-        policy = _managed_files_policy(None, create_root=False)
-    if policy.locked_root is not None:
-        raise HTTPException(status_code=403, detail="UNC media unavailable under a locked files root")
-
-
-def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path:
-    candidate = local_path(raw, session_base=cwd, media_only=media_only)
+def _resolve_fs_candidate(raw: str, *, cwd: str | None = None) -> Path:
+    candidate = local_path(raw, session_base=cwd)
     if not candidate.is_absolute():
         base = Path(cwd).expanduser() if cwd is not None else Path.cwd()
         if not base.is_absolute():
             raise HTTPException(status_code=400, detail="Session working directory is unavailable")
         candidate = base / candidate
-    _check_unc_scope(candidate)
+    refuse_unc_path(str(candidate))
     return candidate.resolve(strict=False)
 
 
-def _decoded_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path | None:
+def _decoded_candidate(raw: str, *, cwd: str | None = None) -> Path | None:
     """``raw`` percent-decoded once and resolved, or None when decoding adds a dot-segment.
 
     The decode rescues a name that arrived encoded twice (issue #103425). A ``.`` or ``..`` it
@@ -69,7 +55,7 @@ def _decoded_candidate(raw: str, *, cwd: str | None = None, media_only: bool = F
 
     if dot_segments(decoded) > dot_segments(raw):
         return None
-    return _resolve_fs_candidate(decoded, cwd=cwd, media_only=media_only)
+    return _resolve_fs_candidate(decoded, cwd=cwd)
 
 
 def _file_url_path(url: str) -> str:
@@ -87,10 +73,8 @@ def _file_url_path(url: str) -> str:
     windows = os.name == "nt" or bool(host) or drive is not None
     if re.search(r"%2f", uri_path, re.IGNORECASE) or (windows and re.search(r"%5c", uri_path, re.IGNORECASE)):
         raise ValueError("file: URL encodes a path separator")
-    if host:
-        if os.name != "nt":
-            raise ValueError("file: URL names another host")
-        uri_path = f"//{host}{uri_path}"
+    if host or uri_path.replace("\\", "/").startswith("//"):
+        raise ValueError("file: URL names a share")
     native = urllib.request.url2pathname(uri_path)
     if "\0" in native:
         raise ValueError("file: URL contains a NUL")
@@ -98,7 +82,7 @@ def _file_url_path(url: str) -> str:
 
 
 def _fs_path(
-    raw_path: str, *, cwd: str | None = None, decode_fallback: bool = True, media_only: bool = False,
+    raw_path: str, *, cwd: str | None = None, decode_fallback: bool = True,
 ) -> Path:
     raw = str(raw_path or "").strip()
     if not raw:
@@ -114,7 +98,7 @@ def _fs_path(
             from terminal_backends.local import _msys_to_windows_path
 
             raw = _msys_to_windows_path(raw)
-        candidate = _resolve_fs_candidate(raw, cwd=cwd, media_only=media_only)
+        candidate = _resolve_fs_candidate(raw, cwd=cwd)
         # A remote client hop may percent-encode a path on top of HTTP's own
         # decoding, so a non-ASCII name can arrive as a literal "%E5%8D%8A..."
         # string that stats as missing (issue #103425). The verbatim path wins
@@ -122,7 +106,7 @@ def _fs_path(
         # resolving as-is; the unquoted form only rescues the lookup. A file: URL
         # was decoded once above, and a second decode would read ..%252f as ../.
         if decode_fallback and not from_url and "%" in raw and not candidate.exists():
-            decoded = _decoded_candidate(raw, cwd=cwd, media_only=media_only)
+            decoded = _decoded_candidate(raw, cwd=cwd)
             if decoded is not None and decoded.exists():
                 candidate = decoded
         return candidate
@@ -152,6 +136,7 @@ def _session_workspace(session_id: str, cwd: str | None) -> tuple[str, str]:
     if not host or "\0" in host or _is_container_cwd(host):
         return "", ""
     expanded = os.path.expanduser(host)
+    refuse_unc_path(expanded)
     if not os.path.isdir(expanded):
         return "", ""
     return workspace_key_for(expanded), expanded
@@ -299,7 +284,7 @@ SANDBOX_NOT_FOUND = "File not found on the gateway host: the path may live insid
 def _agent_fs_path(
     raw_path: str, *, cwd: str | None = None, profile_home: Path | None = None,
     workspace_key: str = "", decode_fallback: bool = True, own_sandbox_only: bool = False,
-    workspace_cwd: str = "", media_only: bool = False,
+    workspace_cwd: str = "",
 ) -> Path:
     """``_fs_path`` for agent-facing reads; container paths resolve to their host
     mount, so callers' boundary guards see the real host target. A session's Save passes
@@ -329,7 +314,7 @@ def _agent_fs_path(
         return translated
     if _is_unmapped_container_path(raw, profile_home=profile_home):
         raise HTTPException(status_code=404, detail=SANDBOX_NOT_FOUND)
-    return _fs_path(raw_path, cwd=cwd, decode_fallback=decode_fallback, media_only=media_only)
+    return _fs_path(raw_path, cwd=cwd, decode_fallback=decode_fallback)
 
 
 def _file_url_container_text(raw: str) -> str:
@@ -433,11 +418,11 @@ def _resolve_managed_path(
     raw_path: str | None, request: Request, *, for_write: bool = False, create_root: bool = True,
     for_agent_read: bool = False, media_only: bool = False,
 ) -> tuple[ManagedFilesPolicy, Path, str]:
-    policy = _managed_files_policy(request, create_root=create_root)
     text = _path_text(raw_path)
+    supplied = local_path(text)
+    policy = _managed_files_policy(request, create_root=create_root)
     root = policy.locked_root
 
-    supplied = local_path(text, media_only=media_only and for_agent_read and not for_write)
     if for_agent_read and text and not text.startswith("file:") and (
             os.name == "nt" or not supplied.is_absolute()
             or (root is not None and not supplied.is_relative_to(root)) or not os.access(supplied, os.R_OK)):
@@ -466,7 +451,7 @@ def _resolve_managed_path(
         raise HTTPException(status_code=400, detail="Path cannot contain '..'")
 
     if media_only:
-        _check_unc_scope(candidate, policy)
+        refuse_unc_path(str(candidate))
     if for_write and not candidate.exists():
         parent = _canonical_path(candidate.parent)
         resolved = parent / candidate.name

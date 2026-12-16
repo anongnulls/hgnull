@@ -482,7 +482,8 @@ def test_stream_file_uri_uses_host_resolution_without_bypassing_policy(
     assert client.get("/api/files/read", params={"path": str(artifact)}).status_code == 413
 
 
-def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("locked", [False, True])
+def test_windows_media_rejects_unc_before_lookup(local_files_client, monkeypatch, tmp_path, locked):
     import ntpath
     import urllib.parse
     from pathlib import PureWindowsPath
@@ -502,10 +503,6 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
 
         def resolve(self, strict=False):
             probes.append(("resolve", self))
-            if self.name == "missing-redirect.mp4" and strict:
-                raise FileNotFoundError
-            if self.name == "redirect.mp4":
-                return self.parent.parent / "other" / self.name
             return self
 
         def exists(self):
@@ -520,16 +517,23 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
             probes.append(("lstat", self))
             return backing.lstat()
 
-    # Only the temporary backing files are touched, even when running on Windows.
+    # Simulate Windows paths, with only temporary local files backing reads.
     for module in (web_paths, web_server_files):
-        monkeypatch.setattr(module, "os", SimpleNamespace(name="nt", path=ntpath, sep="\\"))
+        monkeypatch.setattr(module, "os", SimpleNamespace(
+            name="nt", path=ntpath, sep="\\", listdrives=lambda: ["C:\\"],
+        ))
         monkeypatch.setattr(module, "Path", MediaPath)
-    request = SimpleNamespace(url2pathname=lambda text: urllib.parse.unquote(text).replace("/", "\\"))
+
+    def convert(text):
+        native = urllib.parse.unquote(text).replace("/", "\\")
+        return native[1:] if native.startswith("\\C:") else native
+
+    request = SimpleNamespace(url2pathname=convert)
     monkeypatch.setattr(web_server_files, "urllib", SimpleNamespace(parse=urllib.parse, request=request))
     monkeypatch.setattr(_rt_files, "Path", MediaPath)
     monkeypatch.setattr(_rt_files, "_fs_backend", lambda profile: None)
-    root = MediaPath("//127.0.0.1/media/clips")
-    policy = web_server_files.ManagedFilesPolicy(root, None, True)
+    root = MediaPath("C:/clips")
+    policy = web_server_files.ManagedFilesPolicy(root, root if locked else None, not locked)
     monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
     monkeypatch.setattr(_rt_files, "_is_local_sensitive_path", lambda target: False)
     sent = []
@@ -540,78 +544,50 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
 
     monkeypatch.setattr(_rt_files, "open_regular", open_media)
     monkeypatch.setattr(_rt_files, "offline_file_access", lambda path, **kwargs: contextlib.nullcontext())
-    uri = "file://127.0.0.1/media/clips/video%20clip.mp4"
+    uri = "file:///C:/clips/video%20clip.mp4"
     response = client.get("/api/files/stream", params={"path": uri}, headers={"Range": "bytes=1-3"})
     assert (response.status_code, response.content, response.headers["content-range"]) == (206, b"irs", "bytes 1-3/5")
     assert sent == [root / "video clip.mp4"]
     for method in ("resolve", "exists", "is_file", "lstat"):
         assert (method, sent[0]) in probes
+    localhost = "file://localhost/C:/clips/video%20clip.mp4"
+    assert client.get("/api/files/stream", params={"path": localhost}).content == b"first"
     authority = _rt_files.file_tickets.FileAuthority(sent[0], ())
     with _rt_files._open_ticket_file(None, authority, media_only=True) as handle:
         assert handle.read() == b"first"
     with monkeypatch.context() as patch:
         patch.setattr(_rt_files, "open_regular", lambda path: replacement.open("rb"))
         assert client.get("/api/files/stream", params={"path": uri}).status_code == 403
-    # Some shares cannot provide a stable file ID. Do not equate two missing IDs.
     with monkeypatch.context() as patch:
         unknown = SimpleNamespace(st_dev=0, st_ino=0, st_size=5)
         patch.setattr(MediaPath, "lstat", lambda self: unknown)
         patch.setattr(_rt_files, "open_regular", lambda path: pytest.fail("unverifiable file identity"))
         assert client.get("/api/files/stream", params={"path": uri}).status_code == 403
-    # A locked root cannot let a lookup follow even an in-root junction.
-    policy = web_server_files.ManagedFilesPolicy(root, root, False)
+
     probes.clear()
+    sent.clear()
     monkeypatch.setattr(web_server.app.state, "ui_surface", "webapp", raising=False)
-    for path in (str(root / "redirect.mp4"), str(root / "missing-redirect.mp4"), uri,
-                 uri.replace("/clips/", "/outside/"), uri.replace("/media/", "/another/"),
-                 uri.replace("/clips/", "/CLIPS/"),
-                 "//127.0.0.1/media/clips2/video.mp4", "//127.0.0.1/other/clips/video.mp4"):
-        assert client.get("/api/files/stream", params={"path": path}).status_code == 403
-        assert client.head("/api/files/stream", params={"path": path}).status_code == 403
-        assert client.post("/api/files/ticket", json={"route": "stream", "path": path}).status_code == 403
-    assert not probes
-    # A ticket minted while unlocked must also be refused before lstat.
-    with pytest.raises(HTTPException) as exc:
-        _rt_files._open_ticket_file(None, authority, media_only=True)
-    assert exc.value.status_code == 403
-    assert not probes
-    # A formerly allowed ticket may outlive a policy change to a local drive.
-    local = MediaPath("C:/clips")
-    policy = web_server_files.ManagedFilesPolicy(local, local, False)
-    assert client.get("/api/files/stream", params={"path": uri}).status_code == 403
-    with pytest.raises(HTTPException) as exc:
-        _rt_files._open_ticket_file(None, authority, media_only=True)
-    assert exc.value.status_code == 403
-    assert not probes
-    policy = web_server_files.ManagedFilesPolicy(root, root, False)
-    for path in ("file://other.invalid/media/clip.mp4", "//other.invalid/media/clip.mp4",
-                 "//?/UNC/127.0.0.1/media/clip.mp4", "//./pipe/device.mp4",
-                 "//127.0.0.1/C$/clip.mp4", "//127.0.0.1/media/../clip.mp4",
-                 "//127.0.0.1/C:/clip.mp4", "//127.0.0.1/media//clip.mp4",
-                 "//127.0.0.1/media/./clip.mp4", "//127.0.0.1/./media/clip.mp4",
+    share = "//127.0.0.1/media/clips/video.mp4"
+    for path in (share, str(MediaPath(share)), "file:" + share, "file://" + share,
+                 "%5C%5C127.0.0.1%5Cmedia%5Cvideo.mp4", "file://other.invalid/media/clip.mp4",
+                 "//other.invalid/media/clip.mp4", "//?/UNC/127.0.0.1/media/clip.mp4",
+                 "//./pipe/device.mp4", "//127.0.0.1/C$/clip.mp4", "//127.0.0.1/media/../clip.mp4",
                  "//127.0.0.1/media/clips/file:stream.mp4"):
         assert client.get("/api/files/stream", params={"path": path}).status_code == 400
+        assert client.head("/api/files/stream", params={"path": path}).status_code == 400
+        assert client.post("/api/files/ticket", json={"route": "stream", "path": path}).status_code == 400
+        assert client.get("/api/files/download", params={"path": path},
+                          headers={"Sec-Fetch-Dest": "video"}).status_code == 400
+        assert client.get("/api/fs/download", params={"path": path}).status_code == 400
+    stale = _rt_files.file_tickets.FileAuthority(MediaPath(share), ())
     with pytest.raises(HTTPException) as exc:
-        web_server_files._fs_path(uri)
+        _rt_files._open_ticket_file(None, stale, media_only=True)
     assert exc.value.status_code == 400
-    for write in (False, True):
-        with pytest.raises(HTTPException) as exc:
-            web_server_files._resolve_managed_path(
-                str(sent[0]), None, for_write=write, for_agent_read=True, media_only=write,
-            )
-        assert exc.value.status_code == 400
-    assert not probes
+    assert not probes and not sent
 
 
 @pytest.mark.platforms("windows")
-@pytest.mark.parametrize("uri,expected", [
-    ("file:///C:/Users/Alice/video%20clip.mp4", "C:/Users/Alice/video clip.mp4"),
-    ("file://127.0.0.1/hermes-media-test/video%20clip.mp4", "//127.0.0.1/hermes-media-test/video clip.mp4"),
-])
-def test_stream_windows_file_uri_reaches_policy_with_absolute_host_path(
-    local_files_client, monkeypatch, uri, expected,
-):
-    from pathlib import Path
+def test_stream_windows_file_uri_reaches_policy_with_absolute_host_path(local_files_client, monkeypatch):
     from starlette.responses import Response
 
     client, _home = local_files_client
@@ -623,22 +599,20 @@ def test_stream_windows_file_uri_reaches_policy_with_absolute_host_path(
         assert media_only is True
         return Response(status_code=204)
 
-    # Exercise Windows URI conversion through the route without requiring a
-    # mounted SMB share; real policy/stream I/O is covered by the test above.
-    if expected.startswith("//"):
-        original_resolve = Path.resolve
-
-        def resolve(path, strict=False):
-            if path.drive.startswith("\\\\"):
-                return path
-            return original_resolve(path, strict=strict)
-
-        monkeypatch.setattr(Path, "resolve", resolve)
     monkeypatch.setattr(_rt_files, "_managed_file_response", capture_response)
-    response = client.get("/api/files/stream", params={"path": uri})
+    response = client.get("/api/files/stream", params={"path": "file:///C:/Users/Alice/video%20clip.mp4"})
     assert response.status_code == 204
-    assert paths == [Path(expected).resolve(strict=False)]
+    assert paths == [Path("C:/Users/Alice/video clip.mp4").resolve(strict=False)]
     assert paths[0].is_absolute()
+
+
+def test_windows_share_file_url_is_rejected_before_native_conversion(monkeypatch):
+    def unexpected_lookup(_value):
+        pytest.fail("share URI reached native conversion")
+
+    monkeypatch.setattr(web_server_files.urllib.request, "url2pathname", unexpected_lookup)
+    with pytest.raises(ValueError):
+        web_server_files._file_url_path("file://127.0.0.1/hermes-media-test/video%20clip.mp4")
 
 
 def test_managed_reads_resolve_docker_mount_inside_locked_root(

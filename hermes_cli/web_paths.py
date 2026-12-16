@@ -44,9 +44,18 @@ def _drive_root(drive: str) -> Path:
     raise HTTPException(400, "Unknown drive")
 
 
-def local_path(
-    text: str, *, session_base: str | None = None, preserve_leaf: bool = False, media_only: bool = False,
-) -> Path:
+def refuse_unc_path(text: str) -> None:
+    """Reject shares before any lookup, including a Windows decoding fallback.
+
+    A loopback share can redirect to a different host during resolution.
+    """
+    if text.replace("\\", "/").startswith("//") or (
+        os.name == "nt" and re.match(r"(?:[/\\]|%2[fF]|%5[cC]){2}", text)
+    ):
+        raise HTTPException(400, "Invalid local path")
+
+
+def local_path(text: str, *, session_base: str | None = None, preserve_leaf: bool = False) -> Path:
     """Rebuild a local selection from ordinary filesystem components.
 
     Keep relative paths relative: different routes use different workspace
@@ -56,28 +65,12 @@ def local_path(
 
     if get_nt_namespace_error(text) or any(ord(char) < 32 for char in text):
         raise HTTPException(400, "Invalid local path")
+    refuse_unc_path(text)
+    if session_base:
+        refuse_unc_path(session_base)
     path = Path(text)
     parts = path.parts
-    normalized = text.replace("\\", "/")
-    if normalized.startswith("//"):
-        # Only Windows media streams can address a loopback share. Resolving
-        # an arbitrary authority could initiate outbound SMB authentication.
-        prefix = "//127.0.0.1/"
-        if not (media_only and os.name == "nt" and normalized.startswith(prefix)):
-            raise HTTPException(400, "Invalid local path")
-        # Parse the share as a relative component, not as the drive of
-        # a UNC path. Reject spellings that the path parser would collapse.
-        suffix = normalized[len(prefix):]
-        components = Path(suffix).parts
-        if (len(components) < 2 or "/".join(components) != suffix
-                or any(part.endswith((" ", ".")) for part in components)):
-            raise HTTPException(400, "Invalid media share path")
-        share = components[0]
-        if os.path.basename(share) != share or not re.fullmatch(r"[\w-][\w .-]*", share):
-            raise HTTPException(400, "Invalid media share name")
-        result = Path(prefix + share + "/")
-        parts = components[1:]
-    elif text.startswith("~"):
+    if text.startswith("~"):
         if parts[0] != "~":
             raise HTTPException(400, "Invalid local path component")
         result = Path.home()
@@ -127,7 +120,10 @@ def _parent_fd(path: Path):
     """Pin each component of a previously canonicalized path without following new symlinks."""
     if not path.is_absolute() or ".." in path.parts or not path.name:
         raise HTTPException(400, "Expected an absolute file path")
-    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    # A dir_fd for relative lookup only needs search permission. Requiring
+    # directory reads here would reject readable files under mode 0111.
+    access = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | access
     fd = os.open(path.anchor, flags)
     try:
         for part in path.parent.parts[1:]:
