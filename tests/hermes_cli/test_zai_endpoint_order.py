@@ -251,3 +251,70 @@ def test_confirmation_preserves_concurrent_binding_change(zai_home, monkeypatch)
         zai.confirm_zai_endpoint("synthetic-plan", cached["base_url"])
     assert exc.value.code == "endpoint_changed"
     assert path.read_text(encoding="utf-8") == updated
+
+
+def test_explicit_zai_key_requires_confirmation_then_uses_its_own_binding(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+    home, probed = zai_home
+    coding, generic = zai.ZAI_ENDPOINTS[0][1], zai.ZAI_ENDPOINTS[2][1]
+    path, _ = _write_old_endpoint(home, endpoint_id="global", url=generic)
+    before = path.read_bytes()
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-other")
+    monkeypatch.setattr("hermes_cli.runtime_provider._get_model_config",
+                        lambda: {"provider": "zai", "base_url": generic, "default": "glm-5"})
+    explicit = "synthetic-rotated"
+
+    with pytest.raises(zai.AuthError) as exc:
+        resolve_runtime_provider(requested="zai", explicit_api_key=explicit)
+    assert exc.value.code == "endpoint_confirmation_required"
+    assert not probed and path.read_bytes() == before
+
+    zai.confirm_zai_endpoint(explicit, coding)
+    runtime = resolve_runtime_provider(requested="zai", explicit_api_key=explicit)
+    assert runtime["base_url"] == coding and runtime["api_key"] == explicit
+    assert probed == [coding + "/chat/completions"]
+
+
+def test_explicit_zai_url_and_provider_env_bypass_unverified_binding(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+    home, probed = zai_home
+    coding, other = zai.ZAI_ENDPOINTS[0][1], zai.ZAI_ENDPOINTS[1][1]
+    path, _ = _write_old_endpoint(home)
+    before = path.read_bytes()
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-stored")
+
+    runtime = resolve_runtime_provider(requested="zai", explicit_base_url=coding)
+    assert runtime["base_url"] == coding and runtime["api_key"] == "synthetic-stored"
+    with pytest.raises(zai.AuthError) as exc:
+        resolve_runtime_provider(requested="zai", explicit_base_url="https://other.invalid/example")
+    assert exc.value.code == "endpoint_confirmation_required"
+    monkeypatch.setenv("GLM_BASE_URL", other)
+    runtime = resolve_runtime_provider(requested="zai", explicit_api_key="synthetic-explicit")
+    assert runtime["base_url"] == other and runtime["api_key"] == "synthetic-explicit"
+    runtime = resolve_runtime_provider(requested="zai", explicit_api_key="synthetic-explicit", explicit_base_url=coding)
+    assert runtime["base_url"] == coding and runtime["api_key"] == "synthetic-explicit"
+    assert not probed and path.read_bytes() == before
+
+
+def test_explicit_zai_options_take_priority_over_profile_then_shell(zai_home, monkeypatch):
+    from hermes_cli import auth_zai_kimi as zai
+    from hermes_cli.runtime_provider import resolve_runtime_provider
+
+    home, probed = zai_home
+    coding, region, generic = (entry[1] for entry in zai.ZAI_ENDPOINTS[:3])
+    path, _ = _write_old_endpoint(home)
+    before = path.read_bytes()
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-shell")
+    monkeypatch.setenv("GLM_BASE_URL", generic)
+    monkeypatch.setattr("hermes_cli.config.load_env",
+                        lambda: {"GLM_API_KEY": "synthetic-profile", "GLM_BASE_URL": region})
+
+    runtime = resolve_runtime_provider(requested="zai", explicit_base_url=coding)
+    assert runtime["base_url"] == coding and runtime["api_key"] == "synthetic-profile"
+    runtime = resolve_runtime_provider(requested="zai", explicit_api_key="synthetic-explicit")
+    assert runtime["base_url"] == region and runtime["api_key"] == "synthetic-explicit"
+    assert not probed and path.read_bytes() == before

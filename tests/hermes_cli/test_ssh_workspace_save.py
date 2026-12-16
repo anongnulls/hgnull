@@ -1,5 +1,6 @@
 """Run the SSH adapter's actual remote commands on a disposable filesystem."""
 
+import errno
 import os
 import shlex
 import stat
@@ -77,11 +78,18 @@ def test_save_preserves_supplementary_group(workspace):
     fs, work = workspace
     path = work / "existing.txt"
     path.write_text("before")
-    groups = set(os.getgroups()) - {path.stat().st_gid}
-    if not groups:
-        pytest.skip("requires a supplementary group")
-    group = groups.pop()
-    os.chown(path, -1, group)
+    # User namespaces can report unmapped groups that chown cannot assign.
+    for group in sorted(set(os.getgroups()) - {path.stat().st_gid}):
+        try:
+            os.chown(path, -1, group)
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.EPERM, errno.ENOTSUP):
+                raise
+            continue
+        if path.stat().st_gid == group:
+            break
+    else:
+        pytest.skip("fixture requires an assignable supplementary group")
     path.chmod(0o640)
     fs.write_text(path.name, "after", max_bytes=10)
     assert path.read_text() == "after"
