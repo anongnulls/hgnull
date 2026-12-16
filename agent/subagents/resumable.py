@@ -13,7 +13,6 @@ resumption is ``auto_resume`` (gated on ``delegation.auto_resume``), which reads
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -244,10 +243,17 @@ def _note_repo(baselines: dict[str, list[str]], start_main: Optional[str], cwd: 
 
 # ── run lifecycle ──────────────────────────────────────────────────────────
 def endpoint_identity(provider: Any, base_url: Any) -> tuple[Any, Optional[str]]:
-    """``(provider, sha256 of the exact base_url)``: what a continue compares to refuse a changed backend. The URL
+    """``(provider, digest of the exact base_url)``: what a continue compares to refuse a changed backend. The URL
     itself is never stored (it can carry a key in its query or userinfo); the real one is re-resolved from the
     task's route at continue. Exact bytes, so any change to the URL still refuses."""
-    return provider, (hashlib.sha256(str(base_url).encode("utf-8")).hexdigest() if base_url is not None else None)
+    from agent.fingerprints import persistent_digest
+    digest = persistent_digest(str(base_url), purpose="subagent-endpoint") if base_url is not None else None
+    return provider, ("v2:" + digest if digest is not None else None)
+
+
+def endpoint_matches(provider: Any, base_url: Any, expected: tuple) -> bool:
+    """Unversioned endpoint bindings must be re-established by a fresh delegation."""
+    return endpoint_identity(provider, base_url) == expected
 
 
 def _owner_identity() -> dict[str, Any]:

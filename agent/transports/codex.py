@@ -10,6 +10,7 @@ import logging
 import re
 from typing import Any, Callable, Optional
 
+
 from agent.reasoning_effort import (
     CODEX_ASTRA_EFFORTS, CODEX_LEGACY_EFFORTS,
     XAI_GROK46_EFFORTS, XAI_LEGACY_EFFORTS, clamp_effort, is_astra_model, is_gpt62_model,
@@ -345,9 +346,8 @@ def _resolve_reasoning(model: str, params: dict[str, Any]) -> tuple[Any, bool]:
             # #75227: report the unsupported configuration instead of silently falling back.
             _UNPROJECTABLE_DISABLE_WARNED.add(model)
             logger.warning(
-                "reasoning_effort: none cannot be sent for %s — its route accepts only %s, so the model's "
-                "default effort stays on (an omitted reasoning field does not disable it).",
-                model, ", ".join(str(level) for level in supported),
+                "The current route does not accept reasoning_effort: none. Omitting the field keeps the "
+                "default reasoning effort enabled.",
             )
         return ("none" if has_none else None), False
     return clamp_effort(reasoning_effort, supported), reasoning_enabled

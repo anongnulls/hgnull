@@ -281,7 +281,7 @@ def _decline(rid: str, transport: Any) -> bool:
     with _lock:
         req = _open.get(rid)
     if req is None:
-        logger.debug("server request %s: decline dropped, request no longer open", rid)
+        logger.debug("Server decline dropped, request no longer open")
         return False
     clients = set(_clients(req.sid)) if transport is not None else set()
     with _lock:
@@ -310,7 +310,7 @@ def resolve_response(frame: dict, transport: Any = None) -> bool:
     with _lock:
         pinned = _open.get(rid)
     if pinned is not None and pinned.transport is not None and pinned.transport is not transport:
-        logger.debug("server request %s: response from a client it was not sent to dropped", rid)
+        logger.debug("Server response dropped from an unexpected client")
         return False
     if _is_not_shown(frame) and (pinned is None or pinned.transport is None):
         return _decline(rid, transport)
@@ -319,7 +319,7 @@ def resolve_response(frame: dict, transport: Any = None) -> bool:
         if req is None:
             # Already settled (timed out, cancelled, answered from another surface) or owned by
             # another process; say so — a dropped answer used to vanish without a trace.
-            logger.debug("server request %s: response dropped, request no longer open", rid)
+            logger.debug("Server response dropped, request no longer open")
             return False
         # Removing the request and committing its outcome are one settlement.
         # ``cancel()`` also settles under this lock, so the first side to get
@@ -337,9 +337,7 @@ def resolve_response(frame: dict, transport: Any = None) -> bool:
                 req.result = settle_batch(req.locked, req.result)
             req.answered = True
     if "error" in frame:
-        error = frame["error"] if isinstance(frame["error"], dict) else {}
-        logger.warning("server request %s (%s) answered with error %s: %s",
-                       rid, req.method, error.get("code"), error.get("message"))
+        logger.warning("Server request answered with an error")
     if req.on_result is not None:
         req.on_result(req.result)
     req.event.set()

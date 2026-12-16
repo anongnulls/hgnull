@@ -1,4 +1,6 @@
 """image.attach_bytes, pdf.attach, and billing tests (split from test_tui_gateway_server.py)."""
+from tests.fixture_security import https_host
+
 from pathlib import Path
 import pytest
 from tui_gateway import server
@@ -1190,7 +1192,7 @@ def test_subscription_upgrade_requires_action_surfaces_recovery(monkeypatch):
     # The RPC succeeds; the CHARGE needs 3DS → status + recovery_url for the portal.
     assert res["ok"] is True
     assert res["status"] == "requires_action"
-    assert res["recovery_url"].startswith("https://portal.example")
+    assert https_host(res["recovery_url"], "portal.example")
     assert res["idempotency_key"]  # minted when the caller omits one
 
 

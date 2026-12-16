@@ -82,13 +82,12 @@ _PRICING_AUTH_KEY_PREFIX = "\x00auth:"
 def _pricing_auth_fingerprint(api_key: str | None) -> str:
     """Cache-key suffix identifying the credential a catalog was read with: a governed endpoint
     answers each token with the catalog its org may reach, so two credentials cannot share an
-    entry. blake2b for fingerprinting only (same rationale as ``_custom_endpoint_fingerprint``)."""
+    entry. This cache lives only for the lifetime of the process."""
     if not api_key:
         return ""
-    import hashlib
+    from agent.fingerprints import cache_digest
 
-    digest = hashlib.blake2b(api_key.encode("utf-8", errors="replace"), digest_size=8)
-    return _PRICING_AUTH_KEY_PREFIX + digest.hexdigest()
+    return _PRICING_AUTH_KEY_PREFIX + cache_digest("pricing", api_key).hex()
 
 
 def peek_cached_pricing(base_url: str) -> dict[str, dict[str, Any]]:

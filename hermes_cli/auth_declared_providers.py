@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+
 logger = logging.getLogger(__name__)
 
 # One token source per (profile home, key_cmd): its token is reused until expiry instead of
@@ -72,7 +73,7 @@ def resolve_declared_api_key_provider(provider_id: str) -> dict[str, Any]:
     try:
         config = load_config() or {}
     except (OSError, RuntimeError):
-        logger.debug("Declared provider %r: config load failed", provider_id, exc_info=True)
+        logger.debug("Declared provider configuration could not be loaded")
         config = {}
     _stored_key, entry = find_provider_entry(config.get("providers"), provider_id)  # load_config() expanded ${VAR} refs
     if not isinstance(entry, dict) or not is_provider_enabled(entry):

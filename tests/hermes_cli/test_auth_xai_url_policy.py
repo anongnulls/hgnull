@@ -17,7 +17,7 @@ def test_xai_url_rejection_never_echoes_userinfo(caplog):
             # Unparseable or authority-less: urlparse sees no netloc userinfo, or raises.
             f"https://user:{secret}@[::1/v1", f"user:{secret}@evil.example", f"https:user:{secret}@evil.example",
             f"https://api.x.ai:{secret}/v1",  # non-numeric port: parses, but raises once the port is read
-            # On-authority but off-origin: the warning names only scheme + host, never path or query.
+            # On-authority but off-origin: omit the entire target and the fallback.
             f"https://evil.example/{secret}/v1?api_key={secret}")
     with caplog.at_level(logging.WARNING, logger="hermes_cli.auth"):
         for url in urls:
@@ -27,4 +27,8 @@ def test_xai_url_rejection_never_echoes_userinfo(caplog):
             assert secret not in str(excinfo.value)
     assert len(caplog.records) == len(urls)
     assert secret not in caplog.text
-    assert "https://evil.example " in caplog.records[-1].getMessage()
+    assert "evil.example" not in caplog.text
+    assert "not on the xAI origin" in caplog.records[-1].getMessage()
+    fallback = "https://api.x.ai/" + secret
+    assert _xai_validate_inference_base_url(f"https://{secret}.example", fallback=fallback) == fallback
+    assert secret not in caplog.text

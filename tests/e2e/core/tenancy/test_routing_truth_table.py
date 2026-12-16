@@ -397,8 +397,7 @@ def test_tui_gateway_model_switch_routing(tmp_path: Path, request: pytest.Fixtur
                 gw.seen_or_wait(_titled(gw, sid, "aux-from-main"), timeout=120)
             log = fleet.since(marks)
             payload = (done.get("params") or {}).get("payload") or {}
-            ctx = f"leg {i} ({leg.value!r} -> {leg.host}): {done.get('params', {}).get('type')} {str(payload)[:300]}\n{describe(log)}"
-            print(ctx)
+            ctx = f"leg {i} ({leg.value!r} -> {leg.host}): {done.get('params', {}).get('type')}\n{describe(log)}"
             allowed = {*fleet.keys[leg.host], *(("", "no-key-required") if leg.keyless else ())}
             assert_routing(check_routing(fleet, log, {leg.host: allowed}, {leg.host: 1}), ctx)
             if leg.ok:

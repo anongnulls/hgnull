@@ -6,6 +6,8 @@ entry) and the Vercel AI Gateway flow. A same-endpoint re-entry with a blank key
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 from unittest.mock import patch
 
 import pytest
@@ -22,7 +24,7 @@ def _seed_endpoint_a(monkeypatch, key_shape: str) -> None:
            "key_env": "  key_env: CUSTOM_A_EXAMPLE_COM_API_KEY\n"}[key_shape]
     get_config_path().write_text(
         f"model:\n  provider: custom\n  default: a-model\n  base_url: {A_URL}\n{ref}")
-    (get_hermes_home() / ".env").write_text(f"CUSTOM_A_EXAMPLE_COM_API_KEY={A_SECRET}\n")
+    write_fixture(get_hermes_home() / ".env", f"CUSTOM_A_EXAMPLE_COM_API_KEY={A_SECRET}\n")
     monkeypatch.setenv("CUSTOM_A_EXAMPLE_COM_API_KEY", A_SECRET)  # what the launch-time .env load does
 
 
@@ -97,7 +99,7 @@ def test_stored_key_follows_the_endpoint_it_was_entered_for(monkeypatch, switch,
             _run_custom_flow(monkeypatch, A_URL if keeps_a_key else B_URL)
         sent = _key_sent_next_launch()
 
-    assert (sent == A_SECRET) is keeps_a_key, f"{switch}: next launch sends {sent!r}"
+    assert (sent == A_SECRET) is keeps_a_key, f"{switch}: unexpected key selection"
 
 
 @pytest.mark.parametrize("address_field", ["base_url", "url", "api", "baseUrl"])

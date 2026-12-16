@@ -8,6 +8,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli._startup_fast import project_root_str
 
 PROJECT_ROOT = Path(project_root_str())
@@ -16,7 +17,8 @@ from hermes_cli.auth import AuthError, resolve_provider
 from hermes_cli.colors import Colors, color
 from hermes_cli.config import get_env_path, get_env_value, get_hermes_home, load_config
 from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE, DEFAULT_VERCEL_IMAGE
-from hermes_cli.models import provider_label
+from hermes_cli.models import normalize_provider
+from hermes_cli.models_catalog_static import _BUILTIN_PROVIDER_LABELS
 from hermes_cli.runtime_provider import resolve_requested_provider
 from hermes_cli.vercel_auth import describe_vercel_auth
 from hermes_cli.status_auth import (  # renderers wired into _SECTIONS below
@@ -36,7 +38,7 @@ def _section(title: str) -> None:
 
 def _row(name: str, ok: bool, text: str, width: int = 12, sep: str = "  ") -> None:
     """Print one ``name  ✓/✗ text`` status row."""
-    print(f"  {name:<{width}}{sep}{check_mark(ok)} {text}")
+    print(display_text(f"  {name:<{width}}{sep}{check_mark(ok)} {text}"))
 
 
 def _detail(label: str, value) -> None:
@@ -46,7 +48,7 @@ def _detail(label: str, value) -> None:
 
 def _kv(label: str, value, indent: str = "  ", width: int = 14) -> None:
     """Print a ``  Label:        value`` line (label padded to the 14-col status layout)."""
-    print(f"{indent}{label:<{width}}{value}")
+    print(display_text(f"{indent}{label:<{width}}{value}"))
 
 
 def _kv_flag(label: str, ok, on: str, off: str) -> None:
@@ -89,7 +91,9 @@ def _effective_provider_label() -> str:
         config_base_url = (model_cfg.get("base_url") or "").strip() if isinstance(model_cfg, dict) else ""
         if config_base_url or get_env_value("OPENAI_BASE_URL"):
             effective = "custom"
-    return provider_label(effective)
+    # A configured alias may itself be sensitive. Only print built-in catalog labels.
+    canonical = normalize_provider(effective)
+    return "Auto" if canonical == "auto" else _BUILTIN_PROVIDER_LABELS.get(canonical, "Custom endpoint")
 
 
 def _estop_status_line():

@@ -80,7 +80,9 @@ class TestGatewayPlatformsPrefixRedirect:
     """#115212: ``gateway.platforms.<p>.<field>`` lands on the top-level ``platforms.<p>.<field>``
     the gateway prefers, instead of a nested key that an existing top-level value shadows."""
 
-    def test_set_lands_on_top_level_platforms_block_the_loader_reads(self, _isolated_hermes_home, capsys):
+    def test_set_lands_on_top_level_platforms_block_the_loader_reads(self, _isolated_hermes_home, capsys, monkeypatch):
+        # A relay deployment intentionally overrides direct platform enablement.
+        monkeypatch.delenv("GATEWAY_RELAY_URL", raising=False)
         (_isolated_hermes_home / "config.yaml").write_text(
             "platforms:\n  telegram:\n    enabled: false\n", encoding="utf-8")
         set_config_value("gateway.platforms.telegram.enabled", "true")
@@ -500,9 +502,9 @@ class TestSecretRedactionInDisplay:
         out = capsys.readouterr().out
 
         assert secret not in out
-        assert "5432" in out
+        assert "Set mcp_servers.db.env" in out and "5432" not in out
         saved = yaml.safe_load(_read_config(_isolated_hermes_home))
-        assert saved["mcp_servers"]["db"]["env"]["DB_PASSWORD"] == int(secret)
+        assert saved["mcp_servers"]["db"]["env"] == {"DB_PASSWORD": int(secret), "PORT": 5432}
 
 
 
@@ -862,7 +864,7 @@ class TestMalformedYAMLConfigPreservation:
 
         captured = capsys.readouterr()
         combined = captured.out + captured.err
-        assert "formatting error" in combined and "`hermes config edit`" in combined
+        assert "formatting error" in combined and "`hgnull config edit`" in combined
         # Original config must remain intact
         raw = _read_config(_isolated_hermes_home)
         assert raw == self.BROKEN_CONFIG, f"Config was overwritten:\n{raw}"
@@ -878,7 +880,7 @@ class TestMalformedYAMLConfigPreservation:
 
         captured = capsys.readouterr()
         combined = captured.out + captured.err
-        assert "formatting error" in combined and "`hermes config edit`" in combined
+        assert "formatting error" in combined and "`hgnull config edit`" in combined
         raw = _read_config(_isolated_hermes_home)
         assert raw == self.BROKEN_CONFIG
 
@@ -1008,7 +1010,7 @@ class TestLiteralDotKeyEscaping:
 
 class TestConfigGetRedaction:
     """#84106 / #110758: `config get` is run by the agent from persisted sessions, so every
-    path (section dump, dotted leaf, .env-routed key) masks credentials unless ``--raw``."""
+    path (section dump, dotted leaf, .env-routed key) masks credentials even with ``--raw``."""
 
     SECRET = "OPAQUEKEYVALUE12345678"
 
@@ -1029,23 +1031,24 @@ class TestConfigGetRedaction:
         get_config_value(key)
         out = capsys.readouterr().out
         assert self.SECRET not in out
-        # Still identifies the key (mask keeps head/tail) and non-secret siblings stay readable.
-        assert self.SECRET[:4] in out
+        # No head/tail fragments. Non-secret siblings stay readable.
+        assert self.SECRET[:4] not in out and self.SECRET[-4:] not in out
+        assert "[redacted]" in out
         if key == "providers":
             assert "gemini" in out
 
-    def test_config_get_raw_prints_the_real_value(self, _isolated_hermes_home, capsys, monkeypatch):
+    def test_config_get_raw_still_masks_credentials(self, _isolated_hermes_home, capsys, monkeypatch):
         self._seed(_isolated_hermes_home, monkeypatch)
         from hermes_cli.config import get_config_value
 
         get_config_value("providers.gemini.api_key", raw=True)
-        assert capsys.readouterr().out.strip() == self.SECRET
+        assert capsys.readouterr().out.strip() == "[redacted]"
 
     @pytest.mark.parametrize("key, env_line, yaml_line, masked", [
-        # .env-routed keys are credentials unless the suffix is a known non-secret shape.
+        # Environment values can be sensitive even when their names look innocuous.
         ("FAL_KEY", "FAL_KEY=" + SECRET, "", True),
         ("VOICE_TOOLS_OPENAI_KEY", "VOICE_TOOLS_OPENAI_KEY=" + SECRET, "", True),
-        ("TERMINAL_SSH_HOST", "TERMINAL_SSH_HOST=" + SECRET, "", False),
+        ("TERMINAL_SSH_HOST", "TERMINAL_SSH_HOST=" + SECRET, "", True),
         ("mcp_servers.s.env.AWS_SECRET_ACCESS_KEY", "", "    env: {AWS_SECRET_ACCESS_KEY: " + SECRET + "}\n", True),
         # Hyphenated header names fold to snake_case before matching (#84153 reviewer case).
         ("mcp_servers.s.headers.X-API-Key", "", "    headers: {X-API-Key: " + SECRET + "}\n", True),
@@ -1065,9 +1068,9 @@ class TestConfigGetRedaction:
         get_config_value(key)
         out = capsys.readouterr().out.strip()
         if masked:
-            assert self.SECRET not in out and self.SECRET[:4] in out
+            assert out == "[redacted]"
         else:
-            assert out == {"TERMINAL_SSH_HOST": self.SECRET, "mcp_servers.s.auth": "oauth"}.get(
+            assert out == {"mcp_servers.s.auth": "oauth"}.get(
                 key, "${UNSET_THING_API_KEY}")
 
 
@@ -1155,9 +1158,9 @@ class TestProviderSwitchClearsBaseUrl:
         model = yaml.safe_load(_read_config(_isolated_hermes_home))["model"]
         assert model == {"provider": target, "default": "gpt-5.3-codex"}
         out = capsys.readouterr().out
-        assert "Cleared" in out and "opencode-go" in out
+        assert "Cleared" in out and "opencode-go" not in out
         for key, value in seed_route.items():
-            assert f"model.{key} ({value})" in out
+            assert f"model.{key}" in out and value not in out
 
     @pytest.mark.parametrize("key, target, seed", [
         ("model.default", "gpt-5", {"provider": "opencode-go", **ROUTE}),          # not a provider switch
@@ -1200,8 +1203,8 @@ class TestAuxiliaryProviderSwitchClearsStaleRoute:
         vision = yaml.safe_load(_read_config(_isolated_hermes_home))["auxiliary"]["vision"]
         assert vision == {"provider": target}
         out = capsys.readouterr().out
-        assert "Cleared" in out and "openai-api" in out
-        assert "auxiliary.vision.base_url (https://api.openai.com/v1)" in out
+        assert "Cleared" in out and "openai-api" not in out
+        assert "auxiliary.vision.base_url" in out and "https://api.openai.com/v1" not in out
 
     def test_route_owned_by_target_is_kept(self, _isolated_hermes_home, capsys):
         self._seed(_isolated_hermes_home, {"vision": {

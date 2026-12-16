@@ -154,40 +154,17 @@ class MailboxUnusable(PermissionError):
     """
 
 
-def _dir_owner(path: Path) -> str:
-    """Best-effort owner name for the log line; never raises (an ACL that hides it is the reported case)."""
-    if os.name == "nt":
-        try:
-            import pywintypes
-            import win32security
-        except ImportError as exc:
-            return f"unknown ({exc})"
-        try:
-            descriptor = win32security.GetFileSecurity(str(path), win32security.OWNER_SECURITY_INFORMATION)
-            name, domain, _ = win32security.LookupAccountSid(None, descriptor.GetSecurityDescriptorOwner())
-        except pywintypes.error as exc:
-            return f"unknown ({exc})"
-        return f"{domain}\\{name}" if domain else name
-    import pwd  # windows-footgun: ok — POSIX branch only
-
-    try:
-        uid = path.stat().st_uid
-    except OSError as exc:
-        return f"unknown ({exc})"
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return f"uid {uid}"
-
-
 def _unusable(root: Path, exc: PermissionError) -> MailboxUnusable:
-    remedy = unusable_dir_remedy(root)
+    remedy = unusable_dir_remedy("<profile>/runtime/bot_live_delivery")
     level = logging.DEBUG if root in _warned_unusable else logging.WARNING
     _warned_unusable.add(root)
-    log.log(level, "bot_live_delivery: mailbox directory %s (owner %s) is not usable by this process (%s); "
-            "Bot Chat deliveries are paused until it is repaired, other clients are unaffected. To repair, %s",
-            root, _dir_owner(root), exc, remedy)
-    return MailboxUnusable(exc.errno, f"bot mailbox directory is not usable: {exc}", str(root))
+    log.log(
+        level, "bot_live_delivery: mailbox directory is not usable by this process; "
+        "Bot Chat deliveries are paused. Run `hgnull config path` with the gateway's profile selected. "
+        "Replace <profile> in the repair template with the directory containing config.yaml. "
+        "Only after making that substitution, %s",
+        remedy)
+    return MailboxUnusable(exc.errno, "Bot Chat mailbox directory is not usable")
 
 
 def _prepare(root: Path) -> Path:
@@ -206,7 +183,7 @@ def _prepare(root: Path) -> Path:
         # receipt reads and writes re-enter this lock, so WARNING once per dir and DEBUG after.
         level = logging.DEBUG if root in _warned_unhardened else logging.WARNING
         _warned_unhardened.add(root)
-        log.log(level, "bot_live_delivery: could not harden mailbox directory %s (%s)", root, exc)
+        log.log(level, "bot_live_delivery: could not harden mailbox directory (%s)", type(exc).__name__)
     if created:
         # Only a fresh mailbox dir needs its parents durably linked; the owner's
         # receipt reads and writes re-enter this lock, and two directory fsyncs
@@ -222,13 +199,13 @@ def _prepare(root: Path) -> Path:
 @contextmanager
 def _locked(home: Path | str):
     """Hold the mailbox dir lock. A dir this token cannot use raises ``MailboxUnusable``
-    (logged once per dir with its owner and the remedy); errors inside the body pass through."""
+    (repair guidance logged once per directory); errors inside the body pass through."""
     root = _root(home)
     with ExitStack() as stack:
         try:
             stack.enter_context(_FileLock(_prepare(root)))
         except PermissionError as exc:
-            raise _unusable(root, exc) from exc
+            raise _unusable(root, exc) from None
         _warned_unusable.discard(root)
         yield root
 

@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+from typing import LiteralString
 from urllib.parse import urlparse
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.cli_output import line_input
 from hermes_cli.config import clear_model_endpoint_credentials
 
@@ -27,7 +29,7 @@ def _note_setup_failure(failure_class: str) -> None:
 
 def _say(*lines: str) -> None:
     """``print`` each line (``""`` = blank line); one call per banner block."""
-    print("\n".join(lines))
+    print(display_text("\n".join(lines)))
 
 
 def _ask(prompt: str, *, secret: bool = False, raw: bool = False, cancel_msg: str | None = "\nCancelled.",
@@ -45,6 +47,22 @@ def _ask(prompt: str, *, secret: bool = False, raw: bool = False, cancel_msg: st
         if cancel_msg is not None:
             print(cancel_msg)
         return on_cancel
+
+
+def _credential_source_label(env_var: str, source: str) -> str:
+    """Describe the credential location without reflecting plugin labels or key names."""
+    if source.startswith("credential_pool:"):
+        return " (credential pool)"
+    if not (source or env_var):
+        return ""
+    from hermes_cli.env_loader import get_secret_source
+
+    external = get_secret_source(source or env_var)
+    if external == "bitwarden":
+        return " (from Bitwarden)"
+    if external == "1password":
+        return " (from 1Password)"
+    return " (external secret source)" if external else ""
 
 
 def _existing_api_key_for_model_flow(provider_id: str, pconfig) -> tuple[str, str]:
@@ -117,14 +135,14 @@ def _persist_model(selected: str, provider: str, *, base_url: str | None = None,
     return model
 
 
-def _finish_model(selected, provider: str, done: str, *, no_change: str = "No change.", **persist_kw):
+def _finish_model(selected, provider: str, done: LiteralString, *, no_change: LiteralString = "No change.", **persist_kw):
     """``_persist_model`` + confirmation line when *selected*, else the no-change line.
     Returns the saved model section (None when nothing was selected)."""
     if not selected:
         print(no_change)
         return None
     model = _persist_model(selected, provider, **persist_kw)
-    print(done)
+    print(display_text(done))
     return model
 
 
@@ -311,7 +329,7 @@ def _print_numbered(title: str, rows: list, default_idx: int) -> None:
     print(title)
     for i, row in enumerate(rows, 1):
         marker = "→" if (i - 1) == default_idx else " "
-        print(f"  {marker} {i}. {row}")
+        print(display_text(f"  {marker} {i}. {row}"))
 
 
 def _prompt_auth_credentials_choice(title: str) -> str:

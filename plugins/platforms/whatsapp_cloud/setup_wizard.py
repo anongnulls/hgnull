@@ -141,26 +141,27 @@ def _lines(*lines: str) -> None:
         print(line)
 
 
-def _persist(env_var: str, value: Optional[str], current: Optional[str],
-             saved: str = "  ✓ Saved: {v}", kept: str = "  ✓ Keeping existing: {v}") -> Optional[str]:
-    """Save ``value`` to .env, else keep ``current``; prints the matching line. Returns the effective
-    value (None when neither exists). ``{v}`` in ``saved``/``kept`` is the value."""
+def _persist(env_var: str, value: Optional[str], current: Optional[str]) -> bool:
+    """Save a new value or retain the existing one without printing either."""
     from hermes_cli.config import save_env_value
     if value:
         save_env_value(env_var, value)
-        print(saved.format(v=value))
-        return value
-    if current:
-        print(kept.format(v=current))
-    return current or None
+        print("  ✓ Saved")
+    elif current:
+        print("  ✓ Keeping existing value")
+    return bool(value or current)
 
 
-# Credential steps 1-3: (step title, env var, prompt label, validator, secret, preview chars of
-# the existing value shown as default (0 = full), "saved" line, "kept" line, lines printed when
-# nothing is configured, abort-when-missing, help text).
+_VALIDATORS = {
+    "WHATSAPP_CLOUD_PHONE_NUMBER_ID": _validate_phone_number_id,
+    "WHATSAPP_CLOUD_ACCESS_TOKEN": _validate_access_token,
+    "WHATSAPP_CLOUD_APP_SECRET": _validate_app_secret,
+}
+
+# Step title, env var, prompt label, hidden input, missing message, required, help text.
 _CREDENTIAL_STEPS = (
     ("STEP 1 — Phone Number ID", "WHATSAPP_CLOUD_PHONE_NUMBER_ID", "Phone Number ID",
-     _validate_phone_number_id, False, 0, "  ✓ Saved: {v}", "  ✓ Keeping existing: {v}",
+     False,
      ("\n✗ Phone Number ID is required. Aborting.",), True,
      "Found in: App Dashboard → WhatsApp → API Setup, in the\n"
      "'Send and receive messages' section.\n"
@@ -169,7 +170,7 @@ _CREDENTIAL_STEPS = (
      "It is NOT the phone number itself (+1 555-...). That's the\n"
      "single most common setup mistake."),
     ("STEP 2 — Access Token", "WHATSAPP_CLOUD_ACCESS_TOKEN", "Access Token",
-     _validate_access_token, True, 15, "  ✓ Saved (token hidden)", "  ✓ Keeping existing token",
+     True,
      ("\n✗ Access Token is required. Aborting.",), True,
      "Two options for getting one:\n\n"
      "  (a) TEMP — App Dashboard → WhatsApp → API Setup →\n"
@@ -187,8 +188,7 @@ _CREDENTIAL_STEPS = (
      "        whatsapp_business_management\n\n"
      "Tokens start with 'EAA'."),
     ("STEP 3 — App Secret (required for webhook signature verification)", "WHATSAPP_CLOUD_APP_SECRET",
-     "App Secret", _validate_app_secret, True, 8, "  ✓ Saved (secret hidden)",
-     "  ✓ Keeping existing App Secret",
+     "App Secret", True,
      ("\n⚠ Skipping App Secret — inbound webhooks will be refused",
       "   until you set WHATSAPP_CLOUD_APP_SECRET manually."), False,
      "Found in: App Dashboard → Settings → Basic →\n"
@@ -214,12 +214,12 @@ _OPTIONAL_ID_STEPS = (
 def _credential_step(step) -> bool:
     """Run one _CREDENTIAL_STEPS entry. Returns True when the wizard must abort."""
     from hermes_cli.config import get_env_value
-    title, env_var, label, validator, secret, preview, saved, kept, missing, required, help_text = step
+    title, env_var, label, secret, missing, required, help_text = step
     _header(title)
     current = get_env_value(env_var) or None
-    shown = (current[:preview] + "...") if (preview and current) else current
-    value = _prompt_validated(label, validator, current=shown, secret=secret, help_text=help_text)
-    if _persist(env_var, value, current, saved, kept) is None:
+    shown = "configured; Enter to keep" if current else None
+    value = _prompt_validated(label, _VALIDATORS[env_var], current=shown, secret=secret, help_text=help_text)
+    if not _persist(env_var, value, current):
         _lines(*missing)
         if required:
             return True
@@ -227,41 +227,44 @@ def _credential_step(step) -> bool:
     return False
 
 
-def _step_optional_ids() -> dict:
-    """STEP 4: optional App ID / WABA ID. Returns {env var: effective value or None}."""
+def _step_optional_ids() -> None:
+    """STEP 4: optional App ID / WABA ID."""
     from hermes_cli.config import get_env_value
     _header("STEP 4 — App ID & WABA ID (optional; WABA ID binds inbound webhooks)")
-    ids = {}
     for label, env_var, validator, help_text in _OPTIONAL_ID_STEPS:
         current = get_env_value(env_var) or None
-        value = _prompt_validated(label, validator, current=current, help_text=help_text)
-        ids[env_var] = _persist(env_var, value, current)
+        shown = "configured; Enter to keep" if current else None
+        value = _prompt_validated(label, validator, current=shown, help_text=help_text)
+        _persist(env_var, value, current)
     print()
-    return ids
 
 
 def _step_verify_token() -> str:
-    """STEP 5: generate (or keep) the webhook verify token; returns the effective token."""
-    from hermes_cli.config import get_env_value, save_env_value
+    """Generate or keep the webhook token and return only its source label."""
+    from hermes_cli.config import get_env_value, load_env, save_env_value
     _header("STEP 5 — Verify Token (auto-generated)")
     verify_token = get_env_value("WHATSAPP_CLOUD_VERIFY_TOKEN") or None
+    source = "the active profile’s .env"
     regen = "y"
     if verify_token:
-        print(f"  An existing verify token is already set ({verify_token[:8]}...).")
+        print("  An existing verify token is already set.")
         try:
             regen = input("  Generate a new one? [y/N]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             regen = "n"
     if regen in {"y", "yes"}:
-        label = "New verify token" if verify_token else "Generated"
         verify_token = secrets.token_urlsafe(32)
         save_env_value("WHATSAPP_CLOUD_VERIFY_TOKEN", verify_token)
-        print(f"  ✓ {label}: {verify_token}")
+        print("  ✓ Generated and saved a new verify token")
     else:
+        if load_env().get("WHATSAPP_CLOUD_VERIFY_TOKEN") != verify_token:
+            from hermes_constants import allow_ambient_auth
+
+            source = "the process environment" if allow_ambient_auth() else "the configured secret source"
         print("  ✓ Keeping existing verify token")
-    _lines("", "  → COPY THIS TOKEN NOW. You'll paste it into Meta's webhook",
-           "    configuration dialog (next step).", "")
-    return verify_token or ""
+    _lines("", f"  Copy WHATSAPP_CLOUD_VERIFY_TOKEN from {source}",
+           "  into Meta’s webhook configuration. Keep it private.", "")
+    return source
 
 
 def _step_allowlist() -> None:
@@ -276,14 +279,14 @@ def _step_allowlist() -> None:
     allow_default = get_env_value("WHATSAPP_CLOUD_ALLOWED_USERS") or None
     try:
         allowed = line_input(
-            f"  → Allowed users{' [' + allow_default + ']' if allow_default else ''}: "
+            "  → Allowed users [Enter to keep existing list]: " if allow_default else "  → Allowed users: "
         ).strip() or (allow_default or "")
     except (EOFError, KeyboardInterrupt):
         allowed = ""
     if allowed:
         allowed = ",".join(re.sub(r"[\s\-+]", "", part) for part in allowed.split(",") if part.strip())
         save_env_value("WHATSAPP_CLOUD_ALLOWED_USERS", allowed)
-        print(f"  ✓ Saved: {allowed}")
+        print("  ✓ Saved recipient allowlist")
     else:
         _lines("  ⚠ No allowlist — every inbound message will be denied.",
                "    Re-run this wizard or set WHATSAPP_CLOUD_ALLOWED_USERS manually.")
@@ -318,8 +321,8 @@ def run_whatsapp_cloud_setup() -> int:
     if any(_credential_step(step) for step in _CREDENTIAL_STEPS):
         return 1
 
-    effective_waba = _step_optional_ids()["WHATSAPP_CLOUD_WABA_ID"]
-    verify_token = _step_verify_token()
+    _step_optional_ids()
+    source = _step_verify_token()
     _step_allowlist()
 
     _header("SETUP COMPLETE — Next steps")
@@ -338,18 +341,13 @@ def run_whatsapp_cloud_setup() -> int:
         "       Note the printed https://<random>.trycloudflare.com URL.", "",
         "    3. Start the gateway in another terminal:",
         "         hgnull gateway", "",
-        "    4. Verify your local config is reachable. From a third",
-        "       terminal, with the tunnel URL substituted:", "",
-        "         curl 'https://YOUR-TUNNEL.trycloudflare.com/whatsapp/webhook?\\",
-        f"               hub.mode=subscribe&hub.verify_token={verify_token}&\\",
-        "               hub.challenge=hello'", "",
-        "       Expected: HTTP 200 with body 'hello'.",
-        "       Also try: curl https://YOUR-TUNNEL.trycloudflare.com/health",
-        "       (should return JSON with verify_token_configured: true).", "",
+        "    4. Check that the tunnel is reachable from another terminal:",
+        "         curl https://YOUR-TUNNEL.trycloudflare.com/health",
+        "       Expect JSON with verify_token_configured: true.", "",
         "    5. Configure Meta to point at your tunnel:",
         "         App Dashboard → WhatsApp → Configuration → Edit webhook",
         "         Callback URL: <tunnel-url>/whatsapp/webhook",
-        f"         Verify Token: {verify_token}",
+        f"         Verify Token: WHATSAPP_CLOUD_VERIFY_TOKEN from {source}",
         "         → Click 'Verify and save'",
         "         → Then 'Manage' webhook fields → subscribe to 'messages'", "",
         "    6. Add your phone to Meta's recipient list:",
@@ -363,11 +361,8 @@ def run_whatsapp_cloud_setup() -> int:
         "  Business Manager, not via this wizard — but here's where to do",
         "  it once you're up and running:", "",
         "    • Display name + profile picture:",
-        "        https://business.facebook.com/wa/manage/phone-numbers/"
-        + (f"?waba_id={effective_waba}" if effective_waba else ""))
-    if not effective_waba:
-        print("        (select your WhatsApp Business Account on that page)")
-    _lines(
+        "        https://business.facebook.com/wa/manage/phone-numbers/",
+        "        (select your WhatsApp Business Account on that page)",
         "        Display-name changes go through a ~24-48h Meta review.", "",
         "    • About, description, website, hours, business category:",
         "        Same page → click your phone number → 'Edit profile'.", "",

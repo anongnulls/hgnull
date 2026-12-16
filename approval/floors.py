@@ -98,19 +98,26 @@ def _save_blocked_payload(command: str) -> str | None:
         return None
     try:
         from hermes_constants import get_hermes_home
+        from agent.redact import redact_sensitive_text
+        from utils.files import atomic_write_text
+
+        # A saved command must be complete for review. Do not persist it if
+        # rendering a safe copy would require changing its semantics.
+        if redact_sensitive_text(command, force=True) != command:
+            return None
         script_dir = get_hermes_home() / "cache" / "blocked-scripts"
-        script_dir.mkdir(parents=True, exist_ok=True)
+        script_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Opportunistic cleanup: blocked payloads older than 7 days.
         unlink_files_older_than(script_dir, "blocked-*.sh", 7 * 86400)
         path = script_dir / f"blocked-{int(time.time())}-{uuid.uuid4().hex[:8]}.sh"
-        path.write_text(
+        atomic_write_text(
+            path,
             "#!/usr/bin/env bash\n"
-            "# Auto-saved by Hermes: this command exceeded the inline command\n"
+            "# Saved for review: this command exceeded the inline command\n"
             "# parser limit and was blocked from direct execution. The approval\n"
             "# guard has not read it: review all of it before running it yourself.\n"
             + command + ("" if command.endswith("\n") else "\n"),
-            # UTF-8 with replacement so a non-UTF-8 command cannot fail the save on a non-UTF-8 locale.
-            encoding="utf-8", errors="replace",
+            mode=0o600,
         )
         return str(path)
     except Exception:

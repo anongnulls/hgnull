@@ -583,19 +583,15 @@ async def recover_bot_mailbox(authority):
 
     An elevated install/update can leave ``runtime/bot_live_delivery`` owned by Administrators with
     no entry for the user (#139485, #138872): the gateway cannot even open its ``.lock``. Bot Chat
-    deliveries pause (``_locked`` already logged the dir, its owner and the remedy); every other
+    deliveries pause (``_locked`` already logged repair guidance); every other
     client keeps working instead of the whole gateway refusing to start. Any other failure still
     aborts startup."""
     from gateway.session_bot import recover_bot_deliveries
     from bots.live_delivery import MailboxUnusable
     try:
         await recover_bot_deliveries(authority)
-    except MailboxUnusable as exc:
-        from gateway.session_persistence import authority_persistence
-        from persistence_assembly import store_location
-        store = authority_persistence(authority)
-        logger.warning('Bot Chat recovery skipped for %s: %s',
-                       store_location(store.scope) if store is not None else authority.profile_id, exc)
+    except MailboxUnusable:
+        logger.warning('Bot Chat recovery skipped because the mailbox is inaccessible.')
 
 
 async def _recover_profile_bot_mailbox(runner, authority):

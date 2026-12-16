@@ -3,6 +3,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from tests.fixture_security import mentions_host
+
 from browser import session as browser_session, session_cdp as browser_session_cdp, session_cloud as browser_session_cloud, session_lifecycle as browser_session_lifecycle
 from browser.session_cdp import resolve_cdp_override
 
@@ -42,11 +44,8 @@ class TestResolveCdpOverride:
 
         assert resolved == resolved_ws
         mock_info.assert_called_once()
-        _, logged_raw, logged_ws = mock_info.call_args.args
-        assert "super-secret-token-123456" not in logged_raw
-        assert "super-secret-token-123456" not in logged_ws
-        assert "access_token=***" in logged_raw
-        assert "token=***" in logged_ws
+        assert not mentions_host(repr(mock_info.call_args), "cdp.example")
+        assert "super-secret-token-123456" not in repr(mock_info.call_args)
 
     def test_redacts_secret_query_params_in_failure_log(self):
         raw = "https://cdp.example?access_token=super-secret-token-123456"
@@ -60,14 +59,9 @@ class TestResolveCdpOverride:
 
         assert resolved == raw
         mock_warning.assert_called_once()
-        _, logged_raw, logged_version_url, logged_error = mock_warning.call_args.args
-        assert "super-secret-token-123456" not in logged_raw
-        assert "super-secret-token-123456" not in logged_version_url
-        assert "super-secret-token-123456" not in logged_error
-        assert "access_token=***" in logged_raw
-        assert "access_token=***" in logged_version_url
-        assert "access_token=***" in logged_error
-        assert logged_version_url.startswith("https://cdp.example")
+        assert not mentions_host(repr(mock_warning.call_args), "cdp.example")
+        assert "super-secret-token-123456" not in repr(mock_warning.call_args)
+        assert "RuntimeError" in repr(mock_warning.call_args)
 
     def test_normalizes_provider_returned_http_cdp_url_when_creating_session(self, monkeypatch, _no_sessions):
         provider = Mock()

@@ -16,19 +16,21 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from hermes_cli.config_defaults import OPTIONAL_ENV_VARS
 
-# ``mask_secret`` (``sk-p...7890``, ``_mask_token``'s ``sk-pro...WXYZ``: a short head, ``...``,
-# then exactly four tail chars) and hand-truncated previews of it (``sk-...``).
-_ELLIPSIS_MASK_RE = re.compile(r"\S{0,8}(?:\.\.\.|…)(?:\S{4})?")
+# Display masks, legacy head/tail previews and public vendor labels followed by three stars.
+_ELLIPSIS_MASK_RE = re.compile(r"\S{0,8}(?:\.\.\.|…)(?:\S{4})?|\S{1,32}\.\.\.\*{3}")
 _STARS_RE = re.compile(r"\*{3,}\S{0,4}")  # ``***``, ``sk-****WXYZ`` after the prefix strip
 _BARE_MASKS = frozenset({"[redacted]", "<redacted>", "(redacted)", "redacted"})
 # ``****redacted****`` and kin: the whole value is the word fenced by filler, so a real password
 # that merely contains the word (``MyRedactedPassword123!``) is not a mask.
 _FENCED_REDACTED_RE = re.compile(r"(?i)([*#=_-])\1+\s*redacted\s*\1+")
-_ENV_REF_RE = re.compile(r"\$\{[^}]+\}")
 # The redactor keeps context around the masked part: ``Bearer ***`` (auth header), ``123456789:***``
 # (Telegram bot id in file_read mode), ``xoxb-***`` (vendor prefix). Strip it before matching.
 _AUTH_SCHEME_RE = re.compile(r"(?i)(?:bearer|basic|token|digest)\s+")
-_KEPT_PREFIX_RE = re.compile(r"\d+:|[A-Za-z][A-Za-z0-9]{0,7}[-_]")
+_KEPT_PREFIX_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,7}[-_]")
+
+
+def _is_env_ref(value: str) -> bool:
+    return len(value) > 3 and value.startswith("${") and value.endswith("}") and "}" not in value[:-1]
 
 
 def _is_marker_word(candidate: str) -> bool:
@@ -52,7 +54,7 @@ def _mask_candidate(value: Any) -> str:
     scheme = _AUTH_SCHEME_RE.match(candidate)
     if scheme:
         candidate = candidate[scheme.end():]
-    return "" if _ENV_REF_RE.fullmatch(candidate) else candidate
+    return "" if _is_env_ref(candidate) else candidate
 
 
 def is_redacted_credential_value(value: Any, *, shapes: bool = True) -> bool:
@@ -71,6 +73,9 @@ def is_redacted_credential_value(value: Any, *, shapes: bool = True) -> bool:
 def _is_masked_token(candidate: str, shapes: bool) -> bool:
     if _is_bare_mask(candidate, shapes=shapes):
         return True
+    bot_id, sep, body = candidate.partition(":")
+    if sep and bot_id.isdecimal():
+        return _is_bare_mask(body, shapes=shapes)
     prefix = _KEPT_PREFIX_RE.match(candidate)
     return bool(prefix) and _is_bare_mask(candidate[prefix.end():], shapes=shapes)
 
@@ -88,7 +93,7 @@ def _is_password_name(key: str) -> bool:
 
 def _masks_of(stored: Any) -> set[str]:
     """Every display value hgnull's redactor/maskers produce for the secret ``stored``."""
-    if not isinstance(stored, str) or not stored or _ENV_REF_RE.fullmatch(stored.strip()):
+    if not isinstance(stored, str) or not stored or _is_env_ref(stored.strip()):
         return set()
     from agent.redact import _mask_token, _mask_token_nonreusable, mask_secret
 
@@ -116,10 +121,9 @@ def _is_mask_write_back(key: str, value: Any, stored: Iterable[Any]) -> bool:
 
 
 def _is_credential_env_name(key: str) -> bool:
-    from hermes_cli.config import OPTIONAL_ENV_VARS, _is_secret_config_key
+    from hermes_cli.config import _is_secret_config_key
 
-    meta = OPTIONAL_ENV_VARS.get(key.upper())
-    return _is_secret_config_key(key) or (isinstance(meta, dict) and meta.get("password") is True)
+    return _is_secret_config_key(key)
 
 
 def _stored_env_values(key: str) -> tuple[Any, ...]:
@@ -263,16 +267,9 @@ def _check_non_ascii_credential(key: str, value: str) -> str:
     if value.isascii():
         return value
 
-    bad_chars = [f"  position {i}: {ch!r} (U+{ord(ch):04X})" for i, ch in enumerate(value) if ord(ch) > 127]
-    sanitized = value.encode("ascii", errors="ignore").decode("ascii")
-
     print(
-        f"\n  Warning: {key} contains non-ASCII characters that will break API requests.\n"
-        f"  This usually happens when copy-pasting from a PDF, rich-text editor,\n"
-        f"  or web page that substitutes lookalike Unicode glyphs for ASCII letters.\n\n"
-        + "\n".join(f"  {line}" for line in bad_chars[:5])
-        + ("\n  ... and more" if len(bad_chars) > 5 else "")
-        + "\n\n  The non-ASCII characters have been stripped automatically.\n"
+        "\n  Warning: The credential contains non-ASCII characters that will break API requests.\n"
+        "  The non-ASCII characters have been stripped automatically.\n"
         "  If authentication fails, re-copy the key from the provider's dashboard.\n",
         file=sys.stderr)
-    return sanitized
+    return value.encode("ascii", errors="ignore").decode("ascii")

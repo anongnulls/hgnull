@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional
 
+from hermes_cli.output_privacy import display_payload
 from hermes_cli.plugin_catalog import (
     CATALOG_TIERS, PluginCatalogEntry, RemovedEntry, cached_removed_entries, entry_capability_summary, entry_from_mapping,
     filter_entries,
@@ -933,7 +934,7 @@ def cmd_validate(path: str, as_json: bool = False, install_deps: bool = False,
             print(f"dependency preparation failed: {exc}", file=sys.stderr)
     report = validate_plugin_dir(Path(path), probe, entry)
     if as_json:
-        print(json.dumps(report.to_dict(), indent=2))
+        print(json.dumps(display_payload(report.to_dict()), indent=2))
         sys.exit(report.exit_code)
     from rich.markup import escape
     console = _console()

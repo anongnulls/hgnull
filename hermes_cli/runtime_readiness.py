@@ -7,6 +7,7 @@ failure (naming the configured pin, never the fallback chain's tail), ``free_tie
 
 import logging
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,7 +26,7 @@ def missing_credentials_suffix(provider) -> str:
     except Exception:  # health: allow BLE001 -- plugin hook boundary; logged with traceback once below
         if name not in _HINT_FAILURES_LOGGED:
             _HINT_FAILURES_LOGGED.add(name)
-            logger.warning("%s missing_credentials_hint failed; showing the error without it", name, exc_info=True)
+            logger.warning("Provider missing_credentials_hint failed; showing the error without it")
         return ""
     return f" {hint.strip()}" if isinstance(hint, str) and hint.strip() else ""
 

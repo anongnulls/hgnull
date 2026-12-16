@@ -252,7 +252,9 @@ class LlamaServerSupervisor:
             # The crash-restart loop calls _spawn repeatedly; each restart would leak one fd.
             _quiet(self._log_handle.close)
         self._log_handle = open(self.log_path, "a", encoding="utf-8", errors="replace")
-        self._log_handle.write(f"\n# spawn: {_mask_argv_secrets(cmd)}\n")
+        # Extra arguments may include private URLs and credentials. Log only the auth mode.
+        auth_mode = ["--api-key-file"] if "--api-key-file" in key_args else ["--api-key", "***"]
+        self._log_handle.write(f"\n# spawn: llama-server ({auth_mode})\n")
         self._log_handle.flush()
         # list-args, never a shell: spaced paths (user homes) must survive. owned: the router
         # tree dies with this process on every OS, however this process dies (#126631).

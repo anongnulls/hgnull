@@ -84,6 +84,7 @@ class TestConnectionGateScope:
         monkeypatch.delenv("A2A_PORT", raising=False)
         assert a2a.is_connected(SimpleNamespace(extra={})) is False
         assert a2a.is_connected(SimpleNamespace(extra={"enabled": True})) is True
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PORT", "9902")
         assert a2a.is_connected(SimpleNamespace(extra={})) is True
 
@@ -102,11 +103,13 @@ class TestBindSafety:
     def test_host_ignored_without_token(self, monkeypatch):
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
         monkeypatch.delenv("A2A_PEER_TOKENS", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_HOST", "0.0.0.0")
         # No token => refuse to widen, stay on loopback.
         assert security.A2ASecurityContext.capture().resolve_bind_host() == "127.0.0.1"
 
     def test_host_widens_with_shared_token(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "secret-token-123")
         monkeypatch.setenv("A2A_HOST", "0.0.0.0")
         assert security.localhost_only() is False
@@ -114,6 +117,7 @@ class TestBindSafety:
 
     def test_host_widens_with_peer_tokens(self, monkeypatch):
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PEER_TOKENS", "alice:tok1")
         monkeypatch.setenv("A2A_HOST", "0.0.0.0")
         assert security.localhost_only() is False
@@ -122,6 +126,7 @@ class TestBindSafety:
     def test_loopback_host_allowed_without_token(self, monkeypatch):
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
         monkeypatch.delenv("A2A_PEER_TOKENS", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_HOST", "localhost")
         assert security.A2ASecurityContext.capture().resolve_bind_host() == "localhost"
 
@@ -132,9 +137,10 @@ class TestBindSafety:
         written in IPv4 still admits it."""
         try:
             with socket.socket(socket.AF_INET6) as probe:
-                probe.bind(("::", 0))
+                probe.bind(("::1", 0))
         except OSError:
-            pytest.skip("host cannot bind IPv6 '::'")
+            pytest.skip("host cannot bind IPv6 loopback")
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "topsecret")
         monkeypatch.setenv("A2A_TRUSTED_PEERS", "ip:127.0.0.1")
         monkeypatch.setenv("A2A_HOST", "::")
@@ -168,11 +174,13 @@ class TestPeerIdentity:
 
     def test_peer_token_maps_to_name(self, monkeypatch):
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PEER_TOKENS", "alice:tok-a, bob:tok-b")
         assert security.A2ASecurityContext.capture().authenticate("Bearer tok-a", "1.2.3.4") == "alice"
         assert security.A2ASecurityContext.capture().authenticate("Bearer tok-b", "1.2.3.4") == "bob"
 
     def test_wrong_or_missing_token_rejected(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PEER_TOKENS", "alice:tok-a")
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
         assert security.A2ASecurityContext.capture().authenticate("Bearer nope", "1.2.3.4") is None
@@ -180,12 +188,14 @@ class TestPeerIdentity:
         assert security.A2ASecurityContext.capture().authenticate("Basic tok-a", "1.2.3.4") is None
 
     def test_shared_token_identity_is_ip(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "shared-tok")
         monkeypatch.delenv("A2A_PEER_TOKENS", raising=False)
         assert security.A2ASecurityContext.capture().authenticate("Bearer shared-tok", "9.8.7.6") == "ip:9.8.7.6"
         assert security.A2ASecurityContext.capture().authenticate("Bearer wrong", "9.8.7.6") is None
 
     def test_peer_tokens_beat_shared(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "shared-tok")
         monkeypatch.setenv("A2A_PEER_TOKENS", "carol:tok-c")
         assert security.A2ASecurityContext.capture().authenticate("Bearer tok-c", "1.1.1.1") == "carol"
@@ -199,11 +209,13 @@ class TestTrustedPeers:
         monkeypatch.delenv("A2A_ALLOW_ALL_USERS", raising=False)
         assert security.A2ASecurityContext.capture().is_trusted_peer("ip:127.0.0.1") is True
         # No token => identity is always ip:<addr>, so a configured allow-list must not 403 local callers.
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_TRUSTED_PEERS", "alice")
         assert security.A2ASecurityContext.capture().is_trusted_peer("ip:127.0.0.1") is True
 
     def test_loopback_bind_no_allowlist_trusts_authenticated(self, monkeypatch):
         """Loopback + bearer token + no allow-list preserves backward compat."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "secret")
         monkeypatch.setenv("A2A_HOST", "127.0.0.1")
         monkeypatch.delenv("A2A_ALLOW_ALL_USERS", raising=False)
@@ -211,6 +223,7 @@ class TestTrustedPeers:
         assert security.A2ASecurityContext.capture().is_trusted_peer("alice") is True
 
     def test_allowlist_restricts(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "secret")
         monkeypatch.delenv("A2A_ALLOW_ALL_USERS", raising=False)
         monkeypatch.setenv("A2A_TRUSTED_PEERS", "alice,bob")
@@ -219,6 +232,7 @@ class TestTrustedPeers:
         assert security.A2ASecurityContext.capture().is_trusted_peer("mallory") is False
 
     def test_allow_all_users_overrides(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "secret")
         monkeypatch.setenv("A2A_ALLOW_ALL_USERS", "true")
         monkeypatch.setenv("A2A_TRUSTED_PEERS", "alice")
@@ -226,6 +240,7 @@ class TestTrustedPeers:
 
     def test_non_loopback_bind_empty_allowlist_fails_closed(self, monkeypatch):
         """#126756: network-exposed bind + bearer token + no allow-list must fail closed."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "secret")
         monkeypatch.setenv("A2A_HOST", "0.0.0.0")
         monkeypatch.delenv("A2A_TRUSTED_PEERS", raising=False)
@@ -981,6 +996,7 @@ def test_ipv6_loopback_bind_serves_and_advertises_a_bracketed_url(monkeypatch, s
             probe.bind(("::1", 0))
     except OSError:
         pytest.skip("host cannot bind IPv6 '::1'")
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_HOST", spelling)
     adapter, _ = _make_live_adapter(monkeypatch)
     base = f"http://[::1]:{adapter.port}"
@@ -1228,6 +1244,7 @@ class TestInboundRoundTrip:
 
     def test_connect_accepts_gateway_reconnect_kwarg(self, monkeypatch):
         """Gateway reconnection passes is_reconnect=... to every adapter connect()."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "topsecret")
         monkeypatch.setenv("A2A_HOST", "127.0.0.1")
         adapter, _base = _make_live_adapter(monkeypatch)
@@ -1239,6 +1256,7 @@ class TestInboundRoundTrip:
         asyncio.run(run())
 
     def test_auth_required_when_token_set(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "topsecret")
         monkeypatch.setenv("A2A_HOST", "127.0.0.1")
         adapter, base = _make_live_adapter(monkeypatch)
@@ -1274,6 +1292,7 @@ class TestInboundRoundTrip:
     def test_peer_token_identity_used_for_framing(self, monkeypatch):
         """The authenticated peer-token name (not anything in the body) is the
         identity the agent sees in the privacy frame."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PEER_TOKENS", "alice:tok-alice")
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
         monkeypatch.setenv("A2A_HOST", "127.0.0.1")
@@ -1310,6 +1329,7 @@ class TestInboundRoundTrip:
             set_secret_scope,
         )
 
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PEER_TOKENS", "default:default-token")
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
         monkeypatch.setenv("A2A_HOST", "127.0.0.1")
@@ -1393,6 +1413,7 @@ def test_no_token_listener_serves_its_public_url_host(monkeypatch):
     """A local reverse proxy forwarding the ``A2A_PUBLIC_URL`` host is served; other names stay refused."""
     monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
     monkeypatch.delenv("A2A_PEER_TOKENS", raising=False)
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_PUBLIC_URL", "https://agent.example.test/")
     adapter, base = _make_live_adapter(monkeypatch)
 
@@ -1424,6 +1445,7 @@ class TestPushNotificationEndToEnd:
         a signed v1.0 StreamResponse POSTed to the callback on completion."""
         monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
         monkeypatch.delenv("A2A_PEER_TOKENS", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PUSH_SECRET", "push-secret-1")
 
         received = {}
@@ -1826,6 +1848,7 @@ class TestV1SpecRegressionFixes:
         asyncio.run(run())
 
     def test_remote_health_does_not_leak_served_agents_without_auth(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "secret")
         monkeypatch.delenv("A2A_PEER_TOKENS", raising=False)
         adapter, base = _make_live_adapter(monkeypatch)
@@ -1969,8 +1992,8 @@ class TestMultiplexConstructionScope:
     def test_default_profile_unscoped_keeps_env_precedence(
         self, monkeypatch, default_profile_env
     ):
-        """Multiplex ON but no scope (the DEFAULT profile constructs
-        unscoped): env is its own bridge output and still wins."""
+        """The unscoped default profile can opt in to its bridged environment."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         from agent.secret_scope import set_multiplex_active
         from plugins.platforms.a2a.adapter import A2AAdapter
         from gateway.config import PlatformConfig

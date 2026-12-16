@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # loads of a broken config.yaml don't spam stderr. A changed file (new mtime) warns again.
 _CONFIG_PARSE_WARNED: set = set()
 
-# path -> (mtime_ns, size, error message) of active parse failures. Written by
+# path -> (mtime_ns, size, error class) of active parse failures. Written by
 # _warn_config_parse_failure() (the single funnel for every load-path parse failure) and
 # probed by get_active_config_parse_failure() so provider auto-resolution can refuse to
 # adopt a paid provider from env keys while the user's REAL config is unreadable.
@@ -51,22 +51,20 @@ def _yaml_error_location(exc: Exception) -> str:
 
 
 def _yaml_error_details(exc: Exception) -> str:
-    """Single-line ``Details:`` text: the PyYAML problem, or the exception's first line."""
-    problem = getattr(exc, "problem", None)
-    text = f"{problem}" if problem else str(exc).strip()
-    return " ".join(text.split())
+    """Parser messages can contain fragments of a credential-bearing source line."""
+    return type(exc).__name__
 
 
 def format_config_parse_failure(config_path: Path, exc: Exception, *, fallback: str = "defaults") -> str:
     """User copy for an unparseable config.yaml: what happened, what hgnull is doing, how to fix.
-    Only the problem line/column is printed; the raw PyYAML text goes to a ``Details:`` line."""
+    Only the problem line is printed; the parser error class goes to a ``Details:`` line."""
     where = _yaml_error_location(exc)
     at = f" at {where}" if where else ""
     fallback_msg = _PARSE_FAILURE_FALLBACK_MSG.get(fallback, _PARSE_FAILURE_DEFAULTS_MSG)
     if isinstance(exc, OSError):  # the file is intact; EMFILE/EIO/sharing violation, not a YAML problem
-        return f"Your settings file ({config_path}) could not be read. {fallback_msg} {_read_error_fix(exc)}"
+        return f"Your settings file (config.yaml) could not be read. {fallback_msg} {_read_error_fix(exc)}"
     repair = _PARSE_FAILURE_REPAIR_MSG.format(where=where or "the problem")
-    return f"Your settings file ({config_path}) has a formatting error{at}. {fallback_msg} {repair}"
+    return f"Your settings file (config.yaml) has a formatting error{at}. {fallback_msg} {repair}"
 
 
 def _warn_config_parse_failure(
@@ -82,7 +80,7 @@ def _warn_config_parse_failure(
         from hermes_cli.config_backend import config_version
         sig = config_version(config_path)
         key = (str(config_path), *sig)
-        _CONFIG_PARSE_FAILURES[str(config_path)] = (*_failure_version(config_path), str(exc))
+        _CONFIG_PARSE_FAILURES[str(config_path)] = (*_failure_version(config_path), _yaml_error_details(exc))
     except OSError:
         key = (str(config_path), 0, 0, 0, 0)
     if key in _CONFIG_PARSE_WARNED:
@@ -93,7 +91,7 @@ def _warn_config_parse_failure(
     backup_path = None if isinstance(exc, OSError) else backup_config(config_path, "corrupt")
     msg = format_config_parse_failure(config_path, exc, fallback=fallback)
     if backup_path is not None:
-        msg += f" A copy of the broken file was saved to {backup_path}."
+        msg += " A copy of the broken file was saved to backups/config/."
     logger.warning("%s Details: %s", msg, _yaml_error_details(exc))
     try:
         sys.stderr.write(f"⚠️  hgnull config: {msg}\n    Details: {_yaml_error_details(exc)}\n")
@@ -131,7 +129,7 @@ def _failure_version(path: Path) -> tuple:
 
 
 def get_active_config_parse_failure() -> Optional[str]:
-    """Return the recorded parse error while the ACTIVE config.yaml is still byte-identical
+    """Return the recorded parse error class while the ACTIVE config.yaml is still byte-identical
     (``file_cache_version`` with its content digest) to the file that failed to parse; else None."""
     from hermes_cli.config import get_config_path
     try:

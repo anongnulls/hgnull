@@ -338,11 +338,16 @@ def _usable_declared_secret(provider_id: str, value: Any, source: str) -> Option
         return None
     prefixes = KNOWN_PROVIDER_KEY_PREFIXES.get(provider_id)
     if prefixes and not _matches_key_prefix(provider_id, val):
+        # Both the provider id and the name of a custom key variable can be
+        # user supplied. Only echo built-in source names from the allowlist.
+        origin = {
+            "OPENROUTER_API_KEY": "OPENROUTER_API_KEY",
+            "OPENAI_API_KEY": "OPENAI_API_KEY",
+        }.get(source, "the credential pool entry" if source.startswith("credential_pool:") else "the configured key")
         logger.warning(
-            "Ignoring %s for provider %r: value does not match the expected key "
-            "prefix (%s). Falling back to the next credential source. Fix or "
-            "remove the malformed key to silence this warning.",
-            source, provider_id, " or ".join(prefixes))
+            "Ignoring %s: value does not match the expected key prefix. "
+            "Falling back to the next credential source. Fix or remove the malformed key.",
+            origin)
         return None
     return val
 
@@ -1338,7 +1343,7 @@ def is_provider_explicitly_configured(provider_id: str) -> bool:
         except Exception as exc:
             if not best_effort:
                 raise
-            logger.debug("explicit-config check %s failed for %s: %s", check.__name__, provider_id, exc)
+            logger.debug("Explicit provider configuration check %s failed: %s", check.__name__, type(exc).__name__)
     return False
 
 
@@ -1584,11 +1589,8 @@ def _env_key_auto_detected(
                         # An exported API key now wins over a logged-in OAuth provider (the #29285 fix).
                         # Surface that so a user who deliberately uses OAuth but has a stale key in
                         # ~/.hermes/.env isn't silently switched without knowing why.
-                        "Provider resolved to %r via %s, preempting your "
-                        "logged-in OAuth provider %r. If you meant to use the "
-                        "OAuth login, unset %s or set `model.provider` "
-                        "explicitly.",
-                        pid, env_var, oauth_active, env_var)
+                        "An exported API key is overriding your logged-in OAuth provider. "
+                        "To use OAuth, unset the API key or set `model.provider` explicitly.")
                 return pid
     return None
 
@@ -1652,10 +1654,9 @@ def resolve_provider(
     if _oauth_active:
         if isinstance(_model_cfg, dict) and _model_cfg and not _model_cfg.get("provider"):
             logger.warning(
-                "Provider resolved to logged-in OAuth provider %r because "
+                "Using the logged-in OAuth provider because "
                 "config.yaml `model` has no `provider` key. If you meant a "
-                "different provider, set `model.provider` explicitly.",
-                _oauth_active)
+                "different provider, set `model.provider` explicitly.")
         return _oauth_active
 
     # Nous free tier, when this guest claimed the welcome trial and this is the desktop's local
@@ -2179,8 +2180,8 @@ def _get_azure_foundry_auth_status() -> dict[str, Any]:
     return info
 
 
-def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
-    """Resolve API key and base URL for an API-key provider."""
+def resolve_api_key_provider_credentials(provider_id: str, *, selected_base_url: str = "") -> dict[str, Any]:
+    """Resolve credentials, passing a caller-selected Z.AI route through the provider hook."""
     pconfig = _registry_lookup(provider_id)
     if not pconfig:
         return resolve_declared_api_key_provider(provider_id)
@@ -2189,6 +2190,14 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
             f"Provider '{provider_id}' is not an API-key provider.",
             provider=provider_id, code="invalid_provider")
 
+    route_url = None
+    if provider_id == "zai":
+        # The selected model or session endpoint takes precedence over GLM_BASE_URL.
+        # Validate that same route before reading a saved credential or probing.
+        from hermes_cli.auth_zai_kimi import validate_zai_endpoint
+        route_url = selected_base_url.strip() or provider_env_base_url(pconfig)
+        if route_url:
+            validate_zai_endpoint(route_url)
     api_key, key_source = _resolve_api_key_provider_secret(provider_id, pconfig)
     # No-auth LM Studio: a placeholder so runtime / auxiliary_client see the local server as
     # configured. doctor still reports unconfigured because the status path uses the raw secret.
@@ -2196,8 +2205,9 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
         api_key = LMSTUDIO_NOAUTH_PLACEHOLDER
         key_source = key_source or "default"
 
-    env_url = provider_env_base_url(pconfig)
-    base_url = resolve_provider_base_url(provider_id, api_key, pconfig.inference_base_url, env_url)
+    if route_url is None:
+        route_url = provider_env_base_url(pconfig)
+    base_url = resolve_provider_base_url(provider_id, api_key, pconfig.inference_base_url, route_url)
     # An API-key provider must never hand back an empty base URL (a set-but-empty
     # <PROVIDER>_BASE_URL env override otherwise wedges chat inference).
     if not _nonempty_str(base_url):
@@ -2352,6 +2362,8 @@ def get_minimax_oauth_auth_status() -> dict[str, Any]:
 
 def logout_command(args) -> None:
     """Clear auth state for a provider."""
+    from hermes_cli.config import get_env_value_prefer_dotenv
+
     provider_id = getattr(args, "provider", None)
     if provider_id and not is_known_auth_provider(provider_id):
         print(f"Unknown provider: {provider_id}")

@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, TYPE_CHECKING, TypeVar
 
-from hermes_constants import get_hermes_home
+
 
 
 def _unavailable_probe_atomic_write(_path: str | Path, _size: int = 0) -> None:
@@ -155,12 +155,11 @@ class CredentialPoolSelectionMixin:
             try:
                 probe_atomic_write(target, 4096)  # room for the rotated pair, too
             except OSError as exc:
-                login = f"hgnull -p {get_hermes_home().name} auth add {self.provider}"
-                hint = f", or give this profile its own login with '{login}'" if root else ""
                 logger.warning(
-                    "%s: not refreshing OAuth credential %s: its refresh token is single-use and the rotated one could "
-                    "not be saved to %s (%s). Make %s writable%s.",
-                    self.provider, entry.label or entry.id[:8], target, exc, target.parent, hint)
+                    "Not refreshing an OAuth credential because its single-use replacement cannot be "
+                    "saved (%s). Make the credential directory writable%s.",
+                    type(exc).__name__, " or give this profile its own login" if root else "",
+                )
                 return False
         return True
 
@@ -219,8 +218,10 @@ class CredentialPoolSelectionMixin:
                                  preserve_disk_order=True)
             self._sync_device_code_entry_to_auth_store(saved, spent=entry.refresh_token)
         except OSError as exc:  # disk full, a lock timeout: the caller keeps the pair and saves it again
-            logger.warning("%s pool: saving a rotated pair before retaking the pool lock failed: %s",
-                           self.provider, exc)
+            logger.warning(
+                "Saving a rotated pair before retaking the credential pool lock failed (%s)",
+                type(exc).__name__,
+            )
 
     def _regain_pool_lock(self, state: threading.local) -> None:
         """Retake the pool lock released for a POST: drop the store locks, wait for it holding nothing, retake them."""
@@ -300,7 +301,7 @@ class CredentialPoolSelectionMixin:
                         live, access_token=rotated.access_token, refresh_token=rotated.refresh_token,
                         last_refresh=rotated.last_refresh), clear_status=False)
         except (TimeoutError, OSError):  # a busy store or a failed save: the probe is optional, the request is not
-            logger.debug("%s pool: renewing a cooling row for the quota probe failed", self.provider, exc_info=True)
+            logger.debug("Renewing a cooling credential for the quota probe failed")
 
     def _adopt_store_rows(self, rows: dict[str, dict[str, Any]], *, counters: bool) -> None:
         seen = self._store_seen or {}

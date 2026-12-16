@@ -10,6 +10,7 @@ import sys
 import time
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from hermes_cli.output_privacy import display_payload, display_text
 from hermes_cli.config import (
     cfg_get,
     load_config,
@@ -159,6 +160,18 @@ def redact_mcp_header_display(name: str, value: object) -> str:
     return "***"
 
 
+def _mcp_http_status(exc: BaseException) -> int | None:
+    """Only copy numeric status metadata from recognized OAuth endpoint errors."""
+    candidate = getattr(exc, "status_code", None)
+    if type(candidate) is not int or not 100 <= candidate <= 599:
+        return None
+    from tools.mcp.auth.flows import OAuthHTTPError
+    from tools.mcp.errors import _optional_types
+
+    status_errors = (OAuthHTTPError, *_optional_types("mcp.client.auth.oauth2", "OAuthTokenError"))
+    return candidate if isinstance(exc, status_errors) else None
+
+
 def _redact_probe_exception(exc: BaseException) -> Exception:
     """Return a raise-able exception whose ``str()`` is safe to print."""
     root = _unwrap_exception_group(exc)
@@ -168,6 +181,10 @@ def _redact_probe_exception(exc: BaseException) -> Exception:
     try:
         rebuilt = type(root)(safe)
         if str(rebuilt) == safe and isinstance(rebuilt, Exception):
+            # Rebuilding an SDK error drops all non-message attributes. Preserve
+            # only the bounded status, never the request/response or provider text.
+            if (status := _mcp_http_status(root)) is not None:
+                rebuilt.status_code = status
             return rebuilt
     except Exception:
         pass
@@ -179,10 +196,10 @@ _MCP_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
-def _info(text: str): print(color(f"  {text}", Colors.DIM))
-def _success(text: str): print(color(f"  ✓ {text}", Colors.GREEN))
-def _warning(text: str): print(color(f"  ⚠ {text}", Colors.YELLOW))
-def _error(text: str): print(color(f"  ✗ {text}", Colors.RED))
+def _info(text: str): print(display_text(color(f"  {text}", Colors.DIM)))
+def _success(text: str): print(display_text(color(f"  ✓ {text}", Colors.GREEN)))
+def _warning(text: str): print(display_text(color(f"  ⚠ {text}", Colors.YELLOW)))
+def _error(text: str): print(display_text(color(f"  ✗ {text}", Colors.RED)))
 
 
 def _confirm(question: str, default: bool = True) -> bool:
@@ -249,12 +266,11 @@ def _save_mcp_server(name: str, server_config: dict) -> bool:
 
 
 def _validate_or_warn(name: str, server_config: dict) -> bool:
-    """Print every suspicious-config issue as a warning; True when the entry is clean."""
+    """Never echo a rejected command or server name in the warning."""
     issues = validate_mcp_server_entry(name, server_config)
-    for issue in issues:
-        _warning(issue)
     if issues:
-        _warning(f"Server '{name}' was NOT saved due to suspicious configuration.")
+        _warning("Server was NOT saved due to suspicious configuration. "
+                 "Review the command, arguments and environment before retrying.")
     return not issues
 
 
@@ -823,8 +839,8 @@ def _oauth_tokens_present(name: str) -> bool:
     try:
         from tools.mcp.auth import HermesTokenStorage
         return HermesTokenStorage(name).has_cached_tokens()
-    except Exception as exc:  # pragma: no cover — defensive
-        logger.debug("Could not check OAuth tokens for '%s': %s", name, exc)
+    except Exception:  # pragma: no cover — defensive
+        logger.debug("Could not check cached OAuth tokens")
         return True
 
 
@@ -839,8 +855,8 @@ def _oauth_tokens_saved(name: str) -> bool:
     try:
         from tools.mcp.auth import HermesTokenStorage
         return HermesTokenStorage(name).has_cached_tokens()
-    except (ImportError, OSError) as exc:
-        logger.debug("Could not check OAuth tokens for '%s': %s", name, exc)
+    except (ImportError, OSError):
+        logger.debug("Could not check saved OAuth tokens")
         return False
 
 
@@ -1144,7 +1160,7 @@ def cmd_mcp_list(args=None):
             escaped = str(name).replace(".", "\\.")
             status += color(f" (legacy `disabled` key; `hgnull config set mcp_servers.{escaped}.enabled true` "
                             "clears it)", Colors.DIM)
-        print(f"  {name:<16} {transport:<30} {tools_str:<12} {status}")
+        print(display_text(f"  {name:<16} {transport:<30} {tools_str:<12} {status}"))
     print()
 
 
@@ -1246,6 +1262,41 @@ def _app_published_token(name: str) -> bool:
     return liveness_for(name).kind == "server_json"
 
 
+def _report_mcp_failure(exc: Exception) -> None:
+    """Select public guidance without passing the server name, URL or provider text to the console."""
+    status = None
+    registration_failed = False
+    recovery = None
+    try:
+        from tools.mcp.auth import humanize_oauth_registration_error
+        from tools.mcp.auth.flows import CIMDCallbackTimeout
+        from tools.mcp.errors import _iter_exception_nodes
+
+        nodes = _iter_exception_nodes(exc)
+        if any(isinstance(node, CIMDCallbackTimeout) for node in nodes):
+            recovery = CIMDCallbackTimeout.recovery
+        for node in nodes:
+            status = _mcp_http_status(node)
+            if status is not None:
+                break
+        # The formatter normally interpolates a private server name. Only its
+        # classification is needed here, so give it a fixed display label.
+        registration_failed = humanize_oauth_registration_error("server", exc) is not None
+    except Exception:
+        pass
+
+    code = f" (HTTP {status})" if status is not None else ""
+    if recovery:
+        _error(f"Authentication failed. {recovery}")
+    elif status == 429:
+        _error("Authentication failed (HTTP 429). The server is rate limiting requests. Wait before retrying.")
+    elif registration_failed:
+        _error(f"Authentication failed during client registration{code}. Configure an approved OAuth "
+               "client under oauth.client_id and oauth.client_secret in config.yaml.")
+    else:
+        _error(f"Authentication failed{code}. Check the server URL, OAuth settings and network connection.")
+
+
 def _reauth_oauth_server(
     name: str,
     server_config: dict,
@@ -1264,21 +1315,21 @@ def _reauth_oauth_server(
         return False
     url = server_config.get("url")
     if not url:
-        _error(f"Server '{name}' has no URL — not an OAuth-capable server")
+        _error("Server has no URL — not an OAuth-capable server")
         return False
     adopt_oauth = False
     if server_config.get("auth") != "oauth":
         if server_config.get("headers") or server_config.get("auth"):
-            _error(f"Server '{name}' is not configured for OAuth (auth={server_config.get('auth')})")
+            _error("Server is configured with a different authentication method.")
             _info("Use `hgnull mcp remove` + `hgnull mcp add` to reconfigure auth.")
             return False
         if _app_published_token(name):
-            _error(f"Server '{name}' gets its access token from its app at connect time — not an OAuth server")
+            _error("Server gets its access token from its app at connect time.")
             _info("Restart the app (or reconnect it in hgnull) to refresh that token.")
             return False
         adopt_oauth = True
         server_config = {**server_config, "auth": "oauth"}
-        _info(f"Server '{name}' has no auth configured — setting up OAuth for it.")
+        _info("Server has no auth configured — setting up OAuth for it.")
 
     oauth_cfg = server_config.get("oauth") or {}
     selected_flow = flow or oauth_cfg.get("flow", "browser")
@@ -1295,11 +1346,11 @@ def _reauth_oauth_server(
             from tools.mcp.auth import HermesTokenStorage
             get_manager().evict(name)
             HermesTokenStorage(name).remove(keep_metadata=True)
-    except Exception as exc:
-        _warning(f"Could not clear existing OAuth state: {exc}")
+    except Exception:
+        _warning("Could not clear existing OAuth state.")
 
     print()
-    _info(f"Starting OAuth flow for '{name}'...")
+    _info("Starting OAuth flow...")
 
     try:
         from tools.mcp.auth import login_connect_timeout
@@ -1323,28 +1374,23 @@ def _reauth_oauth_server(
             )
             print()
             for line in (
-                "mcp_servers:", f"  {name}:", f"    url: {url}", "    auth: oauth", "    oauth:",
+                "mcp_servers:", "  <server-name>:", "    url: <server-url>", "    auth: oauth", "    oauth:",
                 '      client_id: "<your-oauth-client-id>"',
                 '      client_secret: "<your-oauth-client-secret>"',
             ):
-                print(color(f"    {line}", Colors.DIM))
+                print(display_text(color(f"    {line}", Colors.DIM)))
             print()
-            _info("Then re-run `hgnull mcp login " + name + "`.")
+            _info("Then re-run `hgnull mcp login <server-name>`.")
             return False
         if tools:
             _success(f"Authenticated — {len(tools)} tool(s) available")
         else:
             _success("Authenticated (server reported no tools)")
         if adopt_oauth and persist_config and _save_mcp_server(name, server_config):
-            _success(f"Saved auth: oauth for '{name}' in {display_hermes_home()}/config.yaml")
+            _success("Saved OAuth settings in the current profile's config.yaml.")
         return True
     except Exception as exc:
-        try:
-            from tools.mcp.auth import humanize_oauth_registration_error
-            humanized = humanize_oauth_registration_error(name, exc, server_url=url)
-        except Exception:
-            humanized = None
-        _error(f"Authentication failed: {redact_mcp_probe_text(humanized or exc)}")
+        _report_mcp_failure(exc)
         return False
 
 
@@ -1375,24 +1421,37 @@ def cmd_mcp_reauth(args):
     name = getattr(args, "name", None)
     flow = getattr(args, "flow", None)
     if getattr(args, "all", False):
-        oauth_servers = [(n, c) for n, c in servers.items() if c.get("auth") == "oauth" and c.get("url")]
-        if not oauth_servers:
+        # Retain only validated public names in the list used for display and
+        # routing. Look up each configuration when that server is contacted.
+        public_names: list[str] = []
+        for label, config in servers.items():
+            if config.get("auth") != "oauth" or not config.get("url"):
+                continue
+            if not isinstance(label, str) or not label.strip() or not label.isprintable():
+                _error("Invalid server name")
+                continue
+            public_names.append(label)
+        if not public_names:
             _info("No OAuth-based MCP servers found in config.")
             return
         print()
-        _info(f"Re-authenticating {len(oauth_servers)} OAuth server(s) one at a time...")
+        _info(f"Re-authenticating {len(public_names)} OAuth server(s) one at a time...")
         succeeded = 0
-        for n, c in oauth_servers:
+        for index, server_name in enumerate(public_names, 1):
             print()
-            print(color(f"  ── {n} ──", Colors.CYAN + Colors.BOLD))
-            if (_reauth_oauth_server(n, c, flow=flow) if flow is not None else _reauth_oauth_server(n, c)):
+            print(color(f"  ── Server {index} of {len(public_names)} ──", Colors.CYAN + Colors.BOLD))
+            options = {"flow": flow} if flow is not None else {}
+            if _reauth_oauth_server(server_name, servers[server_name], **options):
                 succeeded += 1
         print()
-        _success(f"Re-authenticated {succeeded}/{len(oauth_servers)} server(s)")
+        _success(f"Re-authenticated {succeeded}/{len(public_names)} server(s)")
         return
     if not name:
         _error("Specify a server name, or use --all to re-auth every OAuth server.")
         _info("Usage: hgnull mcp reauth <name>   |   hgnull mcp reauth --all")
+        return
+    if not isinstance(name, str) or not name.strip() or not name.isprintable():
+        _error("Invalid server name")
         return
     cfg = _lookup_server(name, servers)
     if cfg is not None:
@@ -1540,7 +1599,7 @@ def cmd_mcp_get(args):
             payload["probe"] = {"ok": False, "error": _probe_failure_reason(exc)}
             rc = 1
     if as_json:
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(display_payload(payload), indent=2))
         return rc
     print()
     print(color(f"  MCP Server: {name}", Colors.CYAN + Colors.BOLD))

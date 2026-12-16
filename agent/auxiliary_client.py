@@ -11,7 +11,6 @@ in neither chain (undocumented, shifting allow-list): main provider or explicit
 import contextlib
 import contextvars
 import functools
-import hashlib
 import inspect
 import json
 import logging
@@ -23,6 +22,8 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple, TYPE_CHECKING, Union
 from urllib.parse import urlparse, parse_qs, urlunparse
+
+from utils.safe_diagnostics import safe_detail
 
 from agent.local_prompt_progress import (
     PromptReadingClock, current_prompt_reading_hook, prompt_progress, prompt_reading_hook, with_prompt_progress)
@@ -671,14 +672,14 @@ def _fixed_temperature_for_model(
     """``OMIT_TEMPERATURE`` (drop the key; Kimi/Moonshot, OpenAI reasoning families, Gemini 3.6+, routes
     that already rejected it), a fixed ``float``, or ``None``."""
     if _is_kimi_model(model):
-        logger.debug("Omitting temperature for Kimi model %r (server-managed)", model)
+        logger.debug("Omitting temperature for Kimi (server managed)")
         return OMIT_TEMPERATURE
     from agent.gemini_model_family import gemini_sampling_deprecated
     if _is_openai_default_temperature_only(model) or gemini_sampling_deprecated(_bare_model(model)):
-        logger.debug("Omitting temperature for %r (default-only, or Gemini 3.6+ ignores sampling)", model)
+        logger.debug("Omitting temperature for a default-only or sampling-independent model")
         return OMIT_TEMPERATURE
     if (_route_key(provider, base_url), _bare_model(model)) in _TEMPERATURE_REJECTED_ROUTES:
-        logger.debug("Omitting temperature for %r (route rejected it earlier)", model)
+        logger.debug("Omitting temperature after a previous rejection on this route")
         return OMIT_TEMPERATURE
     return 0.5 if _is_arcee_trinity_thinking(model) else None
 
@@ -747,7 +748,7 @@ def _fast_model_from_catalog(provider_id: str) -> str:
             base_url = str(creds.get("base_url", "")).strip()
         except Exception:
             # Not an API-key provider, or nothing configured; anonymous fetch may still work.
-            logger.debug("No credentials for %s catalog", provider_id, exc_info=True)
+            logger.debug("No credentials for the auxiliary model catalog")
         if not api_key and is_nous:
             # Nous is OAuth (resolver raises); anonymous reads return the full catalog.
             try:
@@ -770,7 +771,7 @@ def _fast_model_from_catalog(provider_id: str) -> str:
         catalog = fetch_models_with_pricing(
             api_key=api_key or None, base_url=base_url, timeout=3.0, **_nous_kwargs) or {}
     except Exception:
-        logger.debug("Fast-model catalog lookup failed for %s", provider_id, exc_info=True)
+        logger.debug("Fast-model catalog lookup failed")
         return ""
     ids = sorted((str(m) for m in catalog), key=_model_recency_key, reverse=True)
     if is_nous:
@@ -807,7 +808,7 @@ def _get_aux_model_for_provider(provider_id: str, *, prefer_fast: bool = False) 
             try:
                 picked = profile.resolve_aux_model() or ""
             except Exception:
-                logger.debug("resolve_aux_model failed for %s", provider_id, exc_info=True)
+                logger.debug("Auxiliary model resolution failed")
     if not picked and profile is not None and profile.default_aux_model:
         picked = profile.default_aux_model
     if not picked:
@@ -944,7 +945,7 @@ def _load_pool_with_credentials(provider: str, note: str = "") -> Optional[Any]:
     try:
         pool = load_pool(provider)
     except Exception as exc:
-        logger.debug("Auxiliary client: could not load pool for %s%s: %s", provider, note, exc)
+        logger.debug("Auxiliary client could not load the credential pool (%s)", type(exc).__name__)
         return None
     return pool if pool and pool.has_credentials() else None
 
@@ -982,7 +983,7 @@ def _peek_pool_entry(provider: str, pool: Any = None, model: Optional[str] = Non
         if callable(peek_fn):
             return peek_fn()
     except Exception as exc:
-        logger.debug("Auxiliary client: could not peek pool entry for %s: %s", provider, exc)
+        logger.debug("Auxiliary client could not read the credential pool entry (%s)", type(exc).__name__)
     return None
 
 
@@ -1823,24 +1824,19 @@ def _maybe_wrap_anthropic(
         from agent.anthropic_adapter import build_anthropic_client
     except ImportError:
         logger.warning(
-            "Endpoint %s speaks Anthropic Messages but the anthropic SDK is "
-            "not installed — falling back to OpenAI-wire (will likely 404).",
-            base_url,
+            "Endpoint requires Anthropic Messages but the SDK is unavailable. Falling back to OpenAI "
+            "compatibility mode may return HTTP 404.",
         )
         return client_obj
     try:
         real_client = build_anthropic_client(api_key, base_url, requested_provider=header_route)  # header identity only
     except Exception as exc:
         logger.warning(
-            "Failed to build Anthropic client for %s (%s) — falling back to "
-            "OpenAI-wire client.", base_url, exc,
+            "Anthropic client setup failed (%s). Falling back to OpenAI compatibility mode.",
+            type(exc).__name__,
         )
         return client_obj
-    logger.debug(
-        "Auxiliary transport: wrapping client in AnthropicAuxiliaryClient "
-        "(model=%s, base_url=%s, api_mode=%s)",
-        model, base_url[:60] if base_url else "", api_mode or "auto-detected",
-    )
+    logger.debug("Auxiliary transport selected the Anthropic adapter")
     return AnthropicAuxiliaryClient(real_client, model, api_key, base_url, is_oauth=False)
 
 
@@ -2043,7 +2039,7 @@ def _read_codex_singleton_token() -> Optional[str]:
 def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
     """Try each API-key provider in PROVIDER_REGISTRY order; (client, model) or (None, None)."""
     try:
-        from hermes_cli.auth import PROVIDER_REGISTRY, is_provider_explicitly_configured, resolve_api_key_provider_credentials
+        from hermes_cli.auth import AuthError, is_provider_explicitly_configured, resolve_api_key_provider_credentials
     except ImportError:
         logger.debug("Could not import PROVIDER_REGISTRY for API-key fallback")
         return None, None
@@ -2070,29 +2066,43 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         model = _get_aux_model_for_provider(provider_id) or None
         if model is None:
             continue  # skip provider if we don't know a valid aux model
-        pool_present, entry = _select_pool_entry(provider_id, model)
-        if pool_present:
-            api_key = _pool_runtime_api_key(entry)
-            if not api_key:
-                continue
-            raw_base_url = _pool_runtime_base_url(entry, pconfig.inference_base_url) or pconfig.inference_base_url
-            via = " via pool"
-        else:
-            creds = resolve_api_key_provider_credentials(provider_id)
-            api_key = str(creds.get("api_key", "")).strip()
-            if not api_key:
-                continue
-            raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
-            via = ""
-        # The session's own endpoint wins for its provider: the key was issued for that gateway, and
-        # sending it to the registry default 401s, then quarantines the provider the main model is on.
-        runtime = _normalize_main_runtime(None)
-        if runtime.get("provider") == provider_id and runtime.get("base_url"):
-            raw_base_url = runtime["base_url"].rstrip("/")
-            if isinstance(runtime.get("api_key"), str) and runtime["api_key"]:
-                api_key = runtime["api_key"]
-            via = " (session endpoint)"
-        logger.debug("Auxiliary text client: %s (%s)%s", pconfig.name, model, via)
+        try:
+            runtime = _normalize_main_runtime(None)
+            session_url = runtime.get("base_url") if runtime.get("provider") == provider_id else None
+            pool_present, entry = _select_pool_entry(provider_id, model)
+            if pool_present:
+                api_key = _pool_runtime_api_key(entry)
+                if not api_key:
+                    continue
+                raw_base_url = _pool_runtime_base_url(entry, pconfig.inference_base_url) or pconfig.inference_base_url
+            else:
+                if provider_id == "zai" and session_url:
+                    creds = resolve_api_key_provider_credentials(provider_id, selected_base_url=session_url)
+                else:
+                    creds = resolve_api_key_provider_credentials(provider_id)
+                api_key = str(creds.get("api_key", "")).strip()
+                if not api_key:
+                    continue
+                raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
+            # The session's own endpoint wins for its provider: the key was issued for that gateway, and
+            # sending it to the registry default 401s, then quarantines the provider the main model is on.
+            if session_url:
+                raw_base_url = session_url.rstrip("/")
+                if isinstance(runtime.get("api_key"), str) and runtime["api_key"]:
+                    api_key = runtime["api_key"]
+            if provider_id == "zai":
+                # A stored pool row or session can replace the profile's validated URL.
+                from hermes_cli.auth_zai_kimi import validate_zai_endpoint
+                validate_zai_endpoint(raw_base_url)
+        except AuthError as exc:
+            # Discovery can try the next provider with its own credentials. Explicit
+            # requests use _resolve_api_key_branch and still report the rejection.
+            if (provider_id != "zai" or exc.provider != "zai" or
+                    exc.code not in {"invalid_endpoint", "endpoint_required", "endpoint_confirmation_required"}):
+                raise
+            logger.debug("Skipping unavailable Z.AI endpoint during auxiliary discovery")
+            continue
+        logger.debug("Initialized the auxiliary text client from the provider configuration")
         # Provider-owned native transport (e.g. Gemini), else OpenAI-wire + Anthropic rewrap.
         base_url = _to_openai_base_url(raw_base_url)
         aux_profile_client = _api_key_profile_supplied_client(
@@ -2393,7 +2403,7 @@ def _resolve_moa_aggregator(preset_name: Optional[str]) -> tuple[Optional[str], 
         if agg_provider and agg_model and agg_provider.lower() != "moa":
             return agg_provider, agg_model
     except Exception:
-        logger.debug("MoA aggregator resolution failed for preset %r", preset_name, exc_info=True)
+        logger.debug("MoA aggregator preset resolution failed")
     return None, None
 
 
@@ -2794,7 +2804,7 @@ def _try_custom_endpoint() -> tuple[Optional[Any], Optional[str]]:
     if custom_base.lower().startswith(_CODEX_AUX_BASE_URL.lower()):
         return None, None
     model = _read_main_model_for_aux() or "gpt-4o-mini"
-    logger.debug("Auxiliary client: custom endpoint (%s, api_mode=%s)", model, custom_mode or "chat_completions")
+    logger.debug("Auxiliary client selected a custom endpoint")
     _clean_base, _dq = _extract_url_query_params(custom_base)
     _extra = {"default_query": _dq} if _dq else {}
     # User model.default_headers override SDK fingerprint headers (as on the main client) for strict gateways/WAFs.
@@ -2983,7 +2993,7 @@ def _try_anthropic(explicit_api_key: Optional[str | Callable[[], str]] = None,
     if _aux_probe_active():
         # Probe: token + adapter import resolved; skip real client construction.
         return _AuxProbeClientStub(api_key="", base_url=base_url), model
-    logger.debug("Auxiliary client: Anthropic native (%s) at %s (oauth=%s)", model, base_url, is_oauth)
+    logger.debug("Auxiliary client selected native Anthropic (oauth=%s)", bool(is_oauth))
     try:
         real_client = build_anthropic_client(token, base_url, provider="anthropic")
     except ImportError:
@@ -3054,6 +3064,25 @@ def _normalize_chain_label(provider: str) -> str:
 
 
 _AUX_UNHEALTHY_PAYMENT_REASON = "payment / credit error"
+_AUX_HEALTH_REASONS = frozenset({
+    _AUX_UNHEALTHY_PAYMENT_REASON, aux_errors.AUTH_ERROR, aux_errors.PAYMENT_ERROR,
+    aux_errors.MODEL_INCOMPATIBLE, aux_errors.MODEL_NOT_FOUND, "rate limit", "invalid provider response",
+    "provider overloaded", "server error", "long context tier", "connection error", "request timed out",
+    "structured provider error", "stale fallback credential", "OPENROUTER_API_KEY not set",
+    "no usable OpenRouter credentials found", "no Nous authentication found",
+    "no usable Nous inference JWT", "Custom Portal rate-limited",
+    "OpenRouter credential pool has no usable entries (credentials may be exhausted)",
+    "OpenRouter credential pool entry is missing a runtime API key",
+})
+
+
+def _health_reason(reason: str) -> str:
+    """Return a known diagnostic label. Plugin and policy messages may contain runtime data."""
+    return next((known for known in _AUX_HEALTH_REASONS if reason == known), "provider unavailable")
+
+
+def _health_label(label: str) -> str:
+    return _AUX_UNHEALTHY_LABEL_ALIASES.get(label, "provider")
 
 
 def _mark_provider_unhealthy(
@@ -3067,16 +3096,14 @@ def _mark_provider_unhealthy(
     if not label:
         return
     key = _unhealthy_cache_key(label, base_url, model)
-    label = f"{label} model {model}" if model else label
     ttl = _AUX_UNHEALTHY_TTL_SECONDS if ttl is None else ttl
     expires_at = time.time() + ttl
     _aux_unhealthy_until[key] = expires_at
-    _aux_unhealthy_reason[key] = reason
+    diagnostic_reason = _health_reason(reason)
+    _aux_unhealthy_reason[key] = diagnostic_reason
     logger.log(
-        level,
-        "Auxiliary: marking %s unhealthy for %ds (%s). "
-        "Subsequent auxiliary calls will skip it until %s.",
-        label, int(ttl), reason, time.strftime("%H:%M:%S", time.localtime(expires_at)),
+        level, "Auxiliary: marking %s unhealthy for %ds (%s). Calls will skip this route during the cooldown.",
+        _health_label(label), int(ttl), diagnostic_reason,
     )
 
 
@@ -3109,8 +3136,8 @@ def _log_skip_unhealthy(
         _aux_unhealthy_logged_at[key] = now
         expires_at = _aux_unhealthy_until.get(key, now)
         logger.info(
-            "Auxiliary %s: skipping %s (%s, retry in %ds)",
-            task or "call", label, _aux_unhealthy_reason.get(key, _AUX_UNHEALTHY_PAYMENT_REASON),
+            "Auxiliary: skipping %s (%s, retry in %ds)",
+            _health_label(label), _aux_unhealthy_reason.get(key, "provider unavailable"),
             max(0, int(expires_at - now)),
         )
 
@@ -3312,11 +3339,8 @@ def _pool_credential_digest(pool: Any, entry: Any = None) -> str:
         keys = sorted(k for k in (_pool_runtime_api_key(e) for e in entries or ()) if k)
     if not keys:
         return ""
-    digest = hashlib.blake2b(digest_size=16)
-    for key in keys:
-        digest.update(key.encode("utf-8"))
-        digest.update(b"\0")
-    return digest.hexdigest()
+    from agent.fingerprints import cache_digest
+    return cache_digest(*keys).hex()
 
 
 def _pool_cache_hint(provider: str, *, main_runtime: Optional[dict[str, Any]] = None) -> str:
@@ -3393,9 +3417,7 @@ def _recoverable_pool_provider(
     if (base and rt_base and normalized == runtime.get("provider")
             and isinstance(rt_key, str) and rt_key and client_key == rt_key
             and base_url_origin(base) != base_url_origin(rt_base)):
-        logger.info("Auxiliary: %s rejected the session key at %s, but the session's endpoint is %s — "
-                    "endpoint mismatch, not a dead key; skipping credential rotation",
-                    normalized, base_url_hostname(base), base_url_hostname(rt_base))
+        logger.info("Auxiliary route rejected a session key for another endpoint. Skipping credential rotation.")
         return None
     if normalized not in {"", "auto", "custom"}:  # a pinned ``custom:<name>`` keeps its entry's identity
         return pinned if (pinned := str(resolved_provider or "").strip().lower()).startswith("custom:") else normalized
@@ -3805,9 +3827,10 @@ def _quarantine_fallback_candidate(
         fb_provider or fb_label, ttl=fallback_candidate_quarantine_ttl(reason),
         base_url=base_url, reason=reason or "stale fallback credential",
         model=model if reason in (aux_errors.MODEL_NOT_FOUND, aux_errors.MODEL_INCOMPATIBLE) else None)
-    why = f"is out of capacity ({reason})" if reason else "has a stale/unrefreshable credential"
-    logger.warning("Auxiliary %s%s: fallback candidate %s %s (%s) — skipping to next fallback",
-                   task or "call", tag, fb_label, why, fb_err)
+    logger.warning(
+        "Auxiliary fallback candidate unavailable (%s, %s). Trying the next fallback.",
+        _health_reason(reason or "stale fallback credential"), type(fb_err).__name__,
+    )
 
 
 def _plan_fallback_auth_retry(
@@ -4043,8 +4066,7 @@ def _try_main_agent_model_fallback(
     if client is None:
         return None, None, ""
     label = f"main-agent({main_provider})"
-    logger.info("Auxiliary %s: %s on %s — falling back to main agent model %s (%s)",
-                task or "call", reason, failed_provider, label, resolved_model or main_model)
+    logger.info("Auxiliary route failed. Falling back to the main agent model.")
     return client, resolved_model or main_model, label
 
 
@@ -4075,14 +4097,14 @@ def _candidate_context_window(provider: str, model: str, base_url: str = "", api
     try:
         ctx = get_model_context_length(model, base_url=base_url, api_key=api_key, provider=provider)
     except Exception as exc:
-        logger.debug("Auxiliary fallback: could not resolve context window for %s/%s: %s", provider, model, exc)
+        logger.debug("Auxiliary fallback context window lookup failed (%s)", type(exc).__name__)
         return None
     return ctx if isinstance(ctx, int) and ctx > 0 else None
 
 
 def _context_too_small(
     entry: dict[str, Any], provider: str, model: str, min_ctx: Optional[int], *,
-    task: Optional[str], label: str, name_model: bool = False,
+    label: str,
 ) -> Optional[str]:
     """Screen one fallback candidate by context window; returns the ``tried`` note when it is too small."""
     if min_ctx is None:
@@ -4091,12 +4113,7 @@ def _context_too_small(
         provider, model, base_url=str(entry.get("base_url") or ""), api_key=_fallback_entry_api_key(entry) or "")
     if fb_ctx is None or fb_ctx >= min_ctx:
         return None
-    if name_model:
-        logger.info("Auxiliary %s: skipping %s (%s context=%d < min=%d), continuing chain",
-                    task, label, model, fb_ctx, min_ctx)
-    else:
-        logger.info("Auxiliary %s: skipping %s (context=%d < min=%d), continuing chain",
-                    task or "call", label, fb_ctx, min_ctx)
+    logger.info("Skipping auxiliary fallback because its context window is below the task minimum")
     return f"{label} (context too small: {fb_ctx}<{min_ctx})"
 
 
@@ -4138,17 +4155,16 @@ def _try_configured_fallback_chain(
             fb_client, resolved_model = None, None
         if fb_client is not None and _fallback_lane(fb_client, resolved_model or fb_model, label) not in skip_lanes:
             too_small = _context_too_small(
-                entry, fb_provider, resolved_model, min_ctx, task=task, label=label, name_model=True,
+                entry, fb_provider, resolved_model, min_ctx, label=label,
             ) if resolved_model else None
             if too_small:
                 tried.append(too_small)
                 continue
-            logger.info("Auxiliary %s: %s on %s — configured fallback to %s (%s)",
-                        task, reason, failed_provider, label, resolved_model or fb_model or "default")
+            logger.info("Auxiliary route failed. Selecting the configured fallback.")
             return fb_client, resolved_model or fb_model, label
         tried.append(label)
     if tried:
-        logger.debug("Auxiliary %s: configured fallback_chain exhausted (tried: %s)", task, ", ".join(tried))
+        logger.debug("Auxiliary fallback chain exhausted after %d attempts", len(tried))
     return None, None, ""
 
 
@@ -4230,17 +4246,16 @@ def _try_main_fallback_chain(
             fb_client, resolved_model = None, None
         if fb_client is not None and _fallback_lane(fb_client, resolved_model or fb_model, fb_provider) not in skip_lanes:
             too_small = _context_too_small(
-                entry, fb_provider, resolved_model or fb_model, min_ctx, task=task, label=label,
+                entry, fb_provider, resolved_model or fb_model, min_ctx, label=label,
             )
             if too_small:
                 tried.append(too_small)
                 continue
-            logger.info("Auxiliary %s: %s on %s — main fallback chain to %s (%s)",
-                        task or "call", reason, failed_provider or "auto", label, resolved_model or fb_model)
+            logger.info("Auxiliary route failed. Selecting a fallback from the main chain.")
             return fb_client, resolved_model or fb_model, fb_provider
         tried.append(label)
     if tried:
-        logger.debug("Auxiliary %s: main fallback chain exhausted (tried: %s)", task or "call", ", ".join(tried))
+        logger.debug("Main fallback chain exhausted after %d attempts", len(tried))
     return None, None, ""
 
 
@@ -4276,8 +4291,7 @@ def _main_route_target(runtime: dict[str, Any], task: Optional[str]) -> tuple[st
     if _task_prefers_fast_model(task) and main_provider and main_provider not in {"auto", ""}:
         fast_model = _get_aux_model_for_provider(fast_catalog_provider(runtime, main_provider), prefer_fast=True)
         if fast_model and fast_model != main_model:
-            logger.debug("Auxiliary task %s: preferring fast model %s over main model %s",
-                         task, fast_model, main_model)
+            logger.debug("Auxiliary task prefers the fast model over the main model")
             main_model = fast_model
     # MoA virtual provider: the preset name is not a wire model; run aux on the aggregator and drop
     # the facade's "moa://local" base_url / placeholder key so it uses its own credentials.
@@ -4333,7 +4347,7 @@ def _try_main_provider_route(
     )
     if client is None:
         return None
-    logger.info("Auxiliary auto-detect: using main provider %s (%s)", main_provider, resolved or main_model)
+    logger.info("Auxiliary auto-detection selected the main provider")
     return client, resolved or main_model, resolved_provider
 
 
@@ -4538,7 +4552,7 @@ def _build_bedrock_client(provider: str, model: Optional[str], *, raw_codex: boo
         }
         configure_bedrock_openai_client_kwargs(client_kwargs)
         client = OpenAI(**client_kwargs)
-        logger.debug("resolve_provider_client: bedrock-openai (%s, %s)", final_model, region)
+        logger.debug("Resolved the Bedrock OpenAI client")
         return (client if raw_codex else CodexAuxiliaryClient(client, final_model)), final_model
     base_url = f"https://bedrock-runtime.{region}.amazonaws.com"
     if is_anthropic_bedrock_model(final_model):
@@ -4548,10 +4562,10 @@ def _build_bedrock_client(provider: str, model: Optional[str], *, raw_codex: boo
             logger.warning("resolve_provider_client: cannot create Bedrock client: %s", exc)
             return None, None
         client = AnthropicAuxiliaryClient(real_client, final_model, api_key="aws-sdk", base_url=base_url)
-        logger.debug("resolve_provider_client: bedrock anthropic (%s, %s)", final_model, region)
+        logger.debug("Resolved the Bedrock Anthropic client")
     else:
         client = BedrockAuxiliaryClient(region, final_model)
-        logger.debug("resolve_provider_client: bedrock converse (%s, %s)", final_model, region)
+        logger.debug("Resolved the Bedrock Converse client")
     return client, final_model
 
 
@@ -4656,9 +4670,7 @@ def _wrap_transport(req: _ResolveRequest, client_obj: Any, final_model_str: str,
         )
     )
     if needs_codex:
-        logger.debug("resolve_provider_client: wrapping client in CodexAuxiliaryClient "
-                     "(api_mode=%s, model=%s, base_url=%s)",
-                     req.api_mode or "auto-detected", final_model_str, base_url_str[:60] if base_url_str else "")
+        logger.debug("Selected the Codex auxiliary client")
         return CodexAuxiliaryClient(client_obj, final_model_str)
     # A profile that declares the Messages wire (commandcode-anthropic) is on it whatever the URL
     # looks like; the same declaration gates ``_reasoning_config`` in _build_call_kwargs.
@@ -4697,8 +4709,7 @@ def _resolve_auto_branch(req: _ResolveRequest) -> _ResolveResult:
     # An OpenRouter-format model override won't work on a non-OpenRouter provider (e.g. local
     # server); drop it for the provider's default.
     if model and "/" in model and resolved and "/" not in resolved:
-        logger.debug("Dropping OpenRouter-format model %r for non-OpenRouter "
-                     "auxiliary provider (using %r instead)", model, resolved)
+        logger.debug("Replacing an OpenRouter-format model name for a non-OpenRouter auxiliary provider")
         model = None
     routed_client, routed_model = _route_client(req, client, model or resolved)
     if routed_client is not None and effective_provider:
@@ -4884,9 +4895,9 @@ def _resolve_named_custom_branch(req: _ResolveRequest) -> Optional[_ResolveResul
     custom_key = _normalize_api_key(req.explicit_api_key) or _named_custom_api_key(
         custom_entry, provider, custom_base, req.model, _normalize_main_runtime(req.main_runtime).get("api_key"))
     if custom_key == "no-key-required":
-        logger.warning("resolve_provider_client: named custom provider %r has no resolvable "
-                       "api_key — request will be sent with placeholder no-key-required "
-                       "and will 401 on auth-required endpoints", custom_entry.get("name") or provider)
+        logger.warning(
+            "The named custom provider has no resolvable key. Authenticated endpoints will reject requests.",
+        )
     # Actual's wire protocol takes precedence over persisted task/provider modes.
     entry_api_mode = (req.api_mode or custom_entry.get("api_mode") or "").strip()
     if _is_actual_auxiliary_route(req, custom_base):
@@ -4912,8 +4923,7 @@ def _resolve_named_custom_branch(req: _ResolveRequest) -> Optional[_ResolveResul
     _oc_mode, _oc_base = opencode_transport(provider, final_model, custom_base)
     if _oc_mode:
         entry_api_mode, custom_base = _oc_mode, _oc_base
-    logger.debug("resolve_provider_client: named custom provider %r (%s, api_mode=%s)",
-                 provider, final_model, entry_api_mode or "chat_completions")
+    logger.debug("Selected the named custom provider")
     # anthropic_messages: route via AnthropicAuxiliaryClient (mirrors _try_custom_endpoint);
     # the Anthropic SDK sees the original (un-rewritten) URL.
     # Mirrors the anonymous-custom branch in _try_custom_endpoint(). See #15033.
@@ -4992,14 +5002,15 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
                                                explicit_base_url=req.explicit_base_url, requested_model=req.model)
         return _route_or_warn(req, client, default_model,
                               "resolve_provider_client: anthropic requested but no Anthropic credentials found")
-    creds = resolve_creds(provider)
-    api_key = str(creds.get("api_key", "")).strip()
-    # Explicit api_key override (fallback_model / custom_providers entry) lets callers
-    # authenticate where no built-in credential is registered for this alias.
-    api_key = _normalize_api_key(req.explicit_api_key) or api_key
-    raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
-    if req.explicit_base_url:
-        raw_base_url = req.explicit_base_url.strip().rstrip("/")
+    explicit_key = _normalize_api_key(req.explicit_api_key)
+    explicit_url = (req.explicit_base_url or "").strip().rstrip("/")
+    if provider == "zai" and (explicit_key or explicit_url):
+        from hermes_cli.auth_zai_kimi import resolve_explicit_zai_route
+        api_key, raw_base_url = resolve_explicit_zai_route(pconfig, explicit_key, explicit_url)
+    else:
+        creds = resolve_creds(provider)
+        api_key = explicit_key or str(creds.get("api_key", "")).strip()
+        raw_base_url = explicit_url or str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
     if req.pool_choice is not None and not req.explicit_api_key:
         picked = req.pool_choice.choose(req.original_provider, provider, req.model, raw_base_url)
         api_key = picked.api_key if picked is not None else api_key
@@ -5012,8 +5023,7 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
             if not api_key and is_actual_local_base_url(raw_base_url):
                 api_key = ACTUAL_LOCAL_NOAUTH_PLACEHOLDER
     if not api_key:
-        logger.debug("resolve_provider_client: provider %s has no API key configured (tried: %s)",
-                     provider, ", ".join(pconfig.api_key_env_vars))
+        logger.debug("No configured API key for the requested provider")
         return None, None
     base_url = _to_openai_base_url(raw_base_url)
     # Explicit base_url override: a fallback_model/custom_providers entry pointing a built-in name elsewhere.
@@ -5023,7 +5033,7 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
     # Consulted before the built-in OpenAI ladder so a registered native transport wins (#112384).
     profile_client = _api_key_profile_supplied_client(provider, api_key=api_key, base_url=base_url)
     if profile_client is not None:
-        logger.debug("resolve_provider_client: %s native client from provider profile (%s)", provider, final_model)
+        logger.debug("Selected native client from provider profile")
         return _route_client(req, profile_client, final_model)
     headers = _endpoint_default_headers(base_url, provider, is_vision=req.is_vision, xai=True)
     client = _create_openai_client(api_key=api_key, base_url=base_url, **({"default_headers": headers} if headers else {}))
@@ -5031,12 +5041,12 @@ def _resolve_api_key_branch(req: _ResolveRequest, pconfig: Any, resolve_creds: C
     from providers import get_provider_profile
     profile = get_provider_profile(provider) if final_model and not req.raw_codex else None
     if profile is not None and model_api_mode(profile, final_model) == "codex_responses":
-        logger.debug("resolve_provider_client: %s model %s needs Responses API — wrapping", provider, final_model)
+        logger.debug("Using the Responses API adapter for this model")
         client = CodexAuxiliaryClient(client, final_model)
     # api_mode handling for any API-key provider (direct OpenAI + codex model) and Anthropic-wire
     # endpoints (api.kimi.com/coding, /anthropic gateways) without per-provider branches.
     client = _wrap_transport(req, client, final_model, raw_base_url, api_key)
-    logger.debug("resolve_provider_client: %s (%s)", provider, final_model)
+    logger.debug("Resolved provider client")
     return _route_client(req, client, final_model)
 
 
@@ -5072,7 +5082,7 @@ def _resolve_external_process_branch(req: _ResolveRequest, creds: dict[str, Any]
                            provider, exc_info=True)
             client = None
         if client is not None:
-            logger.debug("resolve_provider_client: %s (%s)", provider, final_model)
+            logger.debug("resolve_provider_client: %s (%s)", safe_detail(provider), safe_detail(final_model))
             return _route_client(req, client, final_model)
     _log_once_debug(_LOGGED_UNSUPPORTED_EXTPROC_KEYS, provider,
                     "resolve_provider_client: external-process provider %s not "
@@ -5158,7 +5168,7 @@ def resolve_provider_client(
     local = bare_llamacpp_endpoint(original_provider, explicit_base_url, explicit_api_key)
     if local is not None:
         if not local[0]:
-            logger.warning("resolve_provider_client: %s requested but no local llama.cpp server is running", original_provider)
+            logger.warning("Requested local provider unavailable. No llama.cpp server is running.")
             return None, None
         explicit_base_url, explicit_api_key = local
     # Model for concrete providers: caller ``model`` → catalog default (empty for OAuth-gated providers whose
@@ -5321,7 +5331,7 @@ def _vision_main_provider_client(
         sync_client, default_model = _resolve_strict_vision_backend(main_provider, resolved_model or provider_vision_default)
         if sync_client is None:
             return None, None
-        logger.info("Vision auto-detect: using main provider %s (%s)", main_provider, default_model or resolved_model or main_model)
+        logger.info("Vision auto-detection selected the main provider")
         return sync_client, default_model
     if main_provider in _PROVIDERS_WITHOUT_VISION:
         logger.debug("Vision auto-detect: skipping main provider %s (no vision support) — falling through to aggregator chain", main_provider)
@@ -5349,7 +5359,7 @@ def _vision_main_provider_client(
         explicit_api_key=rpc_api_key, main_runtime=runtime, is_vision=True)
     if rpc_client is None:
         return None, None
-    logger.info("Vision auto-detect: using main provider %s (%s)", main_provider, rpc_model or vision_model)
+    logger.info("Vision auto-detection selected the main provider")
     return rpc_client, rpc_model or vision_model
 
 
@@ -5481,7 +5491,8 @@ def _runtime_cache_discriminator(field: str, value: Any) -> Any:
     if field == "api_key" and callable(value):
         return _CallableCacheDiscriminator(value)
     if field == "api_key" and isinstance(value, str) and value:
-        return ("api-key-digest", hashlib.blake2b(value.encode("utf-8"), digest_size=16).digest())
+        from agent.fingerprints import cache_digest
+        return ("api-key-digest", cache_digest(value))
     return value
 
 
@@ -5849,7 +5860,7 @@ def _profile_credentials_bypass_custom(name: str) -> bool:
 
         profile = get_provider_profile(name)
     except Exception:
-        logger.debug("provider profile lookup for %s failed", name, exc_info=True)
+        logger.debug("Provider profile lookup failed")
         return False
     return profile is not None and profile.name == name and (
         profile.ambient_credentials or profile.auth_type == "external_process")
@@ -6294,7 +6305,7 @@ def _dedupe_tool_names(tools: list, provider: str, model: str) -> list:
     for tool in tools:
         name = (tool.get("function") or {}).get("name", "")
         if name and name in seen:
-            logger.warning("_build_call_kwargs: duplicate tool name '%s' removed (provider=%s model=%s)", name, provider, model)
+            logger.warning("Duplicate tool name removed from auxiliary request")
             continue
         if name:
             seen.add(name)
@@ -6361,10 +6372,12 @@ def _project_provider_profile(
             )
     except Exception as exc:
         if data_use:
-            logger.error("Auxiliary call refused: %s profile projection failed with data_use %s: %s",
-                         provider, sorted(data_use), exc)
+            logger.error(
+                "Auxiliary call refused because provider profile projection failed (%d data use entries, %s)",
+                len(data_use), type(exc).__name__,
+            )
             raise
-        logger.debug("_build_call_kwargs: provider profile projection failed for %s: %s", provider, exc)
+        logger.debug("Provider profile projection failed (%s)", type(exc).__name__)
     return _ProfileProjection(body, reasoning_extra, top_level, handles_reasoning, messages_wire)
 
 
@@ -7102,8 +7115,7 @@ def _resolve_call_client(
             api_key=resolved_api_key or api_key, async_mode=async_mode, main_runtime=main_runtime,
         )
         if client is None and resolved_provider != "auto" and not resolved_base_url:
-            logger.warning("Vision provider %s unavailable, falling back to auto vision backends",
-                           resolved_provider)
+            logger.warning("Vision provider unavailable, falling back to auto vision backends")
             effective_provider, client, final_model = resolve_vision_provider_client(
                 provider="auto", model=resolved_model, async_mode=async_mode,
                 main_runtime=main_runtime)
@@ -7135,8 +7147,7 @@ def _resolve_call_client(
             # Auto/custom with no credentials: walk the full auto chain (not just OpenRouter).
             # model=None so each provider uses its own default.
             if client is None and not resolved_base_url:
-                logger.info("Auxiliary %s: provider %s unavailable, trying auto-detection chain",
-                            task or "call", resolved_provider)
+                logger.info("Auxiliary provider unavailable, trying auto-detection chain")
                 client, final_model = _get_cached_client(
                     "auto", async_mode=async_mode, main_runtime=main_runtime, task=task)
                 effective_provider = _effective_provider_for_client(client, "auto")

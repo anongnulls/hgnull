@@ -96,7 +96,7 @@ const STDERR_PROBLEM_RE =
 export const stderrLooksLikeProblem = (line: string): boolean => STDERR_PROBLEM_RE.test(line)
 
 export const stderrProblemActivity = (line: string): string => {
-  const m = /([A-Z][A-Za-z]*(?:Error|Exception)):/.exec(line)
+  const m = /(?:^|[^A-Za-z])([A-Z][A-Za-z]*(?:Error|Exception)):/.exec(line)
 
   return m ? t('userMessages.backend.stderrProblemNamed', m[1]) : t('userMessages.backend.stderrProblem')
 }

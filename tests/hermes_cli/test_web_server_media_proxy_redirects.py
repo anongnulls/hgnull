@@ -11,13 +11,10 @@ _PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 8
 
 def _route_through(monkeypatch, handler):
     """Serve every outbound request of the route from ``handler`` (real httpx client)."""
-    real_client = httpx.AsyncClient
-
-    class _Client(real_client):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    from hermes_cli import web_outbound
+    # The egress policy runs before the mock transport even for in-memory requests.
+    monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "fal.run,v3.fal.media")
+    monkeypatch.setattr(web_outbound, "dashboard_transport", lambda: httpx.MockTransport(handler))
     monkeypatch.setattr(files, "_require_token", lambda request: None)
 
 

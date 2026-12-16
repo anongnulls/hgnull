@@ -31,11 +31,12 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from hermes_cli.output_privacy import display_payload
 from hermes_cli.config import atomic_config_replace
 from hermes_cli.gateway_migrate import set_multiplex_flag
 from hermes_cli.gateway_migrate_backends_plan import (
-    _LEGACY_ENV_DROPIN, _SECRET_KEY, APPLY_STEPS, EXIT_BLOCKED, EXIT_OK, EXIT_UNSUPPORTED, EXIT_USAGE, BackendPlan,
-    _forceable, backend_mode, build_plan, format_address, format_plan, is_system_launchd, manual_steps, parse_address,
+    _LEGACY_ENV_DROPIN, _SECRET_KEY, _SIGN_IN_KEYS, APPLY_STEPS, EXIT_BLOCKED, EXIT_OK, EXIT_UNSUPPORTED, EXIT_USAGE,
+    BackendPlan, _forceable, backend_mode, build_plan, format_address, format_plan, is_system_launchd, manual_steps, parse_address,
     idle_gateway, provider_names, running_on,
 )
 from hermes_cli.gateway_migrate_backends_detach import (
@@ -1566,10 +1567,24 @@ def _usage_error(args) -> Optional[str]:
     return None
 
 
+def _json_plan(plan: BackendPlan) -> dict:
+    """Preserve known sign-in setting names without copying argv values into the report."""
+    view = display_payload(plan.to_dict())
+    # Structured redaction can replace a whole NAME=<redacted> assignment with
+    # "***". Only reconstruct labels from the fixed set of supported settings.
+    labels = {key: f"{key}=<redacted>" for key in _SIGN_IN_KEYS}
+    shown = (view.get("old_backend") or {}).get("argv", [])
+    for index, argument in enumerate(plan.rec.get("argv") or []):
+        name, sep, _ = argument.partition("=")
+        if index < len(shown) and sep and name in labels:
+            shown[index] = labels[name]
+    return view
+
+
 def _plan_exit(plan: BackendPlan, *, dry_run: bool, as_json: bool) -> Optional[int]:
     """Print the plan; the exit code when the run ends here (dry run, nothing to do, blocked)."""
     if as_json:
-        view = plan.to_dict()
+        view = _json_plan(plan)
         print(json.dumps({"applied": False, "dry_run": dry_run, "steps": view["steps"], "plan": view,
                           "expect_token": plan_token(plan)}, indent=2))
     else:
@@ -1632,8 +1647,10 @@ def _plan_changed(host, plan: BackendPlan, expected: str, *, as_json: bool, deta
     message = ("The old backend found now is not the one the plan was confirmed for (it was replaced or "
                "changed since); nothing changed. Look at the plan again.")
     if as_json:
-        print(json.dumps({"applied": False, "plan_changed": True, "expected": expected, "expect_token": actual,
-                          "message": message, "plan": plan.to_dict()}, indent=2))
+        # Even a well-formed --expect can be a pasted credential.
+        valid = len(expected) == 32 and all(c in "0123456789abcdef" for c in expected)
+        print(json.dumps({"applied": False, "plan_changed": True, "expected": "[mismatch]" if valid else "[invalid]",
+                          "expect_token": actual, "message": message, "plan": _json_plan(plan)}, indent=2))
     else:
         print(f"✗ {message}")
     if detached:
@@ -1658,9 +1675,9 @@ def _gateway_service_blockers(host, plan: BackendPlan) -> None:
     """Refusals about the gateway service itself (another home's unit, a legacy ``hermes.service``): they
     hold for any plan, a manual-only one too."""
     from hermes_cli.gateway_migrate_backends_plan import hermes_command
-    if (other := host.foreign_gateway_home()) is not None:
+    if host.foreign_gateway_home() is not None:
         unit = (plan.gateway or {}).get("unit") or "the gateway service"
-        plan.blockers.append(f"{unit} belongs to another hgnull home (it runs HGNULL_HOME={other}): the move "
+        plan.blockers.append(f"{unit} belongs to another hgnull home: the move "
                              f"would restart, stop or remove that home's gateway. Run the migration from that "
                              f"home, or remove its service there first, then run this again. Nothing changed.")
     # An automatic move replaces the legacy units it can (plan._legacy, which blocks on the others).

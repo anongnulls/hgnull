@@ -71,7 +71,9 @@ class TestRequirementGateSeesExternalSecrets:
         monkeypatch.setenv("BUZZ_RELAY_URL", "wss://relay.example")
         monkeypatch.delenv("BUZZ_PRIVATE_KEY", raising=False)
         _install_fake_scope(monkeypatch, {"BUZZ_PRIVATE_KEY": _STUB_KEY})
-
+        monkeypatch.delenv("HGNULL_ALLOW_AMBIENT_AUTH", raising=False)
+        assert adapter.check_requirements() is False
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         assert adapter.check_requirements() is True
 
     def test_profile_scope_build_failure_degrades_to_not_configured(
@@ -94,6 +96,7 @@ class TestRequirementGateSeesExternalSecrets:
 
         monkeypatch.setenv("BUZZ_RELAY_URL", "wss://relay.example")
         monkeypatch.delenv("BUZZ_PRIVATE_KEY", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         calls = _install_fake_scope(monkeypatch, {"BUZZ_PRIVATE_KEY": _STUB_KEY})
 
         assert adapter.check_requirements() is True

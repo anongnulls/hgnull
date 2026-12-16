@@ -92,7 +92,7 @@ def _clear_provider_env(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_auth_add_api_key_persists_manual_entry(tmp_path, monkeypatch):
+def test_auth_add_api_key_persists_manual_entry(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path / "hermes"))
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -107,6 +107,10 @@ def test_auth_add_api_key_persists_manual_entry(tmp_path, monkeypatch):
         label = "personal"
 
     auth_add_command(_Args())
+    output = capsys.readouterr()
+    assert "Added API key credential" in output.out
+    assert "personal" not in output.out + output.err
+    assert "sk-or-manual" not in output.out + output.err
 
     payload = json.loads((tmp_path / "hermes" / "auth.json").read_text())
     entries = payload["credential_pool"]["openrouter"]
@@ -517,7 +521,7 @@ def test_auth_add_nous_oauth_persists_pool_entry(tmp_path, monkeypatch):
     assert singleton["inference_base_url"] == "https://inference.example.com/v1"
 
 
-def test_auth_add_nous_oauth_honors_custom_label(tmp_path, monkeypatch):
+def test_auth_add_nous_oauth_honors_custom_label(tmp_path, monkeypatch, capsys):
     """`hermes auth add nous --type oauth --label <name>` must preserve the
     custom label end-to-end — it was silently dropped in the first cut of the
     persist_nous_credentials helper because `--label` wasn't threaded through.
@@ -565,6 +569,10 @@ def test_auth_add_nous_oauth_honors_custom_label(tmp_path, monkeypatch):
         ca_bundle = None
 
     auth_add_command(_Args())
+    output = capsys.readouterr()
+    assert "Saved Nous OAuth" in output.out
+    assert "my-nous" not in output.out + output.err
+    assert token not in output.out + output.err
 
     payload = json.loads((tmp_path / "hermes" / "auth.json").read_text())
 

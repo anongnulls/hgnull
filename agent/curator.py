@@ -695,11 +695,23 @@ def _write_file(path: Path, label: str, render: Any) -> bool:
     Rendering runs inside the guard so a serialisation error is logged, not raised; a partial file a
     failed write left behind is removed, so an existing report file is always a complete one."""
     try:
-        path.write_text(render() if callable(render) else json.dumps(render, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        from agent.redact import redact_for_egress
+        from agent.redact_structured import redact_structured
+        from utils.private_output import open_private_text
+        if callable(render):
+            report = redact_for_egress(render(), urls=True)
+        else:
+            report = json.dumps(redact_structured(render), indent=2, ensure_ascii=False) + "\n"
+        handle = open_private_text(path, mode="x")
+        try:
+            with handle:
+                handle.write(report)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
         return True
     except Exception as e:
-        logger.debug("Curator %s write failed: %s", label, e)
-        path.unlink(missing_ok=True)
+        logger.debug("Curator %s write failed: %s", label, type(e).__name__)
         return False
 
 
@@ -725,7 +737,7 @@ def _write_run_report(
         suffix += 1
         run_dir = root / f"{stamp}-{suffix}"
     try:
-        run_dir.mkdir(parents=True, exist_ok=False)
+        run_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
     except Exception as e:
         logger.debug("Curator run dir create failed: %s", e)
         return None
@@ -878,9 +890,10 @@ def _render_candidate_list() -> str:
     ])
 
 
-def _llm_meta(summary: str, error: Optional[str] = None) -> dict[str, Any]:
-    """Structured result of an LLM pass that did not run (skipped or failed)."""
-    return {"final": "", "summary": summary, "model": "", "provider": "", "tool_calls": [], "error": error}
+def _llm_meta(summary: str, error: Optional[str] = None, *, skipped: bool = False) -> dict[str, Any]:
+    """Initialize a structured result without deriving status from model prose."""
+    return {"final": "", "summary": summary, "model": "", "provider": "", "tool_calls": [],
+            "error": error, "skipped": skipped}
 
 
 def _notify(on_summary: Optional[Callable[[str], None]], message: str) -> None:
@@ -902,7 +915,7 @@ def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_na
         candidate_list = _render_candidate_list()
         if "No agent-created skills" in candidate_list:
             final_summary = f"{prefix}{auto_summary}; llm: skipped (no candidates)"
-            llm_meta = _llm_meta("skipped (no candidates)")
+            llm_meta = _llm_meta("skipped (no candidates)", skipped=True)
         else:
             # Bundled built-ins are not in the candidate list, even under
             # prune_builtins: archival is the deterministic pass's job, and
@@ -954,7 +967,7 @@ def run_curator_review(
             try:
                 snap = curator_backup.snapshot_skills(reason="pre-curator-run")
                 if snap is not None:
-                    _notify(on_summary, f"curator: snapshot created ({snap.name})")
+                    _notify(on_summary, "curator: snapshot created")
             except Exception as e:
                 logger.debug("Curator pre-run snapshot failed: %s", e, exc_info=True)
         else:
@@ -983,7 +996,7 @@ def run_curator_review(
         else:
             # Prune-only run: record it and write a report, but never fork.
             final_summary = f"{prefix}{auto_summary}; llm: skipped (consolidation off)"
-            llm_meta = _llm_meta("skipped (consolidation off)")
+            llm_meta = _llm_meta("skipped (consolidation off)", skipped=True)
         elapsed = (datetime.now(UTC) - start).total_seconds()
         state2 = {**load_state(), "last_run_duration_seconds": elapsed, "last_run_summary": final_summary}
         # Per-run report, best-effort; path recorded for `hermes curator status`.
@@ -1000,7 +1013,9 @@ def run_curator_review(
             logger.debug("Curator report write failed: %s", e, exc_info=True)
         save_state(state2)
         _record_run_metric(trigger, dry_run, counts, before_report, after_report, llm_meta, hermes_home)
-        _notify(on_summary, f"curator: {final_summary}")
+        # Summary callbacks may be loggers. Keep model prose and skill names in the report.
+        status = "failed" if llm_meta.get("error") is not None else "skipped" if llm_meta.get("skipped") else "finished"
+        _notify(on_summary, f"curator: {prefix}{auto_summary}, consolidation {status}")
         _notify_post_curator_run(report_path, dry_run)
 
     if synchronous:

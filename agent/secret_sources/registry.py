@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, MutableMapping, Optional
 
+
 from agent.provider_registry import ProviderRegistry, exact_key
 from agent.secret_sources.base import (
     SECRET_SOURCE_API_VERSION, ErrorKind, FetchResult, SecretSource, is_valid_env_name,
@@ -99,17 +100,16 @@ class ApplyReport:
 
 
 def _validate_source(source: SecretSource) -> Optional[str]:
-    """Reason a source is unregistrable (already formatted for the log), or None."""
+    """Return a fixed diagnostic code without interpolating plugin declarations."""
     if not isinstance(source, SecretSource):
-        return f"Ignoring secret source {source!r}: does not inherit from SecretSource"
-    name = source.name or ""
-    if not name or not name.replace("_", "").isalnum() or name != name.lower():
-        return f"Ignoring secret source with invalid name {name!r}"
+        return "invalid_type"
+    name = source.name
+    if not isinstance(name, str) or not name.replace("_", "").isalnum() or name != name.lower():
+        return "invalid_name"
     if source.api_version != SECRET_SOURCE_API_VERSION:
-        return (f"Ignoring secret source '{name}': built against secret-source API "
-                f"v{source.api_version}, this hgnull speaks v{SECRET_SOURCE_API_VERSION}")
+        return "api_version_mismatch"
     if source.shape not in ("mapped", "bulk"):
-        return f"Ignoring secret source '{name}': shape must be 'mapped' or 'bulk', got {source.shape!r}"
+        return "invalid_shape"
     return None
 
 
@@ -120,7 +120,7 @@ def register_source(source: SecretSource, *, replace: bool = False, builtin: boo
     collisions across *different* names are always rejected."""
     problem = _validate_source(source)
     if problem:
-        logger.warning(problem)
+        logger.warning("Invalid secret source declaration. Registration refused (reason=%s).", problem)
         return False
     scope = normalize_scope(scope)
     name = source.name
@@ -130,13 +130,12 @@ def register_source(source: SecretSource, *, replace: bool = False, builtin: boo
         if scope is not None:
             effective.update(_SCOPED_SOURCES.get(scope, {}))
         if name in effective and not replace:
-            logger.warning("Secret source '%s' already registered; ignoring duplicate", name)
+            logger.warning("Secret source registration refused (reason=duplicate_name).")
             return False
         owner = next((n for n, o in effective.items()
                       if n != name and source.scheme and o.scheme == source.scheme), None)
         if owner:
-            logger.warning("Ignoring secret source '%s': scheme '%s://' is already owned by source '%s'",
-                           name, source.scheme, owner)
+            logger.warning("Secret source registration refused (reason=scheme_collision).")
             return False
         _registry._target(scope, create=True)[name] = source
         _BOOTSTRAP_DECLS[(scope, name)] = (source, *decl)
@@ -294,8 +293,7 @@ def _ordered_enabled_sources(secrets_cfg: dict, *, scope: Optional[str] = None) 
     names = [e for e in explicit if isinstance(e, str)] if isinstance(explicit, list) else []
     unknown = [n for n in names if n not in sources]
     if unknown:
-        logger.warning("secrets.sources names unknown source(s): %s (known: %s)",
-                       ", ".join(unknown), ", ".join(sources) or "none")
+        logger.warning("secrets.sources names %d unknown sources (%d registered)", len(unknown), len(sources))
     order = dict.fromkeys([n for n in names if n in sources] + list(sources))  # insertion-ordered set
 
     enabled: list[SecretSource] = []

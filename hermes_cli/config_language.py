@@ -33,7 +33,7 @@ def display_language_error(value: str) -> Optional[str]:
     if resolve_display_language(value) is not None:
         return None
     from agent.i18n import supported_languages
-    return (f"✗ Unknown language {value!r} for {DISPLAY_LANGUAGE_KEY}. Available: "
+    return (f"✗ Unknown language for {DISPLAY_LANGUAGE_KEY}. Available: "
             f"{', '.join(supported_languages())}.\n  Install a language pack plugin "
             "(hgnull plugins install <pack>) or drop <HGNULL_HOME>/locales/<id>.yaml to add one.")
 

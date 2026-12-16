@@ -9,12 +9,14 @@ from hermes_cli.anon_sign_in import Code, SignInState, UPGRADE_CANCELLED, UPGRAD
 
 
 def render_sign_in_cli_code(
-    state: Code, *, open_browser: bool = False, chat: bool = True, printer=print) -> None:
-    """Print the ``Code`` state alone: the link, the code, and the do-not-share line."""
+    state: Code, *, open_browser: bool = False, chat: bool = True, printer=print) -> bool:
+    """Return whether the instructions reached a terminal or browser."""
     from hermes_cli.auth_device_flow import _print_device_code_instructions
-    _print_device_code_instructions(
+    delivered = _print_device_code_instructions(
         state.link, state.code, open_browser=open_browser, swallow_open_errors=True)
-    printer(f"  {state.copy_with_wait if chat else state.copy}")
+    if delivered:
+        printer(f"  {state.copy_with_wait if chat else state.copy}")
+    return delivered
 
 
 def drain_sign_in_copy(gen: Iterator[SignInState], *, chat: bool = True, on_terminal=None) -> str:
@@ -51,7 +53,10 @@ def render_sign_in_cli(
                 printer(UPGRADE_START)
                 started = True
             if state.kind == "code":
-                _core.render_sign_in_cli_code(state, open_browser=open_browser, chat=chat, printer=printer)
+                if not _core.render_sign_in_cli_code(state, open_browser=open_browser, chat=chat, printer=printer):
+                    with contextlib.suppress(Exception):
+                        gen.close()
+                    return 1
                 continue
             if state.kind == "waiting":
                 if not chat:          # in a chat the wait line already rode the code

@@ -4,40 +4,20 @@ Complete guide for managing the PR lifecycle. Each section shows the `gh` way fi
 
 ## Prerequisites
 
-- Authenticated with GitHub (see `github-auth` skill)
+- Authenticated with GitHub (see `auth.md`)
 - Inside a git repository with a GitHub remote
 
 ### Quick Auth Detection
 
-```bash
-# Determine which method to use throughout this workflow
-if command -v gh &>/dev/null && gh auth status &>/dev/null; then
-  AUTH="gh"
-else
-  AUTH="git"
-  # Ensure we have a token for API calls
-  if [ -z "$GITHUB_TOKEN" ]; then
-    if _hermes_env="${HGNULL_HOME:-$HOME/.hgnull}/.env"; [ -f "$_hermes_env" ] && grep -q "^GITHUB_TOKEN=" "$_hermes_env"; then
-      GITHUB_TOKEN=$(grep "^GITHUB_TOKEN=" "$_hermes_env" | head -1 | cut -d= -f2 | tr -d '\n\r')
-    elif grep -q "github.com" ~/.git-credentials 2>/dev/null; then
-      GITHUB_TOKEN=$(uv run python "${HGNULL_HOME:-$HOME/.hgnull}/skills/github/github-auth/scripts/git-credential-token.py")
-    fi
-  fi
-fi
-echo "Using: $AUTH"
-```
-
-### Extracting Owner/Repo from the Git Remote
-
-Many `curl` commands need `owner/repo`. Extract it from the git remote:
+Set `GITHUB_SKILL_DIR` to the trusted skill directory. Stop if setup fails. Use the
+examples for the detected method. When working outside a repository, supply
+the intended owner and repository explicitly.
 
 ```bash
-# Works for both HTTPS and SSH remote URLs
-REMOTE_URL=$(git remote get-url origin)
-OWNER_REPO=$(echo "$REMOTE_URL" | sed -E 's|.*github\.com[:/]||; s|\.git$||')
-OWNER=$(echo "$OWNER_REPO" | cut -d/ -f1)
-REPO=$(echo "$OWNER_REPO" | cut -d/ -f2)
-echo "Owner: $OWNER, Repo: $REPO"
+source "${GITHUB_SKILL_DIR:?Set the trusted GitHub skill directory}/scripts/gh-env.sh" || exit 1
+OWNER=$GH_OWNER
+REPO=$GH_REPO
+OWNER_REPO=$GH_OWNER_REPO
 ```
 
 ---
@@ -121,7 +101,7 @@ Options: `--draft`, `--reviewer user1,user2`, `--label "enhancement"`, `--base d
 BRANCH=$(git branch --show-current)
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   -H "Accept: application/vnd.github.v3+json" \
   https://api.github.com/repos/$OWNER/$REPO/pulls \
   -d "{
@@ -153,48 +133,35 @@ gh pr checks --watch
 **With git + curl:**
 
 ```bash
-# Get the latest commit SHA on the current branch
-SHA=$(git rev-parse HEAD)
+# Read the PR head from GitHub before checking that revision.
+set -o pipefail
+API="https://api.github.com/repos/$OWNER/$REPO"
+SHA=$(curl --disable --fail --silent \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
+  "$API/pulls/$PR_NUMBER" | python3 -c 'import json,sys; print(json.load(sys.stdin)["head"]["sha"])') || exit 1
+[[ $SHA =~ ^[0-9a-f]{40}$ ]] || exit 1
 
-# Query the combined status
-curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
-  https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-  | python -c "
-import sys, json
+# Read both status contexts and check runs, including response pagination.
+PAGE=1
+for endpoint in status check-runs; do
+  curl --disable --fail --silent --show-error \
+    --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
+    "$API/commits/$SHA/$endpoint?per_page=100&page=$PAGE" |
+    python3 -c 'import json, sys
 data = json.load(sys.stdin)
-print(f\"Overall: {data['state']}\")
-for s in data.get('statuses', []):
-    print(f\"  {s['context']}: {s['state']} - {s.get('description', '')}\")"
-
-# Also check GitHub Actions check runs (separate endpoint)
-curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
-  https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/check-runs \
-  | python -c "
-import sys, json
-data = json.load(sys.stdin)
-for cr in data.get('check_runs', []):
-    print(f\"  {cr['name']}: {cr['status']} / {cr['conclusion'] or 'pending'}\")"
-```
-
-### Poll Until Complete (git + curl)
-
-```bash
-# Simple polling loop — check every 30 seconds, up to 10 minutes
-SHA=$(git rev-parse HEAD)
-for i in $(seq 1 20); do
-  STATUS=$(curl -s \
-    -H "Authorization: token $GITHUB_TOKEN" \
-    https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-    | python -c "import sys,json; print(json.load(sys.stdin)['state'])")
-  echo "Check $i: $STATUS"
-  if [ "$STATUS" = "success" ] || [ "$STATUS" = "failure" ] || [ "$STATUS" = "error" ]; then
-    break
-  fi
-  sleep 30
+print("Total", data["total_count"])
+for item in data["statuses"] if "statuses" in data else data["check_runs"]:
+    print(item.get("context") or item.get("name"), item.get("state") or item.get("status"), item.get("conclusion"))' || exit 1
 done
 ```
+
+Repeat the loop with increasing `PAGE` until both totals are covered. Inspect the latest status per context
+and the status and conclusion of each check run. Repeat both reads while
+work is pending. Recheck the PR head before reporting results and restart
+verification if the SHA changed. Report CI as passing only when the expected
+checks and statuses are present and successful. Report unavailable evidence,
+failed checks, or an empty result explicitly. A combined status by itself
+does not cover check runs.
 
 ## 5. Auto-Fixing CI Failures
 
@@ -219,7 +186,7 @@ BRANCH=$(git branch --show-current)
 
 # List workflow runs on this branch
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   "https://api.github.com/repos/$OWNER/$REPO/actions/runs?branch=$BRANCH&per_page=5" \
   | python -c "
 import sys, json
@@ -230,7 +197,7 @@ for r in runs:
 # Get failed job logs (download as zip, extract, read)
 RUN_ID=<run_id>
 curl -s -L \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/actions/runs/$RUN_ID/logs \
   -o ~/.hgnull/cache/scratch/ci-logs.zip
 cd ~/.hgnull/cache/scratch && unzip -o ci-logs.zip -d ci-logs
@@ -282,7 +249,7 @@ PR_NUMBER=<number>
 
 # Merge the PR via API (squash)
 curl -s -X PUT \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/merge \
   -d "{
     \"merge_method\": \"squash\",
@@ -306,12 +273,12 @@ Merge methods: `"merge"` (merge commit), `"squash"`, `"rebase"`
 # Auto-merge requires the repo to have it enabled in settings.
 # This uses the GraphQL API since REST doesn't support auto-merge.
 PR_NODE_ID=$(curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['node_id'])")
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/graphql \
   -d "{\"query\": \"mutation { enablePullRequestAutoMerge(input: {pullRequestId: \\\"$PR_NODE_ID\\\", mergeMethod: SQUASH}) { clientMutationId } }\"}"
 ```
@@ -348,7 +315,7 @@ git push -u origin HEAD
 
 | Action | gh | git + curl |
 |--------|-----|-----------|
-| List my PRs | `gh pr list --author @me` | `curl -s -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$OWNER/$REPO/pulls?state=open"` |
+| List my PRs | `gh pr list --author @me` | `curl -s --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' "https://api.github.com/repos/$OWNER/$REPO/pulls?state=open"` |
 | View PR diff | `gh pr diff` | `git diff main...HEAD` (local) or `curl -H "Accept: application/vnd.github.diff" ...` |
 | Add comment | `gh pr comment N --body "..."` | `curl -X POST .../issues/N/comments -d '{"body":"..."}'` |
 | Request review | `gh pr edit N --add-reviewer user` | `curl -X POST .../pulls/N/requested_reviewers -d '{"reviewers":["user"]}'` |

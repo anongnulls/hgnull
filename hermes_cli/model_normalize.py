@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Optional
 
+
 # First hyphen-delimited token of a bare model name → vendor slug used by aggregator APIs
 # ("claude-sonnet-4.6" → "anthropic/claude-sonnet-4.6").
 _VENDOR_PREFIXES: dict[str, str] = {
@@ -228,7 +229,7 @@ def normalize_model_for_provider(model_input: str, target_provider: str) -> str:
     try:
         normalized = profile.normalize_model_id(name) if profile is not None else None
     except Exception:  # a plugin hook failing must not break normalization: generic rules take over
-        logging.getLogger(__name__).debug("normalize_model_id(%s) failed", provider, exc_info=True)
+        logging.getLogger(__name__).debug("Model ID normalization failed")
         normalized = None
     if normalized:
         return normalized

@@ -25,6 +25,7 @@ def test_whoami_failure_through_the_env_proxy_after_socks_fallback_hides_its_sec
     monkeypatch.setitem(sys.modules, "aiohttp_socks", None)
     monkeypatch.setattr(matrix_adapter, "gateway_trust_env", lambda: True)
     monkeypatch.setattr("plugins.platforms.matrix.session_proxy.gateway_trust_env", lambda: True)
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("MATRIX_PROXY", "socks5://127.0.0.1:1080")
     monkeypatch.setenv("HTTPS_PROXY", f"http://bob:{PASSWORD}#x@127.0.0.1:1")
     adapter = matrix_adapter.MatrixAdapter(PlatformConfig(

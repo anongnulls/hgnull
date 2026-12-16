@@ -17,6 +17,7 @@ import queue
 import sys
 import threading
 import time
+
 from hermes_dir_acl import make_user_dir
 
 logger = logging.getLogger(__name__)
@@ -221,8 +222,7 @@ class WorkerRPC:
         except RuntimeError:
             pass
         else:
-            logger.warning('synchronous_rpc_on_event_loop: %s on thread %s; caller: %s',
-                           method, threading.current_thread().name, _caller_summary())
+            logger.warning("synchronous_rpc_on_event_loop: blocking session store call detected")
             raise WorkerRPCRefused('synchronous_rpc_on_event_loop')
         from websockets.exceptions import ConnectionClosed
         with self.lock:
@@ -455,8 +455,10 @@ class RuntimeSessionStore(RuntimeSessionCompressionMixin, RuntimeSessionLifecycl
                     remaining = RECEIPT_RECOVERY_S - (time.monotonic() - started)
                 if remaining <= 0 or remaining < slowest:
                     raise
-                logger.warning('worker.persist seq %s: %s; resending on a new connection (%.0fs left)',
-                               entry['sequence'], exc, remaining)
+                logger.warning(
+                    "Worker persistence failed (%s). Resending on a new connection (%.0fs left).",
+                    type(exc).__name__, remaining,
+                )
 
     @staticmethod
     def _owner_unreachable(exc):

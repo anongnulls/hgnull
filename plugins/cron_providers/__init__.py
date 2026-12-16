@@ -50,13 +50,11 @@ def _iter_provider_dirs() -> list[tuple[str, Path]]:
 def find_provider_dir(name: str) -> Optional[Path]:
     """Resolve a provider name to its directory (bundled first, then user-installed)."""
     bundled = _loader.plugin_child_dir(_CRON_PLUGINS_DIR, name)
-    if bundled is None:
-        return None
-    if bundled.is_dir() and (bundled / "__init__.py").exists():
+    if bundled is not None:
         return bundled
     user_dir = _loader.user_plugins_dir()
-    user = user_dir / name if user_dir else None
-    return user if user and user.is_dir() and _is_cron_provider_dir(user) else None
+    user = _loader.plugin_child_dir(user_dir, name) if user_dir else None
+    return user if user and _is_cron_provider_dir(user) else None
 
 
 def discover_cron_schedulers() -> list[tuple[str, str, bool]]:

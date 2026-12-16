@@ -7,6 +7,8 @@ warming stops for the session (#159767). Real agent credential code and the real
 the wire (``httpx.Client.send``) and the OAuth refresh POST are stand-ins.
 """
 
+from tests.fixture_security import write_fixture
+
 import json
 import os
 import time
@@ -92,9 +94,9 @@ def bound_pool(tmp_path, monkeypatch):
         provider="anthropic", id="bound", label="bound", auth_type="oauth", priority=0, source="manual:hermes_pkce",
         access_token=ARMED, refresh_token="fake-refresh", expires_at_ms=int((time.time() + 8 * 3600) * 1000),
         base_url=_BASE)
-    (home / "auth.json").write_text(json.dumps({
+    write_fixture(home / "auth.json", json.dumps({
         "credential_pool": {"anthropic": [row.to_dict()]}, "suppressed_sources": {"anthropic": ["claude_code"]},
-    }), encoding="utf-8")
+    }))
     monkeypatch.setattr(anthropic_credentials, "refresh_anthropic_oauth_pure",
                         lambda *a, **k: pytest.fail("a fresh row must not be renewed by POST"))
     return home, load_pool("anthropic")

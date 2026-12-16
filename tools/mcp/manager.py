@@ -182,7 +182,7 @@ async def _connect_server(name: str, config: dict) -> _conn.MCPServerTask:
             try:
                 await server.shutdown()
             except Exception as shutdown_exc:
-                logger.debug("MCP server '%s' shutdown during orphan-reap failed: %s", name, shutdown_exc)
+                logger.debug("MCP server shutdown during orphan-reap failed: %s", type(shutdown_exc).__name__)
         raise
     finally:
         if scope_token is not None:

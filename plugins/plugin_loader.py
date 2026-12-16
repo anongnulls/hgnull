@@ -94,33 +94,58 @@ def user_plugins_dir() -> Optional[Path]:
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
-def plugin_child_dir(root: Path, name: str) -> Optional[Path]:
-    """``root / name`` when *name* is a plain plugin directory name, else None (treated as not found)."""
-    return root / name if isinstance(name, str) and _PLUGIN_NAME_RE.fullmatch(name) else None
+def _redirected(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
 def is_direct_child(path: Path, root: Path) -> bool:
-    """Whether *path* really sits directly under *root*, both as written and resolved. Resolved,
-    because ``Path.parents`` is lexical (``root / "../../x"`` lists *root* among its parents); as
-    written, because a user-dir symlink into *root* must not count as bundled (it would load
-    in-process past ``plugins.isolation: host``, and can be swapped between check and import)."""
-    return path.parent == root and path.resolve().parent == root.resolve()
+    """A bundled package must be an actual child, never a lexical escape or alias."""
+    return (path.parent == root and path.name not in ("", ".", "..")
+            and not _redirected(root) and not _redirected(path))
 
 
-def iter_plugin_dirs(root: Path) -> list[Path]:
-    """Sorted child dirs of *root* that have an ``__init__.py`` (skips ``_``/``.`` names)."""
-    if not root.is_dir():
+def _plugin_sources(directory: Path) -> list[Path]:
+    """Collect direct source files before publishing or executing any package module."""
+    if ".." in directory.parts or not is_direct_child(directory, directory.parent) or not directory.is_dir():
         return []
-    dirs: list[Path] = []
-    for child in sorted(root.iterdir()):
-        if child.name.startswith(("_", ".")):
+    sources = []
+    for path in directory.iterdir():
+        if path.suffix == ".py" or path.name == "plugin.yaml":
+            if _redirected(path) or not path.is_file():
+                return []
+            if path.suffix == ".py":
+                sources.append(path)
+    return sources if directory / "__init__.py" in sources else []
+
+
+def iter_plugin_dirs(root: Path, *, name: Optional[str] = None) -> list[Path]:
+    """Select real packages from the filesystem, never construct a path from a supplied name."""
+    if name is not None and (not isinstance(name, str) or not _PLUGIN_NAME_RE.fullmatch(name)):
+        return []
+    if _redirected(root) or not root.is_dir():
+        return []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return []
+    dirs = []
+    for child in children:
+        if (name is not None and child.name != name) or not _PLUGIN_NAME_RE.fullmatch(child.name):
             continue
         try:
-            if child.is_dir() and (child / "__init__.py").exists():
+            if _plugin_sources(child):
                 dirs.append(child)
         except OSError as exc:  # one mode-000 / ACL-denied child must not abort the listing
-            _log.warning("Skipping unreadable plugin directory %s: %s", child, exc)
+            _log.warning("Skipping unreadable plugin directory: %s", type(exc).__name__)
     return dirs
+
+
+def plugin_child_dir(root: Path, name: str) -> Optional[Path]:
+    """Match a configured provider against installed packages in one trusted root."""
+    if not name:
+        return None
+    matches = iter_plugin_dirs(root, name=name)
+    return matches[0] if matches else None
 
 
 def read_plugin_description(plugin_dir: Path) -> str:
@@ -258,8 +283,7 @@ def load_plugin_module(module_name: str, plugin_dir: Path, *, parents: tuple[str
     Order matters: parents first (relative imports need them), then siblings as ``module_name.<stem>``
     (so ``from ._x import Y`` resolves), then the module. Finally child is bound onto parent and
     siblings onto module — the shape normal imports produce, which monkeypatch relies on."""
-    init_file = plugin_dir / "__init__.py"
-    if not init_file.exists():
+    if ".." in plugin_dir.parts:
         return None
     if synthetic_namespace:  # user code: never imported in-process under plugins.isolation: host
         from hermes_cli.plugin_isolation import in_process_import_refusal
@@ -291,7 +315,7 @@ def load_plugin_module(module_name: str, plugin_dir: Path, *, parents: tuple[str
     outermost = module_name not in _LOAD_OWNERS  # the RLock re-enters on this thread's recursive loads
     _LOAD_OWNERS.setdefault(module_name, me)
     try:
-        return _load_plugin_module_locked(module_name, plugin_dir, init_file, parents, logger,
+        return _load_plugin_module_locked(module_name, plugin_dir, parents, logger,
                                           synthetic_namespace)
     finally:
         if outermost:
@@ -300,9 +324,16 @@ def load_plugin_module(module_name: str, plugin_dir: Path, *, parents: tuple[str
         lock.release()
 
 
-def _load_plugin_module_locked(module_name: str, plugin_dir: Path, init_file: Path,
+def _load_plugin_module_locked(module_name: str, plugin_dir: Path,
                                parents: tuple[str, ...], logger: logging.Logger,
                                synthetic_namespace: Optional[str]) -> Optional[Any]:
+    try:
+        sources = _plugin_sources(plugin_dir)
+    except OSError:
+        return None
+    if not sources:
+        return None
+    init_file = plugin_dir / "__init__.py"
     # A synthetic package shell has no __file__; only reuse modules loaded from disk.
     cached = sys.modules.get(module_name)
     if cached is not None and getattr(cached, "__file__", None):
@@ -316,7 +347,7 @@ def _load_plugin_module_locked(module_name: str, plugin_dir: Path, init_file: Pa
     if mod is None:
         return None
     loaded_submodules = []
-    for sub_file in plugin_dir.glob("*.py"):
+    for sub_file in sources:
         full_sub_name = f"{module_name}.{sub_file.stem}"
         if sub_file.name == "__init__.py" or full_sub_name in sys.modules:
             continue

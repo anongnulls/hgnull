@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import NoReturn, Optional
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.urllib_security import open_tls_or_loopback_url, require_tls_or_loopback
 
 
@@ -50,6 +51,10 @@ def _resolve_connector_url(override: Optional[str]) -> Optional[str]:
     return raw.rstrip("/").removesuffix("/relay")
 
 
+class _EnrollmentError(RuntimeError):
+    """Only fixed operator guidance belongs here. Response bodies and URLs can carry credentials."""
+
+
 def _post_enroll(
     *,
     connector_base_url: str,
@@ -77,34 +82,33 @@ def _post_enroll(
         with open_tls_or_loopback_url(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            detail = (json.loads(exc.read().decode()) or {}).get("error", "")
-        except Exception:
-            pass
+        exc.close()  # Error bodies can echo enrollment credentials.
         if exc.code == 401:
             message = (
                 "Connector rejected the caller identity (401). Your Custom Portal "
                 "token could not be verified — try `hgnull auth add nous` and retry."
             )
         elif exc.code == 403:
-            message = detail or "Enrollment token invalid, expired, already used, or tenant mismatch (403)."
+            message = "Enrollment token invalid, expired, already used, or tenant mismatch (403)."
         else:
-            message = f"Connector returned HTTP {exc.code}" + (f": {detail}" if detail else "")
-        raise RuntimeError(message) from exc
+            status = f" ({int(exc.code)})" if isinstance(exc.code, int) and 100 <= exc.code <= 599 else ""
+            message = f"Connector rejected the enrollment request{status}. Check the connector configuration."
+        raise _EnrollmentError(message) from None
     except urllib.error.URLError as exc:
-        raise RuntimeError(
-            f"Could not reach the connector at {connector_base_url}: {exc.reason}"
-        ) from exc
+        if isinstance(exc.reason, str) and exc.reason.startswith("redirect refused:"):
+            raise _EnrollmentError("Connector redirect refused. Check the connector URL.") from None
+        raise _EnrollmentError("Could not reach the connector. Check the connector URL.") from None
+    except (ValueError, OSError):
+        raise _EnrollmentError("Could not read the connector response.") from None
 
     if not isinstance(payload, dict) or not payload.get("secret"):
-        raise RuntimeError("Connector returned an unexpected response (no secret).")
+        raise _EnrollmentError("Connector returned an unexpected response (no secret).")
     return payload
 
 
 def _fail(*lines: str) -> NoReturn:
     for line in lines:
-        print(line)
+        print(display_text(line))
     sys.exit(1)
 
 
@@ -139,9 +143,9 @@ def cmd_gateway_enroll(args) -> None:
     # Before the identity token is resolved: that may refresh it with the IdP.
     try:
         require_tls_or_loopback(connector_base_url)
-    except ValueError as exc:
+    except ValueError:
         _fail(
-            f"✗ Enrollment failed: connector URL {exc}. Enrollment sends your identity and "
+            "✗ Enrollment failed: invalid connector URL. Enrollment sends your identity and "
             "enrollment tokens and receives the relay secret; use the connector's wss:// or "
             "https:// address."
         )
@@ -161,9 +165,9 @@ def cmd_gateway_enroll(args) -> None:
                 "✗ You're not logged into Custom Portal.",
                 "  Run `hgnull setup` (or `hgnull auth add nous`) first, then retry.",
             )
-        _fail(f"✗ Could not resolve a Custom Portal access token: {exc}")
-    except Exception as exc:
-        _fail(f"✗ Could not resolve a caller-identity token: {exc}")
+        _fail("✗ Could not resolve a Custom Portal access token. Check your login and retry.")
+    except Exception:
+        _fail("✗ Could not resolve a caller-identity token. Check your identity provider settings.")
 
     try:
         result = _post_enroll(
@@ -172,10 +176,11 @@ def cmd_gateway_enroll(args) -> None:
             enrollment_token=enrollment_token,
             gateway_id=gateway_id,
         )
-    except RuntimeError as exc:
+    except _EnrollmentError as exc:
         _fail(f"✗ Enrollment failed: {exc}")
+    except Exception:
+        _fail("✗ Enrollment failed. Check your connector URL and relay configuration.")
 
-    tenant = str(result.get("tenant") or "")
     resolved_gateway_id = str(result.get("gatewayId") or gateway_id)
 
     # Persist idempotently; save_env_value writes the sensitive values to ~/.hermes/.env and never
@@ -198,17 +203,16 @@ def cmd_gateway_enroll(args) -> None:
             continue
         try:
             save_env_value(key, value)
-        except Exception as exc:
-            _fail(f"✗ Failed to write {key} to .env: {exc}")
+        except Exception:
+            _fail("✗ Failed to write the relay configuration to .env. Check file permissions.")
 
-    from hermes_cli.config import get_env_path
-
-    print(f'✓ Enrolled gateway "{resolved_gateway_id}"' + (f" for tenant {tenant}" if tenant else ""))
-    print()
-    print(f"  Wrote to {get_env_path()}:")
-    for key, value in to_write.items():
-        shown = "<hidden>" if key in ("GATEWAY_RELAY_SECRET", "GATEWAY_RELAY_DELIVERY_KEY") else value
-        print(f"    {key}={shown}")
+    # Even returned names and explicit URLs can contain credentials. Report only
+    # what was configured, without echoing any part of the connector response.
+    print("✓ Enrolled gateway and saved the relay configuration to .env.")
+    if explicit_urls["GATEWAY_RELAY_URL"]:
+        print("  Saved the relay URL.")
+    if explicit_urls["GATEWAY_RELAY_WAKE_URL"]:
+        print("  Saved the wake URL.")
     print()
     # GATEWAY_RELAY_URL / GATEWAY_RELAY_WAKE_URL are process-global deployment stamps
     # (agent/secret_scope.py): a multiplexed gateway reads them from the PROCESS environment only,

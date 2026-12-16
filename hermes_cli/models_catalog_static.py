@@ -6,6 +6,7 @@ maps. Split out of ``hermes_cli.models``.
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 
@@ -456,7 +457,9 @@ def _admit_plugin_provider(pp) -> None:
         _AGGREGATOR_PROVIDERS.add(pp.name)
 
 
-_PROVIDER_LABELS: dict[str, str] = {p.slug: p.label for p in CANONICAL_PROVIDERS}
+# Snapshot before plugin admission. Only these labels belong in public diagnostics.
+_BUILTIN_PROVIDER_LABELS = MappingProxyType({p.slug: p.label for p in CANONICAL_PROVIDERS})
+_PROVIDER_LABELS: dict[str, str] = dict(_BUILTIN_PROVIDER_LABELS)
 _PROVIDER_LABELS["custom"] = "Custom endpoint"  # special case: not a named provider
 
 

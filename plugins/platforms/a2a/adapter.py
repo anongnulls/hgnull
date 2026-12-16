@@ -342,7 +342,7 @@ class A2AAdapter(BasePlatformAdapter):
         try:
             self._httpd = _http_server_class(self.host)((self.host, self.port), A2ARequestHandler)
         except OSError as e:
-            logger.error("A2A: could not bind %s:%s — %s", self.host, self.port, e)
+            logger.error("A2A: could not bind listener (%s)", type(e).__name__)
             self._set_fatal_error("bind_failed", f"A2A bind failed: {e}", retryable=True)
             return False
         self._httpd.daemon_threads = True
@@ -351,16 +351,16 @@ class A2AAdapter(BasePlatformAdapter):
         self._watchdog_stop.clear()  # disconnect sets it; reset for reconnection
         self._watchdog_thread = _daemon_thread(self._watchdog_loop, "a2a-watchdog")
         self._mark_connected()
-        logger.info("A2A: serving Agent Card + JSON-RPC on http://%s:%s (%s) as %r; %d routed agent(s)", self.host, self.port,
-                    "localhost-only" if self._security_context.localhost_only() else "REMOTE (bearer auth)", self.agent_name, len(self._agents))
+        logger.info("A2A: serving Agent Card + JSON-RPC (%s), %d routed agent(s)",
+                    "localhost-only" if self._security_context.localhost_only() else "REMOTE (bearer auth)", len(self._agents))
         sec = self._security_context
         if sec.unusable_peer_tokens:
             logger.error("A2A: A2A_PEER_TOKENS is set but has no name:token pair (expected \"alice:tok1,bob:tok2\"); %s",
                          "only the shared A2A_BEARER_TOKEN is accepted." if sec.bearer_token
                          else "every request is refused (401) until it is fixed.")
         if sec.dispatch_fails_closed():
-            logger.error("A2A: exposed on non-loopback bind %s with no A2A_TRUSTED_PEERS; every dispatch will be refused (403). "
-                         "Set A2A_TRUSTED_PEERS, or A2A_ALLOW_ALL_USERS=true for a trusted network.", self.host)
+            logger.error("A2A: exposed on non-loopback bind with no A2A_TRUSTED_PEERS; every dispatch will be refused (403). "
+                         "Set A2A_TRUSTED_PEERS, or A2A_ALLOW_ALL_USERS=true for a trusted network.")
         self._wire_plugin_handlers(None)  # plugin-registered native handlers
         return True
 

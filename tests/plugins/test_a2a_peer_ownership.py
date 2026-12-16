@@ -20,6 +20,7 @@ _ALICE, _BOB = ({"Authorization": f"Bearer {t}"} for t in ("tok-alice", "tok-bob
 
 def _named_peers(monkeypatch) -> None:
     monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_PEER_TOKENS", "alice:tok-alice,bob:tok-bob")
 
 

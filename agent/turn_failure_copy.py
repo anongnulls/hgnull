@@ -483,6 +483,13 @@ def limit_reset_copy(resets_at: float, now: Optional[float] = None) -> str:
     return f"Limit resets at {time.strftime('%H:%M', time.localtime(resets_at))} (in {wait})."
 
 
+def _model_picker_command() -> str:
+    """Open the current profile's model picker without including provider input."""
+    from hermes_constants import profile_cli_selector
+
+    return f"hgnull {profile_cli_selector()}model"
+
+
 def oauth_relogin_command(provider: Any) -> str:
     """The exact re-login command for a rejected OAuth grant, naming the provider slug and the active
     named profile: a profile's credentials are its own (93889b770da), so a bare ``hgnull auth`` from
@@ -495,14 +502,14 @@ def oauth_relogin_command(provider: Any) -> str:
         return f"hgnull {profile_cli_selector()}portal"
     if slug == QWEN_OAUTH_PROVIDER:
         # `auth add` only re-reads the discontinued login's token file; `hermes model` picks a replacement.
-        return f"hgnull {profile_cli_selector()}model"
+        return _model_picker_command()
     return external_cli_relogin_command(slug) or f"hgnull {profile_cli_selector()}auth add {slug} --type oauth"
 
 
 # Qwen OAuth was discontinued upstream (2026-04-15): no sign-in renews its token, so every
 # surface names one remedy, an API-key Qwen provider picked in `hermes model` (#161244).
 QWEN_OAUTH_PROVIDER = "qwen-oauth"
-_QWEN_API_KEY_PROVIDERS = ("alibaba-token-plan", "alibaba-coding-plan", "alibaba")
+_QWEN_REPLACEMENT_PROVIDERS = ("alibaba-token-plan", "alibaba-coding-plan", "alibaba")
 _DISCONTINUED_LOGIN_COPY = "{label} rejected your saved sign-in, so the model can't be reached. {remedy}"
 
 
@@ -513,10 +520,10 @@ def discontinued_login_remedy(provider: Any, *, command: str = "") -> str:
     if str(provider or "").strip().lower() != QWEN_OAUTH_PROVIDER:
         return ""
     # A config key takes the slug, not the label: name both when the remedy is a `config set`.
-    *rest, last = (provider_label_for(slug) + (f" (`{slug}`)" if command else "") for slug in _QWEN_API_KEY_PROVIDERS)
+    *rest, last = (provider_label_for(slug) + (f" (`{slug}`)" if command else "") for slug in _QWEN_REPLACEMENT_PROVIDERS)
     return (
         "Qwen OAuth sign-in was discontinued, so hgnull can't sign you in again: switch to an "
-        f"API-key Qwen provider with `{command or oauth_relogin_command(provider)}`: {', '.join(rest)} or {last}."
+        f"API-key Qwen provider with `{command or _model_picker_command()}`: {', '.join(rest)} or {last}."
     )
 
 

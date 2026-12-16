@@ -11,7 +11,6 @@ requires explicit opt-in and is never inherited by stdio MCP servers.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -94,15 +93,22 @@ class IsolatedHomeLayout:
     tmp: Path
 
 
-def sanitize_isolation_slug(raw: str | None, *, fallback: str = "default") -> str:
+def sanitize_isolation_slug(raw: str | None, *, fallback: str = "default", legacy: bool = False) -> str:
     """Return a filesystem-safe, traversal-free lowercase slug."""
     text = str(raw or "").strip().lower()
     cleaned = _SAFE_SLUG_RE.sub("-", text).strip("-_")
     if not cleaned or cleaned in {".", ".."}:
         return fallback
     if len(cleaned) > 64:
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
-        cleaned = f"{cleaned[:55].rstrip('-_')}-{digest}"
+        if legacy:
+            # Read-only lookup for existing local profiles. The suffix disambiguates
+            # old directory names and is not an authentication decision.
+            import hashlib
+            suffix = hashlib.sha256(text.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+            return f"{cleaned[:55].rstrip('-_')}-{suffix}"
+        from agent.fingerprints import persistent_digest
+        digest = persistent_digest(text, purpose="isolation-slug")[:24]
+        cleaned = f"{cleaned[:39].rstrip('-_')}-{digest}"
     return cleaned
 
 
@@ -162,6 +168,15 @@ def _resolve_layout(category: str, slug: str, *, hermes_home: str | Path | None 
     )
 
 
+def _profile_slug(name: str, fallback: str, parent: Path) -> str:
+    current = sanitize_isolation_slug(name, fallback=fallback)
+    if not (parent / current).exists():
+        old = sanitize_isolation_slug(name, fallback=fallback, legacy=True)
+        if old != current and (parent / old).is_dir():
+            return old
+    return current
+
+
 def resolve_provider_home(
     driver: str,
     *,
@@ -169,7 +184,7 @@ def resolve_provider_home(
     create: bool = True,
 ) -> IsolatedHomeLayout:
     """Resolve (and optionally create 0700) ``<HGNULL_HOME>/providers/<driver>/`` layout."""
-    slug = sanitize_isolation_slug(driver, fallback="provider")
+    slug = _profile_slug(driver, "provider", _resolve_base_home(hermes_home) / "providers")
     return _resolve_layout("providers", slug, hermes_home=hermes_home, create=create)
 
 
@@ -180,7 +195,7 @@ def resolve_mcp_home(
     create: bool = True,
 ) -> IsolatedHomeLayout:
     """Resolve (and optionally create 0700) ``<HGNULL_HOME>/mcp/<server-id>/`` layout."""
-    slug = sanitize_isolation_slug(server_id, fallback="default")
+    slug = _profile_slug(server_id, "default", _resolve_base_home(hermes_home) / "mcp")
     return _resolve_layout("mcp", slug, hermes_home=hermes_home, create=create)
 
 

@@ -18,13 +18,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from hermes_cli.config import redact_key
 from hermes_cli.config_backend import ConfigBackendUnavailable, require_file_tooling
 from hermes_cli.web_deps import late
-from hermes_cli.web_server_files import _path_is_under
+from hermes_cli.web_server_files import _hosted_fs_read_guard, _managed_files_policy
+from hermes_cli.web_paths import local_path, read_regular
 from hermes_cli.web_server_gateway import _restart_gateway_after
 from hermes_cli.web_server_memory import _normalize_memory_provider_name, _require_memory_provider_ready
 from hermes_cli.web_models import (
@@ -44,7 +44,6 @@ router = APIRouter()
 _discover_memory_provider_statuses = late("_discover_memory_provider_statuses", "hermes_cli.web_server_memory")
 _gateway_subcommand = late("_gateway_subcommand", "hermes_cli.web_server_gateway")
 _config_profile_scope = late("_config_profile_scope", "hermes_cli.web_server_profiles")
-_resolve_profile_dir = late("_resolve_profile_dir", "hermes_cli.web_server_profiles")
 _spawn_hermes_action = late("_spawn_hermes_action", "hermes_cli.web_server_gateway")
 _write_platform_enabled = late("_write_platform_enabled", "hermes_cli.web_server_messaging")
 get_hermes_home = late("get_hermes_home", "hermes_cli.config")
@@ -79,8 +78,8 @@ def _pairing_store(profile: Optional[str] = None):
     requested = (profile or "").strip()
     if not requested or requested.lower() == "current":
         return PairingStore()
-    _resolve_profile_dir(requested)  # 400/404 on an unknown profile
-    return PairingStore(profile=requested)
+    from hermes_cli.web_server_profiles import checked_profile_id
+    return PairingStore(profile=checked_profile_id(requested))
 
 
 @router.get("/api/pairing")
@@ -597,7 +596,10 @@ async def run_security_audit(profile: Optional[str] = None):
 def _dashboard_backup_dir(profile: Optional[str] = None) -> Path:
     """``<profile home>/backups`` — the archive belongs to the profile it backs up."""
     with _config_profile_scope(profile):
-        return get_hermes_home() / "backups"
+        directory = get_hermes_home().resolve() / "backups"
+    if directory.is_symlink() or directory.resolve() != directory:
+        raise HTTPException(403, "Invalid profile backup directory")
+    return directory
 
 
 def refuse_without_config_file(what: str) -> None:
@@ -631,26 +633,43 @@ async def run_backup(body: BackupRequest, profile: Optional[str] = None):
 
 
 def _dashboard_backup_path(archive: str, profile: Optional[str]) -> Path:
-    """``archive`` resolved, when it is a file in this profile's backups directory (403/404 else)."""
+    """Select an existing, ordinary ZIP directly from the requested profile's backups."""
+    directory = _dashboard_backup_dir(profile)
+    source = local_path(archive)
+    if source.suffix.lower() != ".zip" or source.parent != directory:
+        raise HTTPException(403, "Invalid dashboard backup")
     try:
-        backup_dir = _dashboard_backup_dir(profile).expanduser().resolve(strict=False)
-        target = Path(archive).expanduser().resolve(strict=True)
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name != source.name:
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    raise HTTPException(403, "Invalid dashboard backup")
+                return Path(entry.path)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Backup not found")
-    except (OSError, RuntimeError):
-        raise HTTPException(status_code=400, detail="Invalid backup path")
-    if not _path_is_under(backup_dir, target):
-        raise HTTPException(status_code=403, detail="Backup is outside the dashboard backup directory")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Backup not found")
-    return target
+        pass
+    except OSError:
+        raise HTTPException(400, "Invalid backup directory") from None
+    raise HTTPException(404, "Backup not found")
+
+
+def _open_dashboard_backup(target: Path):
+    """Pin the approved file at dispatch without following a replacement symlink."""
+    try:
+        with read_regular(target) as stream:
+            return os.fdopen(os.dup(stream.fileno()), "rb")
+    except OSError:
+        raise HTTPException(404, "Backup not found") from None
 
 
 @router.get("/api/ops/backup/download")
 async def download_dashboard_backup(archive: str, profile: Optional[str] = None):
-    target = _dashboard_backup_path(archive, profile)
-    return FileResponse(
-        path=str(target), media_type="application/zip", filename=target.name, content_disposition_type="attachment",
+    from hermes_cli.web_server_file_response import OpenedFileResponse
+
+    target = await asyncio.to_thread(_dashboard_backup_path, archive, profile)
+    return OpenedFileResponse(
+        path=str(target), opener=lambda: _open_dashboard_backup(target),
+        media_type="application/zip", filename=target.name, content_disposition_type="attachment",
     )
 
 
@@ -674,15 +693,47 @@ def _spawn_import(archive: str, force: bool, profile: Optional[str] = None, *, k
                          prefix="Failed to run import", profile=profile)
 
 
+def _checked_import_path(archive: str) -> Path:
+    """Authorize a local ZIP selection before dispatching a restore."""
+    source = local_path(archive)
+    if not source.is_absolute() or source.suffix.lower() != ".zip":
+        raise HTTPException(400, "Select a local ZIP archive")
+    # Hosted deployments only accept files inside their managed root. Check
+    # the spelling first, then the real target, before testing file metadata.
+    root = _managed_files_policy(None, create_root=False).locked_root
+    if root is not None and not source.is_relative_to(root):
+        raise HTTPException(403, "Archive outside the managed read boundary")
+    try:
+        selected_dir = os.path.realpath(source.parent, strict=True)
+        resolved = os.path.realpath(source, strict=True)
+    except FileNotFoundError:
+        raise HTTPException(404, "Archive not found") from None
+    except (OSError, ValueError):
+        raise HTTPException(400, "Invalid archive path") from None
+
+    # A desktop user may select a local folder. A hosted selection must also
+    # stay inside the managed root. In either case refuse a redirected leaf.
+    boundary = root if root is not None else selected_dir
+    if resolved.startswith(os.path.join(boundary, "")):
+        target = Path(resolved)
+        if target != Path(selected_dir, source.name):
+            raise HTTPException(400, "Select a local ZIP archive")
+        _hosted_fs_read_guard(target)
+        with _open_dashboard_backup(target) as handle:
+            if not zipfile.is_zipfile(handle):
+                raise HTTPException(400, "Invalid ZIP archive")
+        return target
+    raise HTTPException(403, "Archive outside the selected directory")
+
+
 @router.post("/api/ops/import")
 async def run_import(body: ImportRequest, profile: Optional[str] = None):
     profile = destructive_profile(profile, "POST /api/ops/import")
     archive = (body.archive or "").strip()
     if not archive:
         raise HTTPException(status_code=400, detail="archive path is required")
-    if not os.path.isfile(archive):
-        raise HTTPException(status_code=404, detail=f"Archive not found: {archive}")
-    return _spawn_import(archive, body.force, profile, keep_host=body.keep_host)
+    target = await asyncio.to_thread(_checked_import_path, archive)
+    return _spawn_import(str(target), body.force, profile, keep_host=body.keep_host)
 
 
 def _safe_backup_upload_name(filename: str | None) -> str:

@@ -122,18 +122,13 @@ _EDGE_VOICE_CHOICES = [
     ("zh-TW-HsiaoChenNeural", "Chinese (Traditional) — HsiaoChen"),
     ("zh-HK-HiuMaanNeural", "Chinese (Hong Kong) — HiuMaan"),
 ]
-# provider -> (env vars that satisfy it, env var to save, prompt, success line, pre-prompt hint)
+# The first variable in each tuple is also where we save a newly entered value.
 _TTS_API_KEY_PROVIDERS = {
-    "elevenlabs": (("ELEVENLABS_API_KEY",), "ELEVENLABS_API_KEY", "ElevenLabs API key",
-                   "ElevenLabs API key saved", ""),
-    "openai": (("VOICE_TOOLS_OPENAI_KEY", "OPENAI_API_KEY"), "VOICE_TOOLS_OPENAI_KEY",
-               "OpenAI API key for TTS", "OpenAI TTS API key saved", ""),
-    "minimax": (("MINIMAX_API_KEY",), "MINIMAX_API_KEY", "MiniMax API key for TTS",
-                "MiniMax TTS API key saved", ""),
-    "mistral": (("MISTRAL_API_KEY",), "MISTRAL_API_KEY", "Mistral API key for TTS",
-                "Mistral TTS API key saved", ""),
-    "gemini": (("GEMINI_API_KEY", "GOOGLE_API_KEY"), "GEMINI_API_KEY", "Gemini API key for TTS",
-               "Gemini TTS API key saved", "Get a free API key at https://aistudio.google.com/app/apikey"),
+    "elevenlabs": ("ELEVENLABS_API_KEY",),
+    "openai": ("VOICE_TOOLS_OPENAI_KEY", "OPENAI_API_KEY"),
+    "minimax": ("MINIMAX_API_KEY",),
+    "mistral": ("MISTRAL_API_KEY",),
+    "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
 }
 # provider -> (module, display name, requirement lines, install question, installer)
 _TTS_LOCAL_PROVIDERS = {
@@ -149,16 +144,16 @@ _TTS_LOCAL_PROVIDERS = {
 
 def _tts_api_key_step(selected: str) -> str:
     """Ensure the key for an API-key TTS provider exists; fall back to edge otherwise."""
-    env_vars, save_var, prompt_label, saved_msg, hint = _TTS_API_KEY_PROVIDERS[selected]
+    env_vars = _TTS_API_KEY_PROVIDERS[selected]
     if any(_setup.get_env_value(v) for v in env_vars):
         return selected
     print()
-    if hint:
-        _setup.print_info(hint)
-    api_key = _setup.prompt(prompt_label, password=True)
+    if selected == "gemini":
+        _setup.print_info("Get a free API key at https://aistudio.google.com/app/apikey")
+    api_key = _setup.prompt(f"{_TTS_PROVIDER_LABELS[selected]} API key for TTS", password=True)
     if api_key:
-        _setup.save_env_value(save_var, api_key)
-        _setup.print_success(saved_msg)
+        _setup.save_env_value(env_vars[0], api_key)
+        _setup.print_success("TTS API key saved")
         return selected
     _setup.print_warning("No API key provided. Falling back to Edge TTS.")
     return "edge"
@@ -232,7 +227,7 @@ def _tts_xai_step(config: dict) -> str:
     voice_id = (_setup.prompt("xAI voice_id (Enter for 'eve', or paste a custom voice ID)") or "").strip()
     if voice_id:
         config.setdefault("tts", {}).setdefault("xai", {})["voice_id"] = voice_id
-        _setup.print_success(f"xAI voice_id set to: {voice_id}")
+        _setup.print_success("Custom xAI voice selected")
     return "xai"
 
 
@@ -286,7 +281,7 @@ def _setup_tts_provider(config: dict):
             edge_config["voice"] = voices[voice_idx][0]
     config.setdefault("tts", {})["provider"] = selected
     _setup.save_config(config)
-    _setup.print_success(f"TTS provider set to: {_TTS_PROVIDER_LABELS.get(selected, selected)}")
+    _setup.print_success(f"TTS provider set to: {_TTS_PROVIDER_LABELS.get(selected, 'custom')}")
 
 
 def setup_tts(config: dict):

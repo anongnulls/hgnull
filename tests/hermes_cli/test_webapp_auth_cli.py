@@ -4,6 +4,8 @@ and updated auth-gate / plugin skip messages.
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import argparse
 import io
 import json
@@ -300,7 +302,7 @@ class TestWebappRegisterModes:
         assert (reg_env.root / "config.yaml").read_bytes() == before
         out = capsys.readouterr().out
         assert "webapp.public_url" in out
-        assert "https://old.example.test" in out
+        assert mentions_host(out, "https://old.example.test")
 
     def test_lan_clears_explicit_null_public_url_via_replace(self, reg_env):
         (reg_env.root / "config.yaml").write_text(

@@ -9,6 +9,8 @@ machine-specific). Its pyproject = core's pyproject verbatim +
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import os
 import subprocess
 import shutil
@@ -433,7 +435,7 @@ def test_undated_index_failure_names_the_index_not_a_conflict():
     for output in (seeded, cold):
         err = classify_uv_failure("lock", 1, output)
         assert not isinstance(err, ResolutionConflict)
-        assert "upload times" in err.remedy and "pypi.org" in err.remedy
+        assert "upload times" in err.remedy and mentions_host(err.remedy, "pypi.org")
     # A real conflict on a partly undated mirror still reads as a conflict.
     conflict = cold.splitlines()[0] + "\n  x No solution found: Because a==1 depends on b<2 and c==1 depends on b>=2"
     assert isinstance(classify_uv_failure("lock", 1, conflict), ResolutionConflict)

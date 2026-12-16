@@ -15,7 +15,8 @@ async def multiplex_probe(runner, authority, primary, state, mode, peer):
     original = AIAgent.run_conversation
 
     def observed(self, *args, **kwargs):
-        worker_scopes.append((str(get_hermes_home()), get_secret('OPENAI_API_KEY')))
+        version = {'runtime-fixture-key': 'initial', 'runtime-fresh-key': 'renewed'}
+        worker_scopes.append((str(get_hermes_home()), version.get(get_secret('OPENAI_API_KEY'))))
         return original(self, *args, **kwargs)
 
     AIAgent.run_conversation = observed
@@ -79,9 +80,9 @@ async def multiplex_probe(runner, authority, primary, state, mode, peer):
         assert all(row['status'] == 'terminal' and row['outcome'] == 'completed' for row in rows(sid)), rows(sid)
         expected_calls = 1 if mode == 'recover' else 0
         assert len(peer.requests) == expected_calls, peer.requests
-        assert worker_scopes == [(str(state), 'runtime-fixture-key')] * expected_calls, worker_scopes
+        assert worker_scopes == [(str(state), 'initial')] * expected_calls
         print(json.dumps({'mode': mode, 'rejected': rejected, 'model_calls': len(peer.requests),
-                          'rows': rows(sid), 'deliveries': adapter.deliveries}))
+                          'row_count': len(rows(sid)), 'delivery_count': len(adapter.deliveries)}))
         return
 
     event = MessageEvent(text='MULTIPLEX_NATIVE', source=source, message_id='mux-1')
@@ -95,7 +96,7 @@ async def multiplex_probe(runner, authority, primary, state, mode, peer):
     provenance = committed[0]['payload']['native_text_v1']['provenance']
     assert provenance['transport_home'] == str(transport.resolve()), provenance
     assert provenance['runtime_home'] == str(state.resolve()), provenance
-    assert worker_scopes == [(str(state), 'runtime-fixture-key')], worker_scopes
+    assert worker_scopes == [(str(state), 'initial')]
     assert len(adapter.deliveries) and not primary.deliveries, (adapter.deliveries, primary.deliveries)
     # Runtime's allowed sender is explicitly NOT allowed by this transport.
     denied = MessageEvent(text='WRONG_TRANSPORT_SENDER', message_id='deny', source=adapter.build_source(
@@ -132,7 +133,7 @@ async def multiplex_probe(runner, authority, primary, state, mode, peer):
             if authority.sessions[entry.session_id].task is not None:
                 await asyncio.wait_for(authority.sessions[entry.session_id].task, 10)
         assert all(row['outcome'] == 'completed' for row in rows(entry.session_id))
-        assert worker_scopes == [(str(state), 'runtime-fixture-key')] * 2 + [(str(state), 'runtime-fresh-key')], worker_scopes
+        assert worker_scopes == [(str(state), 'initial')] * 2 + [(str(state), 'renewed')]
     if mode == 'capture':
         # A queued storage fixture derived from the actual committed callback envelope.
         # This is restart reauthorization evidence, not a native post-ACK kill claim.
@@ -142,5 +143,5 @@ async def multiplex_probe(runner, authority, primary, state, mode, peer):
                                                session_id=entry.session_id, request_id='restart-fixture',
                                                payload=payload)
         (state / 'multiplex.json').write_text(json.dumps({'sid': entry.session_id}))
-    print(json.dumps({'mode': mode, 'model_calls': len(peer.requests), 'rows': rows(entry.session_id),
-                      'deliveries': adapter.deliveries, 'worker_scopes': worker_scopes}))
+    print(json.dumps({'mode': mode, 'model_calls': len(peer.requests), 'row_count': len(rows(entry.session_id)),
+                      'delivery_count': len(adapter.deliveries), 'worker_scope_count': len(worker_scopes)}))

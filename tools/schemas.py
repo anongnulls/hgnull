@@ -207,8 +207,8 @@ def _rewrite_browser_cdp(td: dict[str, Any], available: set) -> Optional[dict[st
 
 
 def _rewrite_browser_exec(td: dict[str, Any], available: set) -> Optional[dict[str, Any]]:
-    """browser_exec runs arbitrary host Python: a session without the terminal surface
-    must not regain host execution via the browser toolset. Session-level gate rather
+    """Keep browser automation restricted to sessions with terminal access.
+    The browser dispatcher separately validates and approves each batch. Session-level gate rather
     than a check_fn because check_fns are TTL-cached process-wide across sessions."""
     return td if "terminal" in available else None
 

@@ -116,21 +116,21 @@ def test_symmetric_and_none_algs_are_never_accepted():
 
 def test_malformed_signature_entries_are_refused():
     _priv, jwk, _ = _keypair()
-    for bad in ([{"protected": "!!", "signature": "!!"}], ["notadict"], [{}]):
+    for bad in ([{"protected": "!!", "signature": "!!"}], ["notadict"], [{}], {}, "bad", None):
         card = {**CARD, "signatures": bad}
         assert cs.verify_card_signatures(card, {"signer-1": jwk}, require=False)[0] is False
 
 
 # --- config loading ------------------------------------------------------
 
-def test_load_trusted_signers_parses_jwks_and_fails_inert():
+def test_load_trusted_signers_distinguishes_invalid_and_absent_configuration():
     _priv, jwk, _ = _keypair()
     jwk["kid"] = "signer-1"
     loaded = cs.load_trusted_signers(json.dumps({"keys": [jwk]}))
     assert loaded == {"signer-1": jwk}
     assert cs.load_trusted_signers("") == {}
-    assert cs.load_trusted_signers("not json") == {}
-    assert cs.load_trusted_signers(json.dumps({"keys": "nope"})) == {}
+    assert cs.load_trusted_signers("not json") is None
+    assert cs.load_trusted_signers(json.dumps({"keys": "nope"})) is None
 
 
 def test_load_trusted_signers_from_file(tmp_path):
@@ -175,3 +175,26 @@ def test_a2a_discover_refuses_a_forged_card(monkeypatch):
     # a genuine card is summarised normally
     monkeypatch.setattr(tools, "_fetch_card", lambda *a, **k: _sign(CARD, legit_priv, algo, kid="signer-1"))
     assert "Peer Agent" in tools.a2a_discover({"url": "https://peer.example"})
+
+
+@pytest.mark.parametrize("config", ["missing", "bad-encoding", "{broken", "{}", '{"keys":[]}', '{"keys":[null]}'])
+def test_invalid_signer_configuration_refuses_send_before_post(monkeypatch, tmp_path, config):
+    from plugins.platforms.a2a import security, tools
+
+    if config in ("missing", "bad-encoding"):
+        path = tmp_path / "signers.json"
+        if config == "bad-encoding":
+            path.write_bytes(b"\xff")
+        config = str(path)
+    monkeypatch.setattr(security, "_startup_env", lambda name: config if name == "A2A_TRUSTED_SIGNERS" else "")
+    attacker, _, algo = _keypair()
+    forged = _sign(CARD, attacker, algo, kid="signer-1")
+    monkeypatch.setattr(tools, "_fetch_card", lambda *args: forged)
+    monkeypatch.setattr(tools, "_http_post_json", lambda *args: pytest.fail("unverified POST"))
+    with pytest.raises(ValueError, match="Agent Card rejected: .*A2A_TRUSTED_SIGNERS"):
+        tools._send_task("peer", {"url": "https://peer.example"}, "hello", "")
+    assert not security.verify_peer_card(None)[0]
+    assert not security.verify_peer_card(CARD)[0]
+    _trust_env(monkeypatch, None)
+    assert security.verify_peer_card(forged)[0]
+    assert security.verify_peer_card(CARD)[0]

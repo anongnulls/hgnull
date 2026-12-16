@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from agent.diagnostics import log_identifier
 from agent.context_compressor import ContextCompressor
 from agent.conversation_compression import compress_context
 from agent.conversation_compression_checkpoint import CompressionCheckpointUnavailable
@@ -150,7 +151,7 @@ def test_gate_blocked_attempt_logs_one_blocked_record_and_no_shared_metric(caplo
     [record] = _attempt_records(caplog)
     assert (record["commit_status"], record["failure_class"]) == ("blocked", "blocked:cooldown")
     assert (record["trigger_source"], record["current_estimated_tokens"]) == ("post_tool", 80_000)
-    assert record["attempt_id"] == agent._compression_attempt_id
+    assert record["attempt_id"] == log_identifier("attempt_id", agent._compression_attempt_id)
     assert shared_metric_rows == []
 
 
@@ -237,7 +238,9 @@ def test_codex_compact_that_raises_logs_one_record_and_reraises_the_same_error(c
     assert (record["commit_status"], record["failure_class"], record["method"]) == (
         "aborted", "exception:RuntimeError", "none"
     )
-    assert (record["route"], record["attempt_id"]) == ("codex_app_server", agent._compression_attempt_id)
+    assert (record["route"], record["attempt_id"]) == (
+        "codex_app_server", log_identifier("attempt_id", agent._compression_attempt_id),
+    )
     assert SECRET not in json.dumps(record) and "boom" not in json.dumps(record)
     assert shared_metric_rows == []
 
@@ -254,7 +257,7 @@ def test_codex_route_refused_for_a_required_checkpoint_logs_one_record_and_raise
     assert (record["commit_status"], record["failure_class"], record["route"]) == (
         "aborted", "exception:CompressionCheckpointUnavailable", "codex_app_server"
     )
-    assert record["attempt_id"] == agent._compression_attempt_id
+    assert record["attempt_id"] == log_identifier("attempt_id", agent._compression_attempt_id)
     assert shared_metric_rows == []
 
 
@@ -358,7 +361,7 @@ def test_aborted_record_after_a_commit_describes_its_own_attempt(caplog, abort, 
     assert committed["commit_status"] == "committed" and committed["tokens_reclaimed"] > 0
     assert aborted["attempt_id"] != committed["attempt_id"]
     assert (aborted["commit_status"], aborted["failure_class"]) == ("aborted", failure_class)
-    assert (aborted["trigger_source"], aborted["session_id"]) == (trigger, agent.session_id)
+    assert (aborted["trigger_source"], aborted["session_id"]) == (trigger, log_identifier("session_id", agent.session_id))
     # No rewrite happened in this attempt, so it claims none.
     assert aborted["method"] == "none" and not aborted["fallback_used"]
     assert [aborted.get(key) for key in ("tokens_before", "tokens_after", "tokens_reclaimed")] == [None] * 3
@@ -397,7 +400,7 @@ def test_ownership_exit_records_the_session_the_attempt_ran_in(caplog, tmp_path,
     summary.assert_not_called()
     [record] = _attempt_records(caplog)
     assert (record["commit_status"], record["failure_class"]) == expected
-    assert (record["session_id"], record["trigger_source"]) == ("session-effect-test", "post_tool")
+    assert (record["session_id"], record["trigger_source"]) == (log_identifier("session_id", "session-effect-test"), "post_tool")
 
 
 @pytest.mark.parametrize("in_place", [True, False])
@@ -424,7 +427,7 @@ def test_session_backed_commit_keeps_the_attempts_own_record(caplog, tmp_path, m
         agent.close()
 
     [record] = _attempt_records(caplog)
-    assert record["session_id"] == "db-session"
+    assert record["session_id"] == log_identifier("session_id", "db-session")
     assert (record["trigger_source"], record["method"]) == ("pre_api", "llm_summary")
     assert record["tokens_after"] is not None and record["middle_window_tokens"] is not None
 

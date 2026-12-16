@@ -144,8 +144,8 @@ def _read_tts_response_json(response: Any, *, label: str, limit: Optional[int] =
 
 
 def _write_bytes(output_path: str, audio_bytes: bytes) -> str:
-    with open(output_path, "wb") as f:
-        f.write(audio_bytes)
+    from utils.files import atomic_write_bytes
+    atomic_write_bytes(output_path, audio_bytes, mode=0o600)
     return output_path
 
 

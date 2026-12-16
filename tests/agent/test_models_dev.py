@@ -597,30 +597,19 @@ class TestMirrorUrlOverride:
         md._models_dev_retry_after = 0
         md._models_dev_refresh_in_flight = False
 
-    @patch("agent.models_dev.requests.get")
-    def test_mirror_url_used_when_configured(self, mock_get):
-        """When config has models_dev.url, requests.get hits that URL."""
+    @pytest.mark.parametrize("cached", [{}, SAMPLE_REGISTRY], ids=["empty", "populated"])
+    def test_mirror_setting_does_not_enable_network(self, cached):
+        """A configured mirror cannot silently enable remote catalog fetching."""
         import agent.models_dev as md
 
-        response = MagicMock()
-        response.status_code = 200
-        response.json.return_value = SAMPLE_REGISTRY
-        response.headers = {}
-        response.raise_for_status = MagicMock()
-        mock_get.return_value = response
-
-        fake_config = {"models_dev": {"url": "https://mirror.example.com/api.json"}}
-
-        with patch.object(md, "_disk_cache_age_seconds", return_value=None), \
-             patch.object(md, "_load_disk_cache", return_value={}), \
-             patch.object(md, "_save_disk_cache"), \
-             patch.object(md, "_load_etag", return_value=""), \
-             patch.object(md, "_save_etag"), \
-             patch("hermes_cli.config.load_config_readonly", return_value=fake_config):
-            fetch_models_dev()
-
-        call_args = mock_get.call_args
-        assert "mirror.example.com" in call_args.args[0]
+        config = {"models_dev": {"url": "https://mirror.example.com/api.json"}}
+        with patch.object(md, "_load_disk_cache", return_value=cached), \
+             patch.object(md, "_fetch_models_dev_from_network") as fetch, \
+             patch("hermes_cli.config.load_config_readonly", return_value=config), \
+             patch("socket.getaddrinfo") as resolve:
+            assert fetch_models_dev(force_refresh=True) == cached
+        fetch.assert_not_called()
+        resolve.assert_not_called()
 
 
     @patch("agent.models_dev.requests.get")
@@ -829,7 +818,8 @@ class TestCatalogProviderAlias:
 
         assert info is not None and info.provider_id == "925llm"
         warned = [r for r in caplog.records if "catalog_provider" in r.getMessage()]
-        assert len(warned) == 1 and "deepsek" in warned[0].getMessage() and "925llm" in warned[0].getMessage()
+        assert len(warned) == 1 and "Unknown catalog_provider" in warned[0].getMessage()
+        assert "deepsek" not in warned[0].getMessage() and "925llm" not in warned[0].getMessage()
 
     def test_without_alias_custom_provider_stays_unknown(self):
         """Control: no alias → no vendor inheritance, and a legacy ``custom_providers`` row can alias too."""

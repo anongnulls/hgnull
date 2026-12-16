@@ -179,14 +179,9 @@ def _cron_profile_home(profile: Optional[str]) -> tuple[str, Path]:
     omitted profile is the backend's own), and a session or file request that names the profile.
     A session or file request with no profile uses the backend's own home and does not ask here."""
     from hermes_cli import profiles as profiles_mod
+    from hermes_cli.web_server_profiles import checked_profile_id
     raw = (profile or _cron_default_profile()).strip() or "default"
-    try:
-        canon = profiles_mod.normalize_profile_name(raw)
-        profiles_mod.validate_profile_name(canon)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if not profiles_mod.profile_exists(canon):
-        raise HTTPException(status_code=404, detail=f"Profile '{canon}' does not exist.")
+    canon = checked_profile_id(profiles_mod.normalize_profile_name(raw))
     from hermes_cli.profiles_run_elsewhere import run_elsewhere_for_home
     home = profiles_mod.get_profile_dir(canon)
     if (elsewhere := run_elsewhere_for_home(home)) is not None:  # by home: the name may be a link to a marked one

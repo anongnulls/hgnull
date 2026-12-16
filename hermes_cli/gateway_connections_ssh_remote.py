@@ -147,14 +147,21 @@ def remote_install_root(home: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+class UnsupportedRemotePlatform(SshReachError):
+    """The SSH client connected, but the remote host cannot run this gateway."""
+
+    advice = "Gateway SSH connections require a Linux or macOS remote host."
+
+    def __init__(self) -> None:
+        super().__init__("unsupported-platform", self.advice)
+
+
 def probe_remote_platform(ssh: SshConnection) -> tuple[str, str]:
     out = ssh.exec("uname -s; uname -m").strip().split("\n")
     os_name = out[0].strip() if out else ""
     arch = out[1].strip() if len(out) > 1 else ""
     if os_name not in SUPPORTED_REMOTE_OS:
-        raise _err("unsupported-platform",
-                   f'Unsupported remote platform "{os_name or "unknown"}". Gateway SSH connections support '
-                   "Linux and macOS remote hosts.")
+        raise UnsupportedRemotePlatform()
     return os_name, arch
 
 

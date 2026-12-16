@@ -440,6 +440,33 @@ def test_llm_prompt_does_not_invite_bundled_writes_when_prune_builtins_on(
     assert "prompt" not in captured
 
 
+@pytest.mark.parametrize("consolidate,candidates,error,status", [
+    (True, False, None, "skipped"),
+    (False, True, None, "skipped"),
+    (True, True, None, "finished"),
+    (True, True, "private-error", "failed"),
+])
+def test_summary_callback_matches_consolidation_status(
+    curator_env, monkeypatch, consolidate, candidates, error, status,
+):
+    c = curator_env["curator"]
+    monkeypatch.setattr(c, "_render_candidate_list", lambda: "candidate" if candidates else "No agent-created skills to review.")
+    executed = []
+
+    def review(prompt):
+        executed.append(True)
+        return c._llm_meta("private-summary", error)
+
+    monkeypatch.setattr(c, "_run_llm_review", review)
+    notices = []
+    c.run_curator_review(synchronous=True, consolidate=consolidate, on_summary=notices.append)
+    assert bool(executed) == (consolidate and candidates)
+    assert notices[-1].endswith("consolidation " + status)
+    assert "private-" not in notices[-1]
+    if status == "skipped":
+        assert "skipped" in c.load_state()["last_run_summary"]
+
+
 def test_prune_builtins_still_archives_bundled_via_deterministic_pass(
     curator_env, monkeypatch,
 ):
@@ -632,7 +659,9 @@ def test_run_review_synchronous_invokes_llm_stub(curator_env, monkeypatch):
 
     assert len(calls) == 1
     assert captured  # on_summary was called
-    assert any("stubbed-summary" in s for s in captured)
+    assert any("consolidation finished" in s for s in captured)
+    assert all("stubbed-summary" not in s for s in captured)
+    assert "stubbed-summary" in c.load_state()["last_run_summary"]
 
 
 

@@ -5,6 +5,8 @@ resolvers): what the endpoint hands the desktop must be exactly what the
 gateway's own relay endpoints would resolve for the same profile.
 """
 
+from tests.fixture_security import https_host
+
 import importlib
 import sys
 
@@ -60,7 +62,7 @@ def test_groq_stt_resolves_direct_with_config_key(voice_home):
         assert stt["provider"] == "groq"
         assert stt["wire"] == "openai-multipart"
         assert stt["api_key"] == "gsk_test123"
-        assert "groq.com" in stt["base_url"]
+        assert https_host(stt["base_url"], "api.groq.com")
         assert stt["model"]  # default model must be pinned for the client
     else:
         # resolve_provider_secret may not read stt.<provider>.api_key on
@@ -69,13 +71,16 @@ def test_groq_stt_resolves_direct_with_config_key(voice_home):
         assert stt["mode"] == "relay"
 
 
-def test_groq_stt_resolves_direct_with_env_key(voice_home, monkeypatch):
+def test_groq_stt_resolves_direct_with_env_key(voice_home, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     voice_home({"stt": {"provider": "groq"}})
     monkeypatch.setenv("GROQ_API_KEY", "gsk_env456")
     result = _resolve()
     stt = result["stt"]
     assert stt["mode"] == "direct"
     assert stt["api_key"] == "gsk_env456"
+    assert https_host(stt["base_url"], "api.groq.com")
     # DEFAULT_CONFIG pins stt.language: "en" — the client must receive the
     # same default the gateway's own transcriber would use.
     assert stt["language"] == "en"
@@ -148,6 +153,7 @@ def test_edge_tts_relays_openai_goes_direct(voice_home, monkeypatch):
 
 
 def test_elevenlabs_tts_direct_carries_voice_and_model(voice_home, monkeypatch):
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     voice_home({
         "tts": {
             "provider": "elevenlabs",
@@ -161,7 +167,7 @@ def test_elevenlabs_tts_direct_carries_voice_and_model(voice_home, monkeypatch):
     assert tts["wire"] == "elevenlabs-tts"
     assert tts["voice"] == "voice123"
     assert tts["model"] == "eleven_turbo_v2"
-    assert "elevenlabs.io" in tts["base_url"]
+    assert https_host(tts["base_url"], "api.elevenlabs.io")
     # Desktop client-direct playback cuts sentences with tts.streaming.min_len too (#96927).
     assert tts["min_len"] == 6
 

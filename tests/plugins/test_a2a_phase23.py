@@ -40,9 +40,9 @@ def _make_live_adapter(monkeypatch, reply_fn=None):
     from plugins.platforms.a2a.adapter import A2AAdapter
     from gateway.config import PlatformConfig
 
+    monkeypatch.delenv("A2A_PORT", raising=False)
     port = _free_port()
-    monkeypatch.setenv("A2A_PORT", str(port))
-    adapter = A2AAdapter(PlatformConfig(enabled=True))
+    adapter = A2AAdapter(PlatformConfig(enabled=True, extra={"port": port}))
 
     async def fake_handle_message(event):
         reply = "ECHO: " + event.text if reply_fn is None else reply_fn(event)
@@ -52,6 +52,15 @@ def _make_live_adapter(monkeypatch, reply_fn=None):
     adapter.handle_message = fake_handle_message  # type: ignore
     adapter._message_handler = object()
     return adapter, f"http://127.0.0.1:{port}"
+
+
+def test_live_adapter_ignores_inherited_port(monkeypatch):
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+    monkeypatch.setenv("A2A_PORT", "9000")
+    monkeypatch.setattr("tests.plugins.test_a2a_phase23._free_port", lambda: 9123)
+    adapter, base = _make_live_adapter(monkeypatch)
+    assert adapter.port == 9123
+    assert base == "http://127.0.0.1:9123"
 
 
 def _post_sse(url, body):
@@ -251,6 +260,7 @@ class TestStreamingEndToEnd:
 
 class TestPushSigning:
     def test_sign_push_payload_deterministic(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_PUSH_SECRET", "test-secret-123")
         payload = {"statusUpdate": {"taskId": "task-1"}}
         sig = security.A2ASecurityContext.capture().sign_push_payload(payload)
@@ -271,6 +281,7 @@ class TestPushSigning:
 
     def test_falls_back_to_bearer_token(self, monkeypatch):
         monkeypatch.delenv("A2A_PUSH_SECRET", raising=False)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "bearer-as-push-secret")
         assert security.A2ASecurityContext.capture().sign_push_payload({"x": 1})
 
@@ -633,6 +644,7 @@ class TestDynamicAgentCards:
         monkeypatch.setattr(registry, "get_registered_toolset_names",
                             lambda: ["webz", "termz", "secretz"])
         monkeypatch.setattr(registry, "get_tool_names_for_toolset", lambda ts: [])
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_ADVERTISED_TOOLSETS", "webz")
 
         adapter = A2AAdapter(PlatformConfig(enabled=True))
@@ -739,6 +751,7 @@ class TestSSRFProtection:
         assert security.is_safe_callback_url("http://example.com/webhook") is True
 
     def test_localhost_blocked_in_remote_mode(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "tok")  # remote mode
         assert security.is_safe_callback_url("http://127.0.0.1:8080/hook") is False
         assert security.is_safe_callback_url("http://localhost:8080/hook") is False
@@ -750,10 +763,12 @@ class TestSSRFProtection:
         assert security.is_safe_callback_url("http://localhost:8080/hook") is True
 
     def test_aws_metadata_blocked(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "tok")
         assert security.is_safe_callback_url("http://169.254.169.254/latest/meta-data/") is False
 
     def test_private_ranges_blocked(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("A2A_BEARER_TOKEN", "tok")
         assert security.is_safe_callback_url("http://10.0.0.1/hook") is False
         assert security.is_safe_callback_url("http://192.168.1.1/hook") is False

@@ -416,6 +416,12 @@ def _claimed_ports(home: Path) -> set[int]:
 
 def _port_free(host: str, port: int) -> bool:
     """Whether a listener could bind *host*:*port* now, as the gateway's does."""
+    from hermes_cli.web_server_port_holder import probe_addresses
+    addresses = probe_addresses(host)
+    return bool(addresses) and all(_address_free(address, port) for address in addresses)
+
+
+def _address_free(host: str, port: int) -> bool:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as probe:
         if os.name != "nt":  # as the gateway's listener; on Windows the option would share a bound port
@@ -770,7 +776,7 @@ def _print_cli_register_summary(target: Path, registration: dict[str, Any], save
     else:
         print("    • Expose the Webapp on your network with: hgnull webapp --host 0.0.0.0")
         print(f"    • If the gateway is already running, restart it to load the registration: {restart_cmd}")
-    print(f"\n  Manage or revoke this client at {registration['portal']}/local-dashboards")
+    print("\n  Manage or revoke this client on the portal's Local Dashboards page.")
 
 
 def _target_home_scope(target: Path):

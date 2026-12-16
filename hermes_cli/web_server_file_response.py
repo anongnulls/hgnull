@@ -1,4 +1,4 @@
-"""Range responses over a descriptor opened under the file ticket's profile lease."""
+"""Range responses over a verified local descriptor for direct and ticketed requests."""
 from __future__ import annotations
 
 import os
@@ -24,15 +24,16 @@ class OpenedFileResponse(FileResponse):
 
     async def __call__(self, scope, receive, send):
         handle = await run_sync(self._opener)
-        self._file = anyio.wrap_file(handle)
         try:
+            self._file = anyio.wrap_file(handle)
             self.stat_result = os.fstat(handle.fileno())
             self._file_size = self.stat_result.st_size
             self.set_stat_headers(self.stat_result)
             await super().__call__(scope, receive, send)
         finally:
             with anyio.CancelScope(shield=True):
-                await self._file.aclose()
+                # Close the original descriptor even if wrapping it failed.
+                await run_sync(handle.close)
 
     async def _send_range(self, send, start, end):
         await self._file.seek(start)

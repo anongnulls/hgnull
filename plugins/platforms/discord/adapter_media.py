@@ -134,7 +134,7 @@ class DiscordMediaMixin:
         size_mb = file_size / (1024 * 1024)
         limit_mb = limit / (1024 * 1024)
         error = f"File too large for Discord upload: {filename} is {size_mb:.1f} MB (limit {limit_mb:.0f} MB)"
-        logger.warning("[%s] %s", self.name, error)
+        logger.warning("[Discord] File too large for Discord upload: %.1f MB (limit %.0f MB)", size_mb, limit_mb)
         notice = t(
             "platform.discord.media.upload_too_large",
             filename=filename, size_mb=f"{size_mb:.1f}", limit_mb=f"{limit_mb:.0f}")
@@ -151,7 +151,7 @@ class DiscordMediaMixin:
                 else:
                     await channel.send(content=caption)
         except Exception:
-            logger.debug("[%s] Failed to send oversized-file notice for %s", self.name, filename, exc_info=True)
+            logger.debug("[Discord] Failed to send oversized-file notice")
         return SendResult(success=False, error=error)
 
     async def _send_file_attachment(
@@ -177,10 +177,7 @@ class DiscordMediaMixin:
         rejected = await self._reject_oversized_upload(channel, file_path, filename, caption=caption)
         if rejected is not None:
             return rejected
-        logger.info(
-            "[%s] Sending file attachment %s (%s) to %s", self.name, filename,
-            os.path.splitext(filename)[1].lower() or "no-ext", chat_id,
-        )
+        logger.info("[Discord] Sending file attachment")
         # Path-based File (discord.py owns open/close); ``files=[...]`` over deprecated ``file=``.
         discord_file = discord.File(file_path, filename=filename)
         if self._is_forum_parent(channel):
@@ -194,10 +191,7 @@ class DiscordMediaMixin:
             # Discord accepted the message but attached nothing: fail loud instead of a silent drop.
             # Discord accepted the message but attached nothing — the failure mode reported in #66797 (MEDIA
             # video stripped from text, no attachment, no prior log line).
-            logger.warning(
-                "[%s] Discord returned message %s with no attachments for %s", self.name,
-                getattr(msg, "id", "?"), filename,
-            )
+            logger.warning("[Discord] Discord returned message with no attachments")
             return SendResult(
                 success=False,
                 error=f"Discord accepted the message but attached no files ({filename})",

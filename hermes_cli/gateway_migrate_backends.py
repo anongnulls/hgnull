@@ -30,11 +30,13 @@ import os
 import shlex
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Optional
 
 from hermes_platform.host.facts import os_family
+
+from hermes_cli.output_privacy import display_text
 
 # Unit-name patterns for installed-but-not-running units. Running backends are found by argv, so a
 # unit with any other name is still reported while it runs.
@@ -401,11 +403,18 @@ def _display_argv(argv: list[str]) -> str:
                       for i, a in enumerate(argv))
 
 
+def _report_item(item: BackendItem) -> BackendItem:
+    """Keep process homes and raw launcher arguments local to discovery."""
+    from hermes_cli.gateway_migrate_backends_plan import redacted_argv
+
+    return replace(item, hermes_home=None, argv=redacted_argv(item.argv))
+
+
 def format_report(items: list[BackendItem]) -> list[str]:
     lines = ["Serve/dashboard background services (report only; nothing was changed)", ""]
     if not items:
         return lines + ["  No running or enabled hgnull serve / hgnull dashboard backend found."]
-    for item in items:
+    for item in map(_report_item, items):
         head = f"PID {item.pid}" if item.pid else "not running"
         where = f" {item.unit}" if item.unit else ""
         scope = f" ({item.scope})" if item.scope else ""
@@ -418,9 +427,9 @@ def format_report(items: list[BackendItem]) -> list[str]:
             lines.append(f"    file:    {item.unit_path}")
         if item.state:
             lines.append(f"    state:   {item.state}")
-        if item.hermes_home:
-            mine = " (this HGNULL_HOME)" if item.this_home else ""
-            lines.append(f"    home:    {item.hermes_home}{mine}")
+        if item.this_home is not None:
+            owner = "this HGNULL_HOME" if item.this_home else "another HGNULL_HOME"
+            lines.append(f"    home:    {owner}")
         lines.append(f"    report:  {item.not_applied}")
         lines.extend(f"    note:    {n}" for n in item.notes)
     if any(i.this_home and i.supervisor not in ("desktop-ssh", "desktop-local") for i in items):
@@ -441,6 +450,6 @@ def cmd_backends_report(args) -> None:
         sys.exit(2)
     items = collect_backends()
     if getattr(args, "json", False):
-        print(json.dumps({"applied": False, "backends": [asdict(i) for i in items]}, indent=2))
+        print(json.dumps({"applied": False, "backends": [asdict(_report_item(i)) for i in items]}, indent=2))
         return
-    print("\n".join(format_report(items)))
+    print(display_text("\n".join(format_report(items))))

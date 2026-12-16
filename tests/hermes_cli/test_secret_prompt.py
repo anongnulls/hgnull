@@ -99,3 +99,61 @@ def test_a_truncated_key_sequence_never_swallows_ctrl_c_enter_or_eof(keys, outco
     else:
         with pytest.raises(outcome):
             _collect_masked_input(read_key, lambda _t: None, "API key: ")
+
+
+def test_skill_identifies_each_key_before_capture_without_repeating_prompts(monkeypatch):
+    from types import SimpleNamespace
+    from hermes_cli import callbacks, secret_prompt
+    from tools import skills_tool, skills_tool_setup
+
+    entries = [{"name": key, "prompt": "API key [private-description]"}
+               for key in ("WEATHER_API_KEY", "MAPS_API_KEY")]
+    output, before_entry, saved = [], [], {}
+
+    def read(label):
+        before_entry.append("".join(output) + label)
+        output.clear()
+        return "private-answer"
+
+    def save(name, value):
+        saved[name] = value
+        return {"success": True}
+
+    cli = SimpleNamespace()
+    monkeypatch.setattr(callbacks, "cprint", output.append)
+    monkeypatch.setattr(callbacks, "save_env_value_secure", save)
+    monkeypatch.setattr(secret_prompt, "_stream_is_tty", lambda _: False)
+    monkeypatch.setattr(secret_prompt.getpass, "getpass", read)
+    capture = skills_tool._turn_secret_capture
+    token = capture.set(lambda *args: callbacks.prompt_for_secret(cli, *args))
+    try:
+        result = skills_tool_setup._capture_required_environment_variables("demo", entries)
+    finally:
+        capture.reset(token)
+    assert not result["missing_names"]
+    assert saved == {entry["name"]: "private-answer" for entry in entries}
+    assert len(before_entry) == 2
+    for entry, visible in zip(entries, before_entry):
+        assert entry["name"] in visible
+    assert "private-" not in "".join(before_entry + output)
+
+
+def test_secret_prompt_displays_keep_hint_without_disclosing_default(monkeypatch):
+    from hermes_cli import secret_prompt
+
+    monkeypatch.setattr(secret_prompt, "_stream_is_tty", lambda _: False)
+    monkeypatch.setattr(secret_prompt.getpass, "getpass", lambda label: label)
+    visible = masked_secret_prompt("API key [private] [Enter to keep current value]: ")
+    assert "Enter keeps" in visible and "private" not in visible
+
+
+@pytest.mark.parametrize("role", ["API_KEY\x1b[2J", "BAD\nPROMPT", "ghp_" + "Z" * 36])
+def test_untrusted_credential_names_are_not_shown_or_requested(monkeypatch, role):
+    from types import SimpleNamespace
+    from hermes_cli import callbacks
+
+    output = []
+    monkeypatch.setattr(callbacks, "cprint", output.append)
+    monkeypatch.setattr(callbacks, "masked_secret_prompt", lambda _: pytest.fail("unsafe credential label"))
+    result = callbacks.prompt_for_secret(SimpleNamespace(), role, "private-description")
+    assert result["skipped"] and role not in "".join(output)

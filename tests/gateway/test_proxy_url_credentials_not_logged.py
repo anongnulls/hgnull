@@ -1,9 +1,4 @@
-"""Proxy URLs may embed credentials (``http://user:pass@host``, see
-``resolve_proxy_url``). The adapters that announce their proxy at connect must log
-the host, never the userinfo: ``RedactingFormatter`` deliberately passes
-``user:pass@`` through for http(s) URLs, so the log line itself is the last line
-of defence. Slack already logs through ``safe_url_for_log``; these tests pin the
-same contract for Telegram, Discord, Matrix and the standalone Telegram sender."""
+"""Adapters should announce the proxy mode, never the configured endpoint or credentials."""
 
 import asyncio
 import logging
@@ -18,15 +13,21 @@ PROXY = "http://alice:S3cretPass@127.0.0.1:3128"
 SECRET = "S3cretPass"
 
 
+@pytest.fixture(autouse=True)
+def proxy_env(monkeypatch):
+    # All proxy settings in these tests come from synthetic environment variables.
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+
+
 def _proxy_lines(caplog):
     return [r.getMessage() for r in caplog.records if "proxy" in r.getMessage().lower()]
 
 
-def _assert_host_logged_without_secret(caplog):
+def _assert_proxy_logged_without_endpoint(caplog):
     lines = _proxy_lines(caplog)
     assert lines, "the adapter must still announce that a proxy is in use"
     assert all(SECRET not in line and "alice" not in line for line in lines), lines
-    assert any("127.0.0.1:3128" in line for line in lines), lines
+    assert all("127.0.0.1" not in line for line in lines), lines
 
 
 def test_telegram_request_builder_logs_proxy_without_credentials(monkeypatch, caplog):
@@ -40,7 +41,7 @@ def test_telegram_request_builder_logs_proxy_without_credentials(monkeypatch, ca
             patch.object(adapter, "_instrument_polling_request", side_effect=lambda r: r):
         request, _updates = asyncio.run(adapter._build_ptb_requests())
     assert request.proxy == PROXY  # the transport still gets the real credentials
-    _assert_host_logged_without_secret(caplog)
+    _assert_proxy_logged_without_endpoint(caplog)
 
 
 def test_matrix_adapter_logs_proxy_without_credentials(monkeypatch, caplog):
@@ -52,7 +53,7 @@ def test_matrix_adapter_logs_proxy_without_credentials(monkeypatch, caplog):
             enabled=True, token="syt_test_token",
             extra={"homeserver": "https://matrix.example.org", "user_id": "@bot:example.org"}))
     assert adapter._proxy_url == PROXY
-    _assert_host_logged_without_secret(caplog)
+    _assert_proxy_logged_without_endpoint(caplog)
 
 
 def test_discord_connect_logs_proxy_without_credentials(monkeypatch, caplog):
@@ -77,7 +78,7 @@ def test_discord_connect_logs_proxy_without_credentials(monkeypatch, caplog):
             patch.object(adapter, "_get_allowed_roles", return_value=set()):
         asyncio.run(adapter.connect())
     assert built and built[0].get("proxy") == PROXY
-    _assert_host_logged_without_secret(caplog)
+    _assert_proxy_logged_without_endpoint(caplog)
 
 
 def test_standalone_telegram_sender_logs_proxy_without_credentials(monkeypatch, caplog):
@@ -97,7 +98,7 @@ def test_standalone_telegram_sender_logs_proxy_without_credentials(monkeypatch, 
     with caplog.at_level(logging.INFO):
         send_message_senders._telegram_bot("123456:TOKEN")
     assert seen and seen[0]["request"].proxy == PROXY
-    _assert_host_logged_without_secret(caplog)
+    _assert_proxy_logged_without_endpoint(caplog)
 
 
 SOCKS_PROXY = "socks5://alice:S3cretPass@127.0.0.1:1080"
@@ -107,7 +108,7 @@ def _assert_socks_warning_without_secret(caplog):
     lines = [r.getMessage() for r in caplog.records if "SOCKS proxy" in r.getMessage()]
     assert lines, "the missing-aiohttp_socks warning must still fire"
     assert all(SECRET not in line and "alice" not in line for line in lines), lines
-    assert any("127.0.0.1:1080" in line for line in lines), lines
+    assert all("127.0.0.1" not in line for line in lines), lines
 
 
 def test_shared_socks_connector_warning_logs_proxy_without_credentials(monkeypatch, caplog):
@@ -221,8 +222,8 @@ def test_proxy_secret_never_logged_in_any_shape(monkeypatch, caplog, shape):
     (200, ['data: {"choices":[{"delta":{"content":"hi"}}]}\n\n']),  # no [DONE] + response line
     (None, []),  # connection error line
 ])
-def test_gateway_proxy_mode_logs_upstream_url_without_credentials(monkeypatch, caplog, status, chunks):
-    """``GATEWAY_PROXY_URL`` is logged on every proxied turn; its userinfo must not be."""
+def test_gateway_proxy_mode_logs_status_without_upstream_url(monkeypatch, caplog, status, chunks):
+    """The proxy outcome remains visible, including failures, without disclosing the URL."""
     from gateway.run import GatewayRunner
     from gateway.session import SessionSource
 
@@ -268,8 +269,10 @@ def test_gateway_proxy_mode_logs_upstream_url_without_credentials(monkeypatch, c
             caplog.at_level(logging.INFO):
         asyncio.run(runner._run_agent_via_proxy(
             message="hi", context_prompt="", history=[], source=source, session_id="s"))
-    lines = [r.getMessage() for r in caplog.records if "127.0.0.1:8642" in r.getMessage()]
-    assert lines, "the proxy-mode turn must still log which upstream it used"
+    expected = {500: "Proxy returned HTTP error 500", 200: "Proxy SSE stream", None: "Proxy connection error"}
+    assert expected[status] in caplog.text
+    assert "127.0.0.1:8642" not in caplog.text
+    assert "boom" not in caplog.text
     _assert_token_absent("\n".join(r.getMessage() for r in caplog.records))
 
 

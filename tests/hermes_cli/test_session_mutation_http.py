@@ -33,6 +33,10 @@ async def test_http_and_ws_clients_compete_for_one_revision(tmp_path, monkeypatc
         authority.sessions['session-fixture'] = LiveSession(None, 'route')
         app.state.session_authority = authority
 
+        mutation = {'id': 1, 'method': 'session.mutate', 'params': {
+            'session_id': 'session-fixture', 'request_id': 'competitor', 'expected_revision': 0,
+            'operation': 'sidebar', 'payload': {'title': 'Stale'}}}
+
         @app.websocket('/ws')
         async def ws_route(ws: WebSocket):
             if ws.query_params.get('token') != 'fixture-token':
@@ -41,8 +45,10 @@ async def test_http_and_ws_clients_compete_for_one_revision(tmp_path, monkeypatc
             await ws.accept()
             connection = AuthorityConnection(authority, object(), {'user_id': 'dashboard-token'})
             try:
-                request = await ws.receive_json()
-                await ws.send_json(await connection.dispatch(request))
+                if await ws.receive_json() != mutation:
+                    await ws.close(code=4403)
+                    return
+                await ws.send_json(await connection.dispatch(mutation))
             finally:
                 await connection.close()
 
@@ -65,9 +71,7 @@ async def test_http_and_ws_clients_compete_for_one_revision(tmp_path, monkeypatc
                 assert first.json()['ok'] is True
                 import websockets
                 async with websockets.connect(f'ws://127.0.0.1:{port}/ws?token=fixture-token') as ws:
-                    await ws.send(json.dumps({'id': 1, 'method': 'session.mutate', 'params': {
-                        'session_id': 'session-fixture', 'request_id': 'competitor', 'expected_revision': 0,
-                        'operation': 'sidebar', 'payload': {'title': 'Stale'}}}))
+                    await ws.send(json.dumps(mutation))
                     competing = json.loads(await ws.recv())
                     assert competing['error']['message'] == 'revision_conflict'
                 retry = await client.patch('/api/sessions/session-fixture?token=fixture-token', json=body, headers={'Authorization': 'Bearer fixture-token'})

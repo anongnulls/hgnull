@@ -21,10 +21,6 @@ const BUNDLE_MARKER = ' skill bundle,'
 const BUNDLE_INSTRUCTION = '\nUser instruction: '
 const BUNDLE_SKILL_BLOCK = '\n\n[Loaded as part of the '
 
-// The skill name is the first quoted span of the activation note, for both the
-// single-skill (`work`) and the bundle (`/clean /work`) header.
-const NAME_RE = new RegExp(`^${INVOCATION_PREFIX.replace(/[[\]]/g, '\\$&')}"([^"]*)"`)
-
 /** Text between `marker` and `end`, or '' when the marker is absent. */
 function between(text: string, marker: string, end: string, fromEnd = false): string {
   const index = fromEnd ? text.lastIndexOf(marker) : text.indexOf(marker)
@@ -48,7 +44,7 @@ export function skillInvocationText(text: string): null | string {
     return null
   }
 
-  const name = (NAME_RE.exec(text)?.[1] ?? '').trim()
+  const name = /^"([^"]*)"/.exec(text.slice(INVOCATION_PREFIX.length))?.[1]?.trim()
 
   if (!name) {
     return null

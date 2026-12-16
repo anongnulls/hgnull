@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import threading
 import time
@@ -19,6 +20,9 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from utils.private_output import open_private_text
+from utils.spill_safety import ensure_spill_dir, write_text_exclusive
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +66,7 @@ def _best_effort(what: str):
 
 def _one_line(text: Any, limit: int) -> str:
     """Collapse to a single line and truncate with an elided-chars note."""
-    s = " ".join(str(text or "").split())
+    s = " ".join(_redact(str(text or "")).split())
     if len(s) > limit:
         s = s[:limit] + f" …(+{len(s) - limit} chars)"
     return s
@@ -74,8 +78,8 @@ def _redact(text: str) -> str:
     if not text:
         return text
     try:
-        from agent.redact import redact_sensitive_text
-        return redact_sensitive_text(text, force=True) or ""
+        from agent.redact import redact_for_egress
+        return redact_for_egress(text, urls=True)
     except Exception:  # pragma: no cover - core module; never leak on failure
         return "[line withheld: redaction unavailable]"
 
@@ -85,7 +89,13 @@ def _joined(*parts: str) -> str:
 
 
 def _dump_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    from agent.redact_structured import redact_structured
+    write_text_exclusive(path, json.dumps(redact_structured(payload), indent=2, ensure_ascii=False), overwrite=True)
+
+
+def _check_delegation_id(delegation_id: str) -> None:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", delegation_id):
+        raise ValueError("Invalid delegation id")
 
 
 class LiveTranscriptWriter:
@@ -104,15 +114,16 @@ class LiveTranscriptWriter:
         with _best_effort(f"init ({delegation_id} task {task_index})"):
             goal_line = _one_line(goal, _KICKOFF_MAX)
             d = (root if root is not None else live_transcript_root()) / delegation_id
-            d.mkdir(parents=True, exist_ok=True)
+            _check_delegation_id(delegation_id)
+            ensure_spill_dir(d)
             path = d / f"task-{task_index}.log"
-            path.write_text(
+            write_text_exclusive(path,
                 "=== hgnull subagent live transcript ===\n"
                 f"delegation: {delegation_id}   task: {task_index}\n"
                 f"goal: {_redact(goal_line)}\n"  # header bypasses event(), so redact here too
                 f"started: {time.strftime(_TIME_FMT)}\n"
                 "(append-only; streams while the subagent runs — tail -f me)\n"
-                + "=" * 40 + "\n", encoding="utf-8")
+                + "=" * 40 + "\n", overwrite=True)
             self.path, self._ok = path, True
             self.event("user", "kickoff: " + goal_line
                        + (f" | context: {_one_line(context, _KICKOFF_MAX)}" if context else ""))
@@ -124,7 +135,7 @@ class LiveTranscriptWriter:
             return
         line = f"{time.strftime('%H:%M:%S')} {role:<9}| {_redact(text)}\n"
         try:
-            with self._lock, open(self.path, "a", encoding="utf-8") as fh:
+            with self._lock, open_private_text(self.path) as fh:
                 fh.write(line)
         except Exception as exc:
             self._ok = False
@@ -266,6 +277,7 @@ def create_live_transcripts(
 
 
 def _manifest_path(delegation_id: str, home: Optional[Path] = None) -> Path:
+    _check_delegation_id(delegation_id)
     return live_transcript_root(home) / delegation_id / "manifest.json"
 
 
@@ -279,7 +291,7 @@ def _write_manifest(delegation_id: str, task_list: list[dict[str, Any]],
             "tasks": [{
                 "index": i,
                 # Same mounted dir as the .log files, so the goal needs the same redaction.
-                "goal": _redact(str(t.get("goal", ""))[:500]),
+                "goal": _redact(str(t.get("goal", "")))[:500],
                 "log": paths[i] if i < len(paths) else None,
                 "status": "running"} for i, t in enumerate(task_list)]})
 

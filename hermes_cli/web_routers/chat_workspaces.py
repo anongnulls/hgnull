@@ -32,7 +32,13 @@ def resolve_chat_cwd(raw: Optional[str]) -> Optional[str]:
     text = (raw or "").strip()
     if not text:
         return None
-    resolved = os.path.abspath(os.path.expanduser(text))
+    from hermes_cli.web_paths import local_path
+    from hermes_cli.web_server_files import _hosted_fs_read_guard
+    path = local_path(text)
+    if not path.is_absolute():
+        raise HTTPException(400, "Working directory must be absolute")
+    resolved = os.path.realpath(path)
+    _hosted_fs_read_guard(Path(resolved))
     if not os.path.isdir(resolved):
         raise HTTPException(status_code=400, detail=f"Working directory does not exist: {text}")
     return resolved

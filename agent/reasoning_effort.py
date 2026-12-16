@@ -16,6 +16,7 @@ import logging
 import re
 from typing import Any, Optional, Sequence
 
+
 #: Matches ``k3`` as a delimited token (``k3``, ``k3-256k``, ``kimi-k3-cot``), never K2-era names (``kimi-k2.6``).
 # From #76427 by @ruizanthony.
 _KIMI_K3_SLUG_RE = re.compile(r"(?:^|[^a-z0-9])k3(?:[^a-z0-9]|$)")
@@ -281,7 +282,7 @@ def declared_reasoning_efforts(
             if levels:
                 return levels
     except Exception:  # an unreadable config must never break a request or a menu
-        logging.getLogger(__name__).debug("reasoning_efforts lookup failed for %s", model, exc_info=True)
+        logging.getLogger(__name__).debug("Reasoning effort lookup failed")
         return ()
     return ()
 

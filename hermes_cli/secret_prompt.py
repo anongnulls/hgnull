@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import sys
 from collections.abc import Callable
+from enum import Enum
 
 
 _BACKSPACE_CHARS = {"\b", "\x7f"}
@@ -18,7 +20,8 @@ def _collect_masked_input(
 ) -> str:
     """Read one secret line while writing a mask character per typed char."""
     value: list[str] = []
-    write(prompt)
+    write(SecretPromptLabel.select(prompt).value)
+    mask = _mask_character(mask)
     while True:
         ch = read_char()
         if ch in _ENTER_CHARS:
@@ -44,21 +47,73 @@ def _collect_masked_input(
             write(mask)
 
 
+class SecretPromptLabel(str, Enum):
+    """Fixed terminal labels. Prompt descriptions may contain account names and current values."""
+
+    CODE = "Authorization code: "
+    PASSWORD = "Password: "
+    TOKEN = "Access token: "
+    SLACK_BOT = "Slack bot token (xoxb-...): "
+    SLACK_APP = "Slack app token (xapp-...): "
+    A2A_PEERS = "Per-peer tokens (name:token, comma-separated, Enter keeps existing tokens): "
+    A2A_BEARER = "Shared bearer token (blank to skip): "
+    NO_KEY = "API key [blank = no key]: "
+    OPTIONAL_KEY = "API key [optional]: "
+    API_KEY = "API key: "
+    KEEP = "New value (Enter keeps the current one): "
+    SKIP = "Secret (empty Enter to skip): "
+    DEFAULT = "Secret: "
+
+    @classmethod
+    def select(cls, description: str) -> SecretPromptLabel:
+        if isinstance(description, cls):
+            return description
+        lowered = description.lower()
+        if "enter to keep current value" in lowered:
+            return cls.KEEP
+        if "authorization code" in lowered:
+            return cls.CODE
+        if "password" in lowered:
+            return cls.PASSWORD
+        if "token" in lowered:
+            return cls.TOKEN
+        if "key" in lowered:
+            if "blank = no key" in lowered:
+                return cls.NO_KEY
+            return cls.OPTIONAL_KEY if "optional" in lowered else cls.API_KEY
+        if "enter keeps" in lowered:
+            return cls.KEEP
+        return cls.SKIP if "skip" in lowered else cls.DEFAULT
+
+
+def credential_role(name: str) -> str | None:
+    """Allow a bounded environment identifier, never a free-form skill description."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", name):
+        return None
+    from hermes_cli.output_privacy import display_text
+    return name if display_text(name) == name else None
+
+
+def _mask_character(mask: str) -> str:
+    return "•" if mask == "•" else ("*" if mask else "")
+
+
 def masked_secret_prompt(prompt: str, *, mask: str = "*") -> str:
     """Prompt for a secret while showing masked typing feedback.
 
     Falls back to ``getpass.getpass`` when stdin/stdout are not interactive or when raw terminal
     handling is unavailable.
     """
+    label = SecretPromptLabel.select(prompt)
     if not _stream_is_tty(sys.stdin) or not _stream_is_tty(sys.stdout):
-        return getpass.getpass(prompt)
+        return getpass.getpass(label.value)
     masked = _masked_secret_prompt_windows if os.name == "nt" else _masked_secret_prompt_posix
     try:
-        return masked(prompt, mask=mask)
+        return masked(label, mask=_mask_character(mask))
     except (KeyboardInterrupt, EOFError):
         raise
     except Exception:
-        return getpass.getpass(prompt)
+        return getpass.getpass(label.value)
 
 
 def _stream_is_tty(stream) -> bool:

@@ -551,6 +551,45 @@ def test_respawn_guard_ignores_auth_words_in_crashed_worker_output(kanban_home):
         assert kbd.check_respawn_guard(conn, spawn_failed_id) == "blocker_auth"
 
 
+def test_dispatch_records_spawn_body_type_error_once(kanban_home, all_assignees_spawnable):
+    calls = []
+
+    def spawn(task, workspace, *, board=None):
+        calls.append((task.id, task.current_run_id, board))
+        raise TypeError("launcher rejected a field")
+
+    with kbc.connect_closing() as conn:
+        task_id = kb.create_task(conn, title="failed launch", assignee="alice")
+        result = kbd.dispatch_once(conn, board=kb.DEFAULT_BOARD, spawn_fn=spawn, failure_limit=2)
+        task = kb.get_task(conn, task_id)
+        run, = kb.list_runs(conn, task_id)
+        assert calls == [(task_id, run.id, kb.DEFAULT_BOARD)]
+        assert not result.spawned and not result.auto_blocked
+        assert task.status == "ready" and task.consecutive_failures == 1
+        assert task.current_run_id is task.claim_lock is task.claim_expires is None
+        assert run.outcome == "spawn_failed" and run.ended_at is not None
+        assert run.error == "launcher rejected a field"
+        failures = [event for event in kb.list_events(conn, task_id) if event.kind == "spawn_failed"]
+        assert [event.run_id for event in failures] == [run.id]
+
+
+def test_dispatch_still_accepts_two_argument_spawn(kanban_home, all_assignees_spawnable):
+    calls = []
+
+    def spawn(task, workspace):
+        calls.append((task.id, workspace))
+
+    with kbc.connect_closing() as conn:
+        task_id = kb.create_task(conn, title="legacy launch", assignee="alice")
+        result = kbd.dispatch_once(conn, board=kb.DEFAULT_BOARD, spawn_fn=spawn)
+        task = kb.get_task(conn, task_id)
+        assert calls == [(task_id, task.workspace_path)]
+        assert result.spawned == [(task_id, "alice", task.workspace_path)]
+        assert task.status == "running" and task.consecutive_failures == 0
+        run, = kb.list_runs(conn, task_id)
+        assert run.id == task.current_run_id and run.ended_at is None
+
+
 def test_infrastructure_spawn_refusal_never_charges_the_card(
     kanban_home, monkeypatch, all_assignees_spawnable,
 ):
@@ -1698,6 +1737,82 @@ def test_default_spawn_pins_repo_root_on_module_worker_pythonpath(tmp_path, monk
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.require_symlinks
+def test_saved_workspace_checks_both_configured_and_resolved_roots(tmp_path, monkeypatch):
+    from hermes_cli.managed_paths import check_saved_workspace
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    (root / "escape").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(alias))
+    for base in (alias, root.resolve()):
+        check_saved_workspace(base / "new")
+        with pytest.raises(ValueError, match="managed"):
+            check_saved_workspace(base / "escape")
+
+
+@pytest.mark.parametrize("real_identity", [False, True])
+def test_changed_board_does_not_authorize_an_inherited_case_collision(
+    real_identity, kanban_home, all_assignees_spawnable, tmp_path, monkeypatch,
+):
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir(exist_ok=True)
+    if real_identity and root.samefile(sibling):
+        pytest.skip("This filesystem aliases case variants")
+    outside = sibling / "project"
+    unrelated = tmp_path / "cli-project"
+    spawned = []
+    monkeypatch.delenv("HGNULL_DASHBOARD_FILES_ROOT", raising=False)
+    kb.write_board_metadata(None, default_workdir=str(outside))
+    with kbc.connect() as conn:
+        old_id = kb.create_task(conn, title="inherited", workspace_kind="dir", assignee="alice")
+        assert kb.get_task(conn, old_id).workspace_path == str(outside)
+        kb.write_board_metadata(None, default_workdir=str(unrelated))
+        monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+        monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+        if not real_identity:
+            monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+        current = kb.create_task(conn, title="unrelated CLI default", workspace_kind="dir", assignee="bob")
+
+        def spawn(task, workspace, board=None):
+            spawned.append((task.id, workspace))
+            return 42
+
+        kbd.dispatch_once(conn, spawn_fn=spawn, failure_limit=1, reconcile_orphans=False)
+        assert spawned == [(current, str(unrelated))]
+        assert kb.get_task(conn, old_id).status == "blocked"
+        assert not outside.exists()
+
+
+@pytest.mark.parametrize("real_identity", [False, True])
+def test_saved_case_collision_rejected_before_inheritance_or_git(real_identity, kanban_home, tmp_path, monkeypatch):
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir(exist_ok=True)
+    if real_identity and root.samefile(sibling):
+        pytest.skip("This filesystem aliases case variants")
+    kb.write_board_metadata(None, default_workdir=str(sibling))
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+    if not real_identity:
+        monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+    monkeypatch.setattr(kbw, "_git_toplevel", lambda *args: pytest.fail("unexpected git probe"))
+    monkeypatch.setattr(kbw, "_is_linked_worktree_checkout", lambda *args: pytest.fail("unexpected git probe"))
+    with kbc.connect() as conn:
+        for kind in ("dir", "worktree"):
+            with pytest.raises(ValueError, match="managed"):
+                kb.create_task(conn, title="blocked", workspace_kind=kind)
+    for saved in (None, str(sibling)):
+        task = types.SimpleNamespace(id="t_12345678", branch_name=None, workspace_path=saved)
+        with pytest.raises(ValueError, match="managed"):
+            kbw._resolve_worktree_workspace(task)
 
 
 # ---------------------------------------------------------------------------
@@ -2079,3 +2194,88 @@ def test_archive_non_running_task_does_not_attempt_termination(kanban_home):
             (t,),
         ).fetchone()
         assert row is None
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("kind", ["dir", "worktree"])
+def test_manual_claim_refusal_releases_run_for_immediate_retry(
+    kind, kanban_home, tmp_path, monkeypatch, capsys,
+):
+    from hermes_cli import kanban
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    checkout = root / "checkout"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    with kbc.connect_closing() as conn:
+        task_id = kb.create_task(conn, title="claim", workspace_kind=kind, workspace_path=str(checkout))
+        conn.execute("UPDATE tasks SET consecutive_failures = 1 WHERE id = ?", (task_id,))
+    checkout.symlink_to(outside, target_is_directory=True)
+    args = types.SimpleNamespace(task_id=task_id, ttl=60)
+    monkeypatch.setattr(kbw, "_is_linked_worktree_checkout", lambda path: pytest.fail("unexpected git probe"))
+    assert kanban._cmd_claim(args) == 1
+    assert "workspace" in capsys.readouterr().err.lower()
+    with kbc.connect_closing() as conn:
+        task = kb.get_task(conn, task_id)
+        assert task.status == "ready" and task.consecutive_failures == 1
+        assert task.current_run_id is task.claim_lock is task.claim_expires is None
+        run, = kb.list_runs(conn, task_id)
+        assert run.outcome == "reclaimed" and run.ended_at is not None
+        event = kb.list_events(conn, task_id)[-1]
+        assert event.kind == "reclaimed" and event.run_id == run.id
+
+    checkout.unlink()
+    checkout.mkdir()
+    monkeypatch.setattr(kbw, "_is_linked_worktree_checkout", lambda path: True)
+    monkeypatch.setattr(kbw, "_git_current_branch", lambda path: f"wt/{task_id}")
+    assert kanban._cmd_claim(args) == 0
+    assert f"Claimed {task_id}" in capsys.readouterr().out
+    with kbc.connect_closing() as conn:
+        task = kb.get_task(conn, task_id)
+        assert task.status == "running" and task.claim_lock
+        active = kb.list_runs(conn, task_id)[-1]
+        assert active.id == task.current_run_id != run.id and active.ended_at is None
+
+
+@pytest.mark.parametrize("stage", ["manual", "dispatch", "spawn", "manual_success", "dispatch_success"])
+@pytest.mark.parametrize("replacement", ["new_run", "new_lock"])
+def test_workspace_transition_ignores_replaced_claim(
+    stage, replacement, kanban_home, all_assignees_spawnable, tmp_path, monkeypatch,
+):
+    from hermes_cli import kanban
+
+    with kbc.connect_closing() as conn:
+        task_id = kb.create_task(conn, title="replace claim", assignee="alice")
+    snapshots = []
+
+    def replace(task, *args, **kwargs):
+        with kbc.connect_closing() as other:
+            if replacement == "new_run":
+                assert kb.reclaim_task(other, task.id, signal_fn=lambda *args: pytest.fail("unexpected signal"))
+                newer = kb.claim_task(other, task.id, claimer=task.claim_lock)
+                assert newer.current_run_id != task.current_run_id
+                assert newer.claim_lock == task.claim_lock
+            else:
+                with kb.write_txn(other):
+                    other.execute("UPDATE tasks SET claim_lock = 'replacement' WHERE id = ?", (task.id,))
+                    other.execute("UPDATE task_runs SET claim_lock = 'replacement' WHERE id = ?", (task.current_run_id,))
+            snapshots.append((kb.get_task(other, task.id), kb.list_runs(other, task.id), kb.list_events(other, task.id)))
+        if stage.endswith("_success"):
+            return tmp_path / "stale"
+        raise ValueError("workspace refused")
+
+    if stage != "spawn":
+        monkeypatch.setattr(kbw, "resolve_workspace", replace)
+    if stage.startswith("manual"):
+        assert kanban._cmd_claim(types.SimpleNamespace(task_id=task_id, ttl=60)) == 1
+    else:
+        with kbc.connect_closing() as conn:
+            result = kbd.dispatch_once(
+                conn, failure_limit=1, reconcile_orphans=False,
+                spawn_fn=replace if stage == "spawn" else lambda *args: pytest.fail("unexpected spawn"),
+            )
+            assert not result.auto_blocked and not result.spawned
+    with kbc.connect_closing() as conn:
+        assert snapshots == [(kb.get_task(conn, task_id), kb.list_runs(conn, task_id), kb.list_events(conn, task_id))]

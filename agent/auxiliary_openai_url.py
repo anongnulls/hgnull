@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from urllib.parse import urlparse
 
+
 from agent.proxy_bypass import is_loopback_host
 from utils import base_url_host_matches, base_url_hostname
 
@@ -43,18 +44,17 @@ def _to_openai_base_url(base_url: str) -> str:
     if url.endswith("/anthropic"):
         if base_url_host_matches(url, "open.bigmodel.cn") or base_url_host_matches(url, "api.z.ai"):
             rewritten = url[: -len("/anthropic")] + "/coding/paas/v4"
-            logger.debug("Auxiliary client: rewrote ZAI base URL %s → %s", url, rewritten)
+            logger.debug("Auxiliary client rewrote the ZAI endpoint")
             return rewritten
         if _is_dual_surface_anthropic_host(url):
             rewritten = url[: -len("/anthropic")] + "/v1"
-            logger.debug("Auxiliary client: rewrote dual-surface base URL %s → %s", url, rewritten)
+            logger.debug("Auxiliary client rewrote a dual-surface endpoint")
             return rewritten
-        logger.debug(
-            "Auxiliary client: keeping Anthropic-only base URL %s (no dual-surface host match)", url)
+        logger.debug("Auxiliary client kept the Anthropic-only endpoint")
         return url
     if base_url_host_matches(url, "api.kimi.com") and url.endswith("/coding"):
         rewritten = url + "/v1"
-        logger.debug("Auxiliary client: rewrote Kimi base URL %s → %s", url, rewritten)
+        logger.debug("Auxiliary client rewrote the Kimi endpoint")
         return rewritten
     return url
 

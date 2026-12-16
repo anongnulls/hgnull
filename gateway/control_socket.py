@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from gateway.control_dispatch import ControlRequestDispatcher
+from gateway.private_state import open_metadata, state_path
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ _SOCKET_UNSUPPORTED_ERRNOS = frozenset({errno.EOPNOTSUPP, errno.ENOTSUP})
 
 
 def _home_hash(home: Path) -> str:
-    return hashlib.sha256(os.path.normcase(str(Path(home).expanduser().resolve(strict=False))).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(os.path.normcase(str(state_path(home).expanduser().resolve(strict=False))).encode("utf-8")).hexdigest()[:16]
 
 
 def windows_pipe_name(home: Path) -> str:
@@ -140,22 +141,27 @@ def resolve_client_socket_path(home: Path) -> Optional[Path]:
     """Candidate socket path a client should connect to for ``home``, or None. On POSIX an unprivate
     direct socket yields a validated private pointer's target when there is one, else the direct
     path itself. Path discovery only: it does not authenticate the listener."""
-    direct = Path(home) / _SOCKET_FILENAME
+    home = state_path(home)
+    direct = home / _SOCKET_FILENAME
     with contextlib.suppress(OSError):  # an un-stat-able stale inode (#123761) is absent, not an error
-        if direct.exists():
-            if not _IS_WINDOWS and direct.lstat().st_mode & 0o077:
+        mode = direct.lstat().st_mode
+        if not stat.S_ISLNK(mode):
+            if not _IS_WINDOWS and mode & 0o077:
                 # A shared mount can retain the unusable direct inode after fallback. Without a valid
                 # pointer, keep answering with the direct path: a "no gateway" answer would let
                 # lifecycle guards skip the live-work check of an older gateway still serving there.
                 from hermes_cli.gateway_runtime_discovery import resolve_private_socket_path
                 with contextlib.suppress(OSError, ValueError):
-                    return resolve_private_socket_path(Path(home).resolve())
+                    return resolve_private_socket_path(home.resolve())
             return direct
-    with contextlib.suppress(OSError):
-        pointer = Path(home) / _POINTER_FILENAME
-        target = pointer.read_text(encoding="utf-8-sig").strip() if pointer.is_file() else ""
-        if target and Path(target).exists():
-            return Path(target)
+    with contextlib.suppress(OSError, ValueError):
+        with open_metadata(home / _POINTER_FILENAME) as stream:
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            return None
+        target = state_path(raw.decode("utf-8-sig").strip())
+        if target.is_absolute() and not target.is_symlink() and target.exists():
+            return target
     return None
 
 
@@ -590,18 +596,15 @@ def _read_response_line(read: Callable[[], bytes], deadline: float) -> Optional[
 
 
 def _query_unix_socket_with_status(home: Path, request: bytes, timeout: float) -> tuple[Optional[bytes], bool]:
-    path = resolve_client_socket_path(home)
-    if path is None:
-        return None, False
+    from hermes_cli.gateway_runtime_discovery import connect_private
     # Pre-connect OSError (FileNotFoundError / ConnectionRefusedError / stale socket) proves zero
     # request bytes were sent. Once connect() succeeds, any send/read timeout or reset is treated
     # as reached so non-idempotent callers do not retry a request the gateway may already run.
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        try:
-            sock.connect(str(path))
-        except OSError:
-            return None, False
+    try:
+        sock = connect_private(state_path(home).resolve(), timeout)
+    except (OSError, ValueError):
+        return None, False
+    with sock:
         with contextlib.suppress(OSError):
             sock.sendall(request)
             return _read_response_line(lambda: sock.recv(65536), time.monotonic() + timeout), True

@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 from typing import Callable, NoReturn, Optional
 
+from hermes_cli.output_privacy import display_text
+
 #: The environment names the provider prefers over ``dashboard.basic_auth`` (``basic._settings``).
 SHADOWING_ENV = ("HGNULL_DASHBOARD_BASIC_AUTH_USERNAME", "HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD",
                  "HGNULL_DASHBOARD_BASIC_AUTH_PASSWORD_HASH")
@@ -47,7 +49,7 @@ def store_basic_auth(username: str, password: str, *, on_reenabled: Optional[Cal
     try:
         from plugins.dashboard_auth.basic import hash_password
     except Exception as exc:
-        raise DashboardPasswordError(f"Could not load the password provider: {exc}") from exc
+        raise DashboardPasswordError("Could not load the password provider") from exc
 
     password_hash = hash_password(password)
     # A stable token-signing secret so sessions survive a dashboard restart.
@@ -69,12 +71,12 @@ def store_basic_auth(username: str, password: str, *, on_reenabled: Optional[Cal
             on_reenabled()
         save_config(cfg)
     except Exception as exc:
-        raise DashboardPasswordError(f"Failed to write config.yaml: {exc}") from exc
+        raise DashboardPasswordError("Failed to write config.yaml. The change was not saved.") from exc
     return created_secret
 
 
 def _refuse(message: str) -> NoReturn:
-    print(f"✗ {message}; nothing was changed.", file=sys.stderr)
+    print(display_text(f"✗ {message}; nothing was changed."), file=sys.stderr)
     raise SystemExit(EXIT_INVALID)
 
 
@@ -87,7 +89,7 @@ def _read_password_stdin() -> str:
     line = sys.stdin.buffer.readline(MAX_PASSWORD_BYTES + 3)
     line = line[:-2] if line.endswith(b"\r\n") else line.removesuffix(b"\n")
     if len(line) > MAX_PASSWORD_BYTES:
-        _refuse(f"The password is longer than {MAX_PASSWORD_BYTES} bytes")
+        _refuse("The password is longer than 1024 bytes")
     try:
         return line.decode("utf-8")
     except UnicodeDecodeError:
@@ -234,19 +236,18 @@ def _managed_config_refusal(username: str) -> Optional[str]:
     managed_dir = managed_scope.get_managed_dir()
     if not pinned or managed_dir is None:
         return None
-    source = managed_dir / "config.yaml"
 
     def is_pinned(key: str) -> bool:
         return any(key == item or key.startswith(item + ".") for item in pinned)
 
     if is_pinned("dashboard.basic_auth.password_hash"):
-        return f"dashboard.basic_auth.password_hash is managed by your administrator ({source})"
+        return "dashboard.basic_auth.password_hash is managed by your administrator"
     section = (managed_scope.load_managed_config().get("dashboard") or {}).get("basic_auth") or {}
     # The value in effect, expanded by the config loader's own rules (a ``${VAR}`` pin is not a rename).
     pinned_user = str(_expand_env_vars(section.get("username") or "")).strip() if isinstance(section, dict) else ""
     if is_pinned("dashboard.basic_auth.username") and pinned_user != username:
-        return (f"dashboard.basic_auth.username is managed by your administrator ({source}) as "
-                f"'{pinned_user}'; leave out --username to keep it")
+        return ("dashboard.basic_auth.username is managed by your administrator. "
+                "Please leave out --username to keep it")
     return None
 
 
@@ -402,7 +403,7 @@ def cmd_dashboard_password(args, *, command_name: str = "dashboard") -> int:
     refusal = (_case_variant_refusal([get_env_path(), project_env]) or _shadow_refusal() or _multiline_refusal()
                or _managed_config_refusal(username) or _checkout_refusal(project_env))
     if refusal:
-        print(f"✗ {refusal}; nothing was changed.", file=sys.stderr)
+        print(display_text(f"✗ {refusal}; nothing was changed."), file=sys.stderr)
         return 1
     inherited = _inherited_shadows()
     reenabled: list[bool] = []

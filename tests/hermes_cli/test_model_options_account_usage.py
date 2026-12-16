@@ -21,8 +21,13 @@ def _snapshot(used: float) -> AccountUsageSnapshot:
         windows=(AccountUsageWindow(label="Current session", used_percent=used, reset_at=reset),))
 
 
-def test_picker_reads_cached_usage_and_refreshes_without_waiting(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
+def test_picker_reads_cached_usage_and_refreshes_without_waiting(monkeypatch, tmp_path):
+    # Supply the catalog entry locally so a cold, offline picker can discover the test provider.
+    monkeypatch.setattr("agent.models_dev.fetch_models_dev", lambda *args, **kwargs: {
+        "openrouter": {"env": ["OPENROUTER_API_KEY"], "models": {}},
+    })
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    (tmp_path / ".env").write_text("OPENROUTER_API_KEY=test-key-123\n", encoding="utf-8")
     release, called, answered = threading.Event(), threading.Event(), threading.Event()
     answers = iter([_snapshot(92.0)])
 

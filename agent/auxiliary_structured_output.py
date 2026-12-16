@@ -26,6 +26,7 @@ import logging
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
+
 logger = logging.getLogger(__name__)
 
 # (route key, model, response_format type) triples a provider rejected in this process.
@@ -42,7 +43,7 @@ _CAPABILITY_REJECTION_MARKERS = (
 def _route_key(provider: Optional[str], base_url: Optional[str]) -> str:
     """Endpoint host:port when known (a base_url override turns a named provider into ``custom``; local
     servers differ by port), else the provider name."""
-    return (urlparse(base_url or "").netloc or "").lower() or str(provider or "").strip().lower()
+    return (urlparse(base_url or "").netloc.rsplit("@", 1)[-1] or "").lower() or str(provider or "").strip().lower()
 
 
 def _response_format_type(request_kwargs: dict[str, Any]) -> Optional[str]:
@@ -104,9 +105,8 @@ def without_unsupported_response_format(
     if not known_unsupported:
         return extra_body
     logger.info(
-        "Auxiliary %s: %s (%s) does not accept response_format %s; sending without it "
-        "(schema enforcement degrades to prompt compliance)",
-        task or "call", _route_key(provider, base_url) or "provider", model or "model", format_type,
+        "This auxiliary route does not accept response_format. Sending without it leaves schema "
+        "enforcement to the prompt.",
     )
     return {k: v for k, v in extra_body.items() if k != "response_format"}
 

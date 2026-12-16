@@ -98,6 +98,14 @@ _AUTH_PROP_RE = re.compile(rf'(header\.from|header\.d|smtp\.mailfrom|smtp\.from|
                            rf'|(?:{_QUOTED}|[^\s"])+', re.IGNORECASE)
 
 
+def _auth_diagnostic(reason: str) -> str:
+    """Keep useful verdicts without copying untrusted mail headers into logs."""
+    for known in (*_DROP_HINTS, _MISSING_AUTHSERV_REASON, "dmarc=fail", "spf=fail", "dkim=fail"):
+        if reason == known:
+            return known
+    return "authentication failed"
+
+
 def _esecret_int(name: str, default: int) -> int:
     """Scope-aware integer read."""
     return coerce_port(str(_get_secret(name, "")).strip() or default, default)
@@ -112,7 +120,7 @@ def _normalize_security(value: Any, default: str = "tls") -> str:
     """Map to ``tls`` | ``starttls`` | ``plain``; unknown values warn and fall back to *default* (a typo never downgrades to plaintext)."""
     raw = str(value or "").strip().lower().replace("-", "").replace("_", "")
     if raw and raw not in _SECURITY_ALIASES:
-        logger.warning("Unknown email security mode %r; using %r", value, default)
+        logger.warning("Unknown email security mode; using configured default")
     return _SECURITY_ALIASES.get(raw, default)
 
 
@@ -121,7 +129,7 @@ def _tls_context(verify: bool, host: str) -> ssl.SSLContext:
     if verify:
         return ssl.create_default_context()
     if host not in ("127.0.0.1", "::1", "localhost"):
-        logger.warning("TLS verification disabled for non-loopback host %s", host)
+        logger.warning("TLS verification disabled for non-loopback host")
     return ssl._create_unverified_context()  # noqa: S323 -- explicit per-account verify opt-out (self-signed local bridges); non-loopback use is warned above
 
 
@@ -416,7 +424,10 @@ def _verify_sender_authentication(msg: email_lib.message.Message, from_addr: str
     if any(r == "pass" and aligned(props, ("header.d",) if any(p == "header.d" for p, _ in props) else ("header.from",))
            for r, props in results["dkim"]):
         return True, "dkim=pass aligned"
-    return False, f"authentication failed ({trusted[:120]})"
+    for method in ("dmarc", "spf", "dkim"):
+        if any(result == "fail" for result, _ in results[method]):
+            return False, f"{method}=fail"
+    return False, "authentication failed"
 
 
 def _extract_attachments(msg: email_lib.message.Message, skip_attachments: bool = False) -> list[dict[str, Any]]:
@@ -504,7 +515,7 @@ class EmailAdapter(BasePlatformAdapter):
         # Track the last IMAP fetch attempt so the poll loop can distinguish "checked, nothing new" from
         # "the check itself failed" (#80016).
         self._thread_context: dict[str, dict[str, str]] = {}
-        logger.info("[Email] Adapter initialized for %s", self._address)
+        logger.info("[Email] Adapter initialized")
 
     def _trim_seen_uids(self) -> None:
         """Keep only the highest half of UIDs once over the cap (UIDs are monotonic; UNSEEN prevents re-delivery)."""
@@ -560,8 +571,8 @@ class EmailAdapter(BasePlatformAdapter):
             return _open_smtp(host, port, security, ctx, _IPv4SMTP, _IPv4SMTP_SSL, timeout=SMTP_CONNECT_TIMEOUT)
 
     def _fail(self, log_fmt: str, err: object, code: str, detail: str, *, retryable: bool) -> bool:
-        """Log *err*, record a fatal error for the gateway's reconnect machinery, return False."""
-        logger.error(log_fmt, err)
+        """Log the error type, record a fatal error for the gateway's reconnect machinery, return False."""
+        logger.error(log_fmt, type(err).__name__)
         self._set_fatal_error(code, detail, retryable=retryable)
         return False
 
@@ -621,10 +632,10 @@ class EmailAdapter(BasePlatformAdapter):
             return False
         if self._require_authenticated_sender and not self._authserv_id and self._address not in EmailAdapter._missing_pin_warned:
             EmailAdapter._missing_pin_warned.add(self._address)
-            logger.warning("[Email] %s: %s.%s", self._address, _MISSING_AUTHSERV_REASON, _MISSING_AUTHSERV_HINT)
+            logger.warning("[Email] %s.%s", _MISSING_AUTHSERV_REASON, _MISSING_AUTHSERV_HINT)
         self._running = True
         self._poll_task = asyncio.create_task(self._poll_loop())
-        print(f"[Email] Connected as {self._address}")
+        print("[Email] Connected")
         self._wire_plugin_handlers(None)  # plugin-registered native handlers
         return True
 
@@ -821,11 +832,12 @@ class EmailAdapter(BasePlatformAdapter):
             auth_reason = msg_data.get("auth_reason", "no verdict")
             hint = _DROP_HINTS.get(auth_reason, "")
             if is_listed or (granted and hint):
-                logger.warning("[Email] Dropping sender %s with unauthenticated From (%s).%s", hash_for_log(sender_addr), auth_reason, hint)
-                logger.debug("[Email] Unauthenticated From address: %s", sender_addr)
+                logger.warning(
+                    "[Email] Dropping sender with unauthenticated From (%s).%s", _auth_diagnostic(auth_reason), hint)
             else:
-                logger.debug("[Email] Dropping %s sender with unauthenticated From: %s (%s)",
-                             "authorized" if granted else "unknown", sender_addr, auth_reason)
+                logger.debug(
+                    "[Email] Dropping %s sender with unauthenticated From (%s)",
+                    "authorized" if granted else "unknown", _auth_diagnostic(auth_reason))
             return False
         return True
 
@@ -849,7 +861,6 @@ class EmailAdapter(BasePlatformAdapter):
             media_urls=[att["path"] for att in attachments], media_types=[att["media_type"] for att in attachments],
             reply_to_message_id=msg_data["in_reply_to"] or None)
         logger.info("[Email] New message from %s (%d chars, %d attachments)", hash_for_log(sender_addr), len(body), len(attachments))
-        logger.debug("[Email] Message from %s, subject: %s", sender_addr, subject)
         await self.handle_message(event)
 
     async def _run_send(self, fn, args: tuple, log_fmt: str, *log_args) -> SendResult:
@@ -899,10 +910,9 @@ class EmailAdapter(BasePlatformAdapter):
 
     def _send_email(self, to_addr: str, body: str, reply_to_msg_id: Optional[str] = None) -> str:
         """Send an email via SMTP. Runs in executor thread."""
-        msg, msg_id, subject = self._new_reply(to_addr, body, reply_to_msg_id, attach_empty_body=True)
+        msg, msg_id, _ = self._new_reply(to_addr, body, reply_to_msg_id, attach_empty_body=True)
         self._smtp_send(msg)
-        logger.info("[Email] Sent reply %s to %s", msg_id, hash_for_log(to_addr))
-        logger.debug("[Email] Reply to %s, subject: %s", to_addr, subject)
+        logger.info("[Email] Sent reply")
         return msg_id
 
     def _send_with_files(self, to_addr: str, body: str, files: list[tuple[Path, str]], *, lenient: bool,

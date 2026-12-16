@@ -71,7 +71,7 @@ def _warn_name_allowlist_entries() -> None:
     """Warn once per process per profile/allowlist value about SIMPLEX_ALLOWED_USERS entries authz ignores.
 
     Reads and decodes the value exactly as authz does (``platform_gate_env`` + JSON list literal), so the
-    warning names only entries that really fail the contactId check."""
+    warning counts only entries that really fail the contactId check."""
     raw = _decode_json_list_literal(_platform_gate_env("SIMPLEX_ALLOWED_USERS"))
     entries = [str(e).strip() for e in raw] if isinstance(raw, list) else _parse_comma_list(raw)
     names = [u for u in entries if u and u != "*" and not u.isdigit()]
@@ -81,8 +81,9 @@ def _warn_name_allowlist_entries() -> None:
     if key in _NAME_ALLOWLIST_WARNED:
         return
     _NAME_ALLOWLIST_WARNED.add(key)
-    logger.warning("SimpleX: SIMPLEX_ALLOWED_USERS entries %s are not numeric contactIds and are ignored "
-                   "(display names are not trusted; see /contacts for IDs)", names)
+    logger.warning(
+        "SimpleX: %d SIMPLEX_ALLOWED_USERS entries are not numeric contactIds and are ignored (display names "
+        "are not trusted; see /contacts for IDs)", len(names))
 
 
 def _redact_id(contact_id: str) -> str:

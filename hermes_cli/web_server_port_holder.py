@@ -108,6 +108,53 @@ def _requested_address(host: str, port: int):
         return None
 
 
+def probe_addresses(host: str, *, for_conflict: bool = False) -> tuple[str, ...]:
+    """Probe concrete addresses only. A partial set can prove a conflict but never availability."""
+    import ipaddress
+    import socket
+
+    def is_wildcard(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return ip.is_unspecified or (
+            isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None
+            and ip.ipv4_mapped.is_unspecified
+        )
+
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    if host not in ("", "*"):
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            # Resolve once, as bind would. A name or alternate numeric spelling
+            # can resolve to a wildcard, and must never reach bind unchecked.
+            try:
+                sockaddr = socket.getaddrinfo(host, 0, family, socket.SOCK_STREAM)[0][4]
+                ip = ipaddress.ip_address(sockaddr[0])
+            except (OSError, ValueError, IndexError):
+                return ()
+        if not is_wildcard(ip):
+            return (ip.compressed,)
+    # If discovery fails, startup can still detect a listener on loopback.
+    # The automatic port chooser must leave the port unclaimed.
+    loopback = "::1" if family == socket.AF_INET6 else "127.0.0.1"
+    fallback = (loopback,) if for_conflict else ()
+    try:
+        import psutil
+    except ImportError:
+        return fallback
+    addresses = set()
+    try:
+        for group in psutil.net_if_addrs().values():
+            for interface in group:
+                if interface.family == family and not is_wildcard(ipaddress.ip_address(interface.address)):
+                    addresses.add(interface.address)
+    except (OSError, ValueError, psutil.Error):
+        return fallback
+    if not addresses:
+        return fallback
+    addresses.add(loopback)
+    return tuple(sorted(addresses))
+
+
 def _binds_overlap(held: str, host: str, port: int) -> bool:
     """Whether a listener on address *held* takes the address a bind of *host* asks for, proven in
     the probe's own address family: the same address, or a wildcard of that family on either side.

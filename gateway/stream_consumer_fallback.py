@@ -141,7 +141,7 @@ class StreamFallbackMixin:
                     self._preview_message_ids.discard(message_id)
                     return True
             except Exception:  # an adapter delete can raise anything; the fragment then stays
-                logger.debug("Fragment preview delete failed (%s)", message_id, exc_info=True)
+                logger.debug("Fragment preview delete failed")
         return False
 
     def _turn_reset(self) -> bool:

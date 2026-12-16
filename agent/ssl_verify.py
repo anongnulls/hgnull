@@ -30,6 +30,7 @@ import weakref
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Optional
 
+
 logger = logging.getLogger(__name__)
 
 _installed: bool | None = None
@@ -399,10 +400,8 @@ def resolve_httpx_verify(
 
     if _coerce_insecure(ssl_verify):
         logger.warning(
-            "TLS certificate verification DISABLED (ssl_verify: false) for %s — "
-            "this is intended for local development only and is unsafe on any "
-            "network you do not fully control.",
-            base_url or "a custom provider endpoint",
+            "TLS certificate verification DISABLED (ssl_verify: false). This is unsafe on networks "
+            "outside your control. Enable verification for production.",
         )
         return False
 

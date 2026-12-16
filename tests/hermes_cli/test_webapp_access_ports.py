@@ -12,7 +12,9 @@ holds a real loopback listener on the first candidate port.
 import os
 import socket
 import stat
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -203,7 +205,7 @@ def test_with_no_free_port_start_refuses_and_names_the_setting(machine):
 @pytest.mark.parametrize("mode, url", [("lan", None), ("public", "https://solo.example.test")])
 def test_a_start_refused_for_no_nous_account_saves_no_port(machine, mode, url):
     machine["monkeypatch"].setattr(webapp_access, "nous_signed_in", lambda: False)
-    with pytest.raises(webapp_access.WebappAccessError, match="Sign in to your Nous account"):
+    with pytest.raises(webapp_access.WebappAccessError, match="Sign in to your custom portal account"):
         webapp_access.plan(mode, url)
     assert _webapp_block(machine["solo"]) == {} and machine["probed"] == []
 
@@ -329,6 +331,38 @@ def test_a_specific_address_gets_a_port_that_is_free_on_loopback_too(machine):
     assert host == address
     assert port not in {9121, 9122}, "9121 is held on loopback, 9122 is the other profile's"
     assert _webapp_block(machine["solo"])["port"] == port
+
+
+@pytest.mark.parametrize("discovery", ["unavailable", "failed", "empty", "partial"])
+def test_wildcard_selection_never_saves_a_port_if_discovery_is_incomplete(machine, monkeypatch, discovery):
+    def interfaces():
+        if discovery == "failed":
+            raise OSError("no interface access")
+        if discovery == "partial":
+            return {"test": [
+                SimpleNamespace(family=socket.AF_INET, address="127.0.0.1"),
+                SimpleNamespace(family=socket.AF_INET, address="invalid"),
+            ]}
+        return {}
+
+    stub = None if discovery == "unavailable" else SimpleNamespace(net_if_addrs=interfaces, Error=RuntimeError)
+    monkeypatch.setitem(sys.modules, "psutil", stub)
+    monkeypatch.setattr(webapp_access, "_port_free", _REAL_PORT_FREE)
+    monkeypatch.setattr(webapp_access, "_address_free", lambda *args: True)
+    monkeypatch.setattr(webapp_access, "_PORT_SEARCH", 3)
+    with pytest.raises(webapp_access.WebappAccessError, match="No free port"):
+        webapp_access._port_to_serve(machine["solo"], "0.0.0.0")
+    assert "port" not in _webapp_block(machine["solo"])
+
+    # Startup can still establish a positive conflict on loopback.
+    from hermes_cli import web_server_lifecycle, web_server_port_holder
+    monkeypatch.setattr(web_server_port_holder, "gateway_port_after_migration", lambda port: None)
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        assert web_server_lifecycle._port_bind_conflict("0.0.0.0", held.getsockname()[1])
+    assert web_server_port_holder.probe_addresses("::", for_conflict=True) == ("::1",)
+    assert web_server_port_holder.probe_addresses("::") == ()
 
 
 def test_the_probe_sees_a_port_a_listener_holds():

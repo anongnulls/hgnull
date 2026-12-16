@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import logging
 from typing import Any, Callable, Dict, Literal, Optional
 
+
 from agent.message_metadata import append_message
 from agent.reasoning_promotion import answer_in_reasoning_capability
 from agent.repetition_guard import STOP_PATH_MIN_CHARS, is_runaway_repetition
@@ -129,9 +130,9 @@ def _promoted_reasoning_answer(agent: Any, assistant_message: Any, finish_reason
         # WARNING, not INFO: a model that keeps ending turns this way is stalled
         # (planning monologue, zero tool calls) while the turn reports "complete".
         logger.warning(
-            "Reasoning-only clean stop (%d chars) — returning the reasoning as the final "
-            "response (model=%s provider=%s api_calls=%d tool_turns=%d)",
-            len(_promoted), agent.model, agent.provider, api_call_count,
+            "Reasoning-only clean stop (%d chars). Returning the reasoning as the final response "
+            "(api_calls=%d tool_turns=%d).",
+            len(_promoted), api_call_count,
             sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "assistant" and m.get("tool_calls")),
         )
     return _promoted
@@ -377,10 +378,9 @@ def finish_text_response(
     ):
         agent._dropped_toolcall_retries = getattr(agent, "_dropped_toolcall_retries", 0) + 1
         logger.warning(
-            "finish_reason=tool_calls with empty tool_calls array "
-            "(narration only) — re-prompting to emit the call "
-            "(retry %d/3, model=%s provider=%s)",
-            agent._dropped_toolcall_retries, agent.model, agent.provider,
+            "finish_reason=tool_calls with empty tool_calls array. Re-prompting to emit the call (retry "
+            "%d/3).",
+            agent._dropped_toolcall_retries,
         )
         agent._emit_diagnostic_status(
             "↻ Model signaled a tool call but sent none — "

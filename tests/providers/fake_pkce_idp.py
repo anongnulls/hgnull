@@ -15,6 +15,24 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
 
 
+def _loopback_callback(redirects: list[str]) -> str | None:
+    """Rebuild the fixture's registered callback with the listener's ephemeral port."""
+    if len(redirects) != 1:
+        return None
+    try:
+        port = urlparse(redirects[0]).port
+    except ValueError:
+        return None
+    if not port:
+        return None
+    for host in ("127.0.0.1", "localhost"):
+        for path in ("/callback", "/oauth2callback", "/linear/callback"):
+            callback = f"http://{host}:{int(port)}{path}"
+            if redirects[0] == callback:
+                return callback
+    return None
+
+
 class FakeIdP:
     def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
         self.codes: dict[str, str] = {}          # code -> code_challenge
@@ -33,11 +51,19 @@ class FakeIdP:
                     self.send_response(404); self.end_headers(); return
                 q = parse_qs(parsed.query)
                 assert q["code_challenge_method"] == ["S256"], q
+                callback = _loopback_callback(q.get("redirect_uri", []))
+                if callback is None:
+                    self.send_error(400)
+                    return
                 code = secrets.token_urlsafe(16)
                 idp.codes[code] = q["code_challenge"][0]
                 state = idp.override_state if idp.override_state is not None else q["state"][0]
+                location = f"{callback}?{urlencode({'code': code, 'state': state})}"
+                if "\r" in location or "\n" in location:
+                    self.send_error(400)
+                    return
                 self.send_response(302)
-                self.send_header("Location", f"{q['redirect_uri'][0]}?{urlencode({'code': code, 'state': state})}")
+                self.send_header("Location", location)
                 self.end_headers()
 
             def do_POST(self):
@@ -96,6 +122,7 @@ class FakeIdP:
             host, port = self.server.server_address[:2]
             ca = make_test_ca(Path(tls_dir), [name or host])
             context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(ca.leaf_pem, ca.leaf_key)
             self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
             self.base = f"https://{name or host}" + ("" if port == 443 else f":{port}")

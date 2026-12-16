@@ -11,7 +11,6 @@ Request building, thought signature replay, stream translation, and error policy
 
 from __future__ import annotations
 
-import hashlib
 import random
 import re
 import time
@@ -20,6 +19,7 @@ from typing import Any, Callable, Iterator, Optional
 import httpx
 
 from agent.bounded_response import read_streaming_error_body
+from agent.fingerprints import cache_digest
 from agent.reasoning_effort import bare_gemini_model_id
 
 from . import interactions as wire
@@ -96,7 +96,7 @@ class GoogleAccountClient(GeminiNativeClient):
         token = str(getattr(self, "api_key", "") or "").strip()
         if not token:
             return ""
-        return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+        return cache_digest("google-cooldown", token).hex()
 
     def _check_pool_cooldown(self, model: str) -> None:
         active = self._cooldowns.active_decision(model, account_scope=self._account_scope())

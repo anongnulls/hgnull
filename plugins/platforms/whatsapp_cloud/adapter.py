@@ -21,6 +21,7 @@ import mimetypes
 import os
 import re
 import shutil
+import tempfile
 import uuid
 from collections import OrderedDict
 from pathlib import Path
@@ -310,10 +311,7 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         self._runner = await bind_listener(self, app, self._webhook_host, self._webhook_port, self._webhook_path)
         self._mark_connected()
         if self._runner is not None:
-            logger.info(
-                "[whatsapp_cloud] Listening on %s:%d%s (Graph %s, phone_id=%s)",
-                self._webhook_host, self._webhook_port, self._webhook_path, self._api_version, self._phone_number_id,
-            )
+            logger.info("[whatsapp_cloud] Webhook listener started")
         if not self._verify_token:
             logger.warning("[whatsapp_cloud] WHATSAPP_CLOUD_VERIFY_TOKEN is not set — the GET subscription handshake will fail until it is.")
         if not self._app_secret:
@@ -693,11 +691,10 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         Returns ``(local_path, mime_type)`` or ``(None, None)`` on any failure (logged)."""
         if self._http_client is None:
             return None, None
-        # media_id is interpolated into a Graph URL and a cache filename — refuse
-        # anything that isn't a plain Meta-style id so a hostile payload can't traverse.
+        # Keep the Graph request to a single non-traversing path segment.
         media_id = str(media_id).strip()
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", media_id):
-            logger.warning("[whatsapp_cloud] refusing malformed media id %r", media_id[:64])
+        if media_id in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9._-]+", media_id):
+            logger.warning("[whatsapp_cloud] refusing malformed media id")
             return None, None
         headers = self._auth_headers(json_body=False)
         meta_resp = await self._graph_get(f"{GRAPH_API_BASE}/{self._api_version}/{media_id}", headers, "metadata", media_id)
@@ -714,14 +711,24 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         blob_resp = await self._graph_get(temp_url, headers, "bytes", media_id)
         if blob_resp is None:
             return None, None
-        out_path = _INBOUND_MEDIA_CACHE / f"{media_id}{ext_hint or _ext_for_mime(mime) or '.bin'}"
+        # Never reuse a remote ID as a file name or open an existing cache entry.
+        # Only a single alphanumeric extension may come from the MIME mapping.
+        suffix = ext_hint or _ext_for_mime(mime) or ".bin"
+        if not re.fullmatch(r"\.[A-Za-z0-9]{1,16}", suffix):
+            suffix = ".bin"
+        cached = None
         try:
             mkdir_under_hermes_home(_INBOUND_MEDIA_CACHE)  # a dead profile home drops the media
-            out_path.write_bytes(blob_resp.content)
-        except OSError:
-            logger.exception("[whatsapp_cloud] failed to write cached media (id=%s)", media_id)
+            with tempfile.NamedTemporaryFile(dir=_INBOUND_MEDIA_CACHE, suffix=suffix, delete=False) as media:
+                cached = media.name
+                media.write(blob_resp.content)
+        except OSError as exc:
+            if cached is not None:
+                with contextlib.suppress(OSError):
+                    Path(cached).unlink()
+            logger.warning("[whatsapp_cloud] failed to write cached media: %s", type(exc).__name__)
             return None, None
-        return str(out_path), mime or None
+        return cached, mime or None
 
     # ------------------------------------------------------------------ inbound
     async def _handle_health(self, request: web.Request) -> web.Response:
@@ -815,12 +822,7 @@ class WhatsAppCloudAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                     # only a foreign *message* is worth an operator-visible warning.
                     logger.log(
                         logging.WARNING if value.get("messages") else logging.DEBUG,
-                        "[whatsapp_cloud] ignoring signed webhook for waba=%r phone_number_id=%r "
-                        "(configured waba=%s phone_number_id=%r)",
-                        entry.get("id"),
-                        metadata.get("phone_number_id") if isinstance(metadata, dict) else None,
-                        self._waba_id or "<any>",
-                        self._phone_number_id,
+                        "[whatsapp_cloud] ignoring signed webhook for a different business account or phone",
                     )
                     continue
                 contacts_by_waid = {

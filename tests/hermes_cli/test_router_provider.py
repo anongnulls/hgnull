@@ -8,6 +8,8 @@ it, and the profile/auth registry wiring — same contract suite shape as
 tests/hermes_cli/test_meta_prompt_cache.py.
 """
 
+from tests.fixture_security import https_host
+
 import pytest
 
 from hermes_cli.providers import determine_api_mode, host_mandated_api_mode
@@ -94,4 +96,4 @@ class TestRouterProfileRegistration:
         assert "RAMP_ROUTER_API_KEY" in config.api_key_env_vars
         assert "RAMP_ROUTER_BASE_URL" not in config.api_key_env_vars
         assert config.base_url_env_var == "RAMP_ROUTER_BASE_URL"
-        assert config.inference_base_url.startswith("https://api.router.com")
+        assert https_host(config.inference_base_url, "api.router.com")

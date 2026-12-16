@@ -126,7 +126,8 @@ class TestShowStatusXaiOAuth:
         status_mod.show_status(SimpleNamespace(full=True, deep=False))
         out = capsys.readouterr().out
 
-        assert "Auth file:  /home/u/.hermes/auth.json" in out
+        assert "Auth file:  configured" in out
+        assert "/home/u/.hermes/auth.json" not in out
 
 
 

@@ -13,6 +13,7 @@ import uuid
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, TypeGuard
 
+
 from agent.message_sanitization import coerce_tool_name, deterministic_call_id
 from agent.prompt_builder import DEFAULT_AGENT_IDENTITY
 from hermes_cli.route_identity import normalize_route_base_url
@@ -541,11 +542,7 @@ def _replay_reasoning_items(
         foreign_model = not _model_can_read_blob(current_issuer_kind, item_model, current_issuer_model)
         if foreign_issuer or foreign_model:
             if not _CROSS_ISSUER_WARN_EMITTED:
-                logger.warning(
-                    "Dropping reasoning item minted by %s/%s while calling %s/%s — encrypted_content is "
-                    "sealed to its issuer and model. This happens when a session switches model mid-conversation.",
-                    item_issuer, item_model, current_issuer_kind, current_issuer_model,
-                )
+                logger.warning("Dropped a reasoning item sealed to another issuer or model after a model switch")
                 _CROSS_ISSUER_WARN_EMITTED = True
             continue
         wire = {k: v for k, v in ri.items() if k not in ("id", "_issuer_kind", "_issuer_model", "_codex_output_index")}

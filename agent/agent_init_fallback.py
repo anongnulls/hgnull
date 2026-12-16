@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
+
 logger = logging.getLogger("run_agent")
 
 
@@ -106,18 +107,13 @@ def bind_init_fallback_runtime(agent) -> None:
     pool, key = getattr(agent, "_credential_pool", None), getattr(agent, "api_key", None)
     static_key = isinstance(key, str) and bool(key)
     if pool is not None and not (static_key and _entry_for(pool, None, key) is not None):
-        pool_provider = getattr(pool, "provider", None) or agent.provider
         if static_key:
-            from agent.turn_failure_copy import auth_add_command
             logger.warning(
-                "Fallback %s/%s: its key is not in the %s credential pool, so that pool is not used for "
-                "rotation. Run `%s` with this key, or remove the fallback entry's own api_key / key_env "
-                "to use the pool's keys.",
-                agent.provider, agent.model, pool_provider, auth_add_command(pool_provider, auth_type="api-key"))
+                "Fallback key is outside the configured credential pool. Rotation is disabled. Add the "
+                "key to the pool or remove the fallback key override.",
+            )
         else:
-            logger.warning(
-                "Fallback %s/%s does not use a static key (e.g. it mints a per-request token), so the %s "
-                "credential pool is not used for rotation.", agent.provider, agent.model, pool_provider)
+            logger.warning("The fallback uses dynamic credentials, so credential pool rotation is disabled.")
         agent._credential_pool = agent._credential_pool_entry_id = None
     agent._use_prompt_caching, agent._use_native_cache_layout = agent._anthropic_prompt_cache_policy()
 

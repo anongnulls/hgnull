@@ -176,7 +176,7 @@ def _load_banned_entries() -> tuple[frozenset[str], tuple[tuple[str, str], ...]]
                 if norm_host:
                     url_prefixes.append((norm_host, norm_path))
                     # Block entire NousResearch hostnames even when listed with a path.
-                    if norm_host.endswith("nousresearch.com"):
+                    if _host_matches(norm_host, "nousresearch.com"):
                         hosts.add(norm_host)
             else:
                 norm_host = _normalize_host(entry)

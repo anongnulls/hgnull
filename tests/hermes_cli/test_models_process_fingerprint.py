@@ -42,14 +42,16 @@ def test_vendor_token_rewrite_keeps_the_process_catalog_fingerprint(process_prov
     assert _credential_fingerprint("fp-process") == before
 
 
-def test_the_profiles_own_credential_file_still_invalidates(process_provider):
+@pytest.mark.parametrize("ambient", [False, True])
+def test_the_profiles_own_credential_file_still_invalidates(process_provider, monkeypatch, ambient):
     from hermes_cli.models import _credential_fingerprint
 
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1" if ambient else "0")
     _write(process_provider / ".fp-process" / "account.json", '{"account": "one"}')
     before = _credential_fingerprint("fp-process")
     _write(process_provider / ".fp-process" / "account.json", '{"account": "two"}')
 
-    assert _credential_fingerprint("fp-process") != before
+    assert (_credential_fingerprint("fp-process") != before) is ambient
 
 
 @pytest.mark.platforms("posix")

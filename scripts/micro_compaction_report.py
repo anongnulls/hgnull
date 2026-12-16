@@ -28,6 +28,9 @@ clear win because the stalls disappeared and the window never filled.
 Caveat: running the test suite writes telemetry into the same log. Test lines
 cluster inside a sub-second window and carry an empty session_id (they group
 as "(unknown)"). Use --per-session to spot them.
+
+Session identifiers are process-local. A session resumed after a restart
+appears in a separate group because the log identifier changes.
 """
 
 from __future__ import annotations
@@ -103,7 +106,7 @@ def report(micro: list[dict], batch: list[dict], per_session: bool) -> int:
     durations = [e.get("duration_ms") or 0 for e in micro]
 
     if per_session:
-        print(f"{'session':<26} {'passes':>6} {'occupancy%':>18} {'batch':>6} {'saved':>10}")
+        print(f"{'process-local session ID':<26} {'passes':>6} {'occupancy%':>18} {'batch':>6} {'saved':>10}")
         print("-" * 72)
         batch_by_session: dict[str, int] = defaultdict(int)
         for b in batch:
@@ -132,7 +135,8 @@ def report(micro: list[dict], batch: list[dict], per_session: bool) -> int:
 
     print()
     print("-- activity ----------------------------------")
-    print(f"sessions                {len(by_session):,}")
+    print(f"process-local groups    {len(by_session):,}")
+    print("A session resumed after a restart counts as another group.")
     print(f"passes                  {len(micro):,}")
     for name, count in sorted(outcomes.items(), key=lambda kv: -kv[1]):
         print(f"  {name:<20}  {count:,}")
@@ -157,7 +161,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("logs", nargs="*", type=Path, help="log files (default: agent.log)")
-    ap.add_argument("--per-session", action="store_true", help="break down by session")
+    ap.add_argument("--per-session", action="store_true", help="break down by process-local session ID")
     args = ap.parse_args()
 
     paths = args.logs or [default_log()]

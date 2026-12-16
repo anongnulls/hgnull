@@ -489,6 +489,11 @@ def _port_bind_conflict(host: str, port: int) -> bool:
     from hermes_cli.web_server_port_holder import gateway_port_after_migration
     if gateway_port_after_migration(port) is not None:
         return True
+    from hermes_cli.web_server_port_holder import probe_addresses
+    return any(_address_bind_conflict(address, port) for address in probe_addresses(host, for_conflict=True))
+
+
+def _address_bind_conflict(host: str, port: int) -> bool:
     import socket as _socket
 
     family = _socket.AF_INET6 if ":" in host else _socket.AF_INET
@@ -580,8 +585,7 @@ def _dashboard_forwarded_allow_ips(dashboard_config: dict[str, Any]) -> list[str
     elif not isinstance(configured, (list, tuple)):
         _log.warning(
             "dashboard.trusted_proxies must be a list of IP addresses or CIDR networks; "
-            "ignoring %r",
-            configured,
+            "ignoring invalid configuration",
         )
         configured = []
 
@@ -589,9 +593,8 @@ def _dashboard_forwarded_allow_ips(dashboard_config: dict[str, Any]) -> list[str
     for raw_entry in configured:
         if not isinstance(raw_entry, str) or not raw_entry.strip():
             _log.warning(
-                "Ignoring invalid dashboard.trusted_proxies entry %r; expected an IP "
+                "Ignoring invalid dashboard.trusted_proxies entry; expected an IP "
                 "address or CIDR network",
-                raw_entry,
             )
             continue
 
@@ -606,9 +609,8 @@ def _dashboard_forwarded_allow_ips(dashboard_config: dict[str, Any]) -> list[str
                 normalized = str(ipaddress.ip_address(entry))
         except ValueError:
             _log.warning(
-                "Ignoring unsafe dashboard.trusted_proxies entry %r; use a bounded IP "
+                "Ignoring unsafe dashboard.trusted_proxies entry; use a bounded IP "
                 "address or CIDR network, never '*' or a /0 network",
-                raw_entry,
             )
             continue
 
@@ -616,7 +618,7 @@ def _dashboard_forwarded_allow_ips(dashboard_config: dict[str, Any]) -> list[str
             trusted.append(normalized)
 
     if trusted != list(_DEFAULT_DASHBOARD_FORWARDED_ALLOW_IPS):
-        _log.info("Dashboard trusted proxies: %s", ", ".join(trusted))
+        _log.info("Dashboard proxy allowlist configured")
 
     return trusted
 

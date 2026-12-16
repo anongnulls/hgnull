@@ -6,6 +6,8 @@ are exercised by tests/pm/test_security_consumers.py.
 
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import json
 import os
 import stat
@@ -338,7 +340,7 @@ def _seed_stale_disk_cache(home, *, secrets, age_seconds, project_id=PROJECT_ID,
     )
     cache_path = bw._disk_cache_path(home)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    cache_path.write_text(json.dumps({
+    write_fixture(cache_path, json.dumps({
         "key": bw._cache_key_str(cache_key),
         "secrets": secrets,
         "fetched_at": time.time() - age_seconds,

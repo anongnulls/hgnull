@@ -1,7 +1,6 @@
 """Regex-based secret redaction for logs and tool output.
 
-Short tokens (< 18 chars) are fully masked; longer ones keep the first 6 and
-last 4 characters for debuggability.
+Log tokens never retain secret bytes. Known formats can keep a public vendor label.
 """
 
 import copy
@@ -276,11 +275,11 @@ _CLI_LOGIN_GATE = re.compile(r"(?:docker|podman|nerdctl)\s+login\b", re.IGNORECA
 
 # Lowercase env names: only underscore-boundary forms (``openai_key=``) — NOT
 # bare ``password=``/``token=``, which appear in prose, URLs, and form bodies.
-# The lookbehind anchors each attempt to the start of an identifier run; without
+# The ASCII word boundary anchors each attempt to the start of an identifier run; without
 # it re.sub retries the greedy prefix at every byte of a long opaque payload.
 # See #77484.
 _ENV_ASSIGN_LOWER_RE = re.compile(
-    r"(?<![a-z0-9_])([a-z0-9_]+(?:_|^)(?:key|pass|pw|token|secret|password|passwd|credential|auth)(?=[^a-z0-9_]|$))\s*=\s*(['\"]?)(\S+)\2",
+    r"(?a:\b([a-z0-9_]+_(?:key|pass|pw|token|secret|password|passwd|credential|auth)))\s*=\s*(['\"]?)(\S+)\2",
     re.IGNORECASE,
 )
 
@@ -628,7 +627,7 @@ def _redact_telegram_token(match: re.Match) -> str:
             return match.group(0)
     return f"{boundary}{match.group('bot') or ''}{match.group('id')}:***"
 
-_PRIVATE_KEY_RE = re.compile(r"-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----")
+_PRIVATE_KEY_RE = re.compile(r"-----(BEGIN|END)[A-Z ]*PRIVATE KEY-----")
 # A base64-encoded PEM private key: kubeconfig's ``client-key-data`` and the ``*_b64``
 # fields around it (``kubectl config view --raw``, cloud-init, CI secrets). The name is
 # not reliable — kubeconfig writes ``client-key-data`` in YAML and JSON alike, and the
@@ -640,7 +639,7 @@ _B64_PEM_RE = re.compile(r"LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}")
 # base64 under a \`Private-Lines:\` header (the usual SSH key format on Windows), and age
 # writes a bech32 AGE-SECRET-KEY-1… string.
 _PGP_PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----"
+    r"-----(BEGIN|END) PGP PRIVATE KEY BLOCK-----"
 )
 # Line ends may be CRLF (Windows writes .ppk that way) or a JSON-escaped ``\\n``.
 _PPK_EOL = r"(?:\r?\n|\\r\\n|\\n)"
@@ -936,10 +935,11 @@ def redact_approval_display(text: str | None, *, force: bool = False, prose: boo
 
 
 def _mask_token(token: str) -> str:
-    """Mask a log token — 18-char floor, preserves 6 prefix / 4 suffix; empty → ``***``."""
-    if not token:
+    """Keep only a registered, public format label, never bytes sliced from the token."""
+    if not token or len(token) < 18:
         return "***"
-    return mask_secret(token, head=6, tail=4, floor=18)
+    label = next((p for p in _PREFIX_SUBSTRINGS if p and len(p) < len(token) and token.startswith(p)), "")
+    return f"{label}...***" if label else "***"
 
 
 # Output of an earlier pass: masking it again would erase the kind it keeps visible. Only a
@@ -1027,12 +1027,29 @@ def _redact_cli_secrets(text: str, mask=None) -> str:
     return text
 
 
+def _mask_key_blocks(text: str, armor: re.Pattern[str]) -> str:
+    """Pair the first opening delimiter with the next closing one in one pass."""
+    output = []
+    start = None
+    pos = 0
+    for marker in armor.finditer(text):
+        if marker[1] == "BEGIN":
+            if start is None:
+                start = marker.start()
+        elif start is not None:
+            output.extend((text[pos:start], "[REDACTED PRIVATE KEY]"))
+            pos = marker.end()
+            start = None
+    output.append(text[pos:])
+    return "".join(output)
+
+
 def _redact_private_key_blocks(text: str) -> str:
     """Whole private-key blocks (PEM, base64 PEM, PGP, PuTTY, age). Runs before the
     flag/connection-string passes: those stop a value at whitespace, so masking
     ``AccountKey=-----BEGIN`` first would break the PEM header and leave the body visible."""
-    if "-----BEGIN" in text and "-----END" in text:  # no END, no match: skip the quadratic scan
-        text = _PRIVATE_KEY_RE.sub("[REDACTED PRIVATE KEY]", text)
+    if "-----BEGIN" in text and "-----END" in text:
+        text = _mask_key_blocks(text, _PRIVATE_KEY_RE)
     if "PRIVATE KEY-----" in text:
         text = _redact_partial_private_keys(text)
     if "LS0tLS1CRUdJTi" in text:
@@ -1040,8 +1057,8 @@ def _redact_private_key_blocks(text: str) -> str:
             lambda m: "[REDACTED PRIVATE KEY]" if _is_b64_pem_key(m.group(0)) else m.group(0),
             text,
         )
-    if "END PGP PRIVATE KEY BLOCK" in text:  # no END, no match: skip the quadratic scan
-        text = _PGP_PRIVATE_KEY_RE.sub("[REDACTED PRIVATE KEY]", text)
+    if "END PGP PRIVATE KEY BLOCK" in text:
+        text = _mask_key_blocks(text, _PGP_PRIVATE_KEY_RE)
     if "Private-Lines:" in text:
         text = _PUTTY_PRIVATE_LINES_RE.sub(
             lambda m: m.group(1) + "[REDACTED PRIVATE KEY]" + m.group("eol"), text
@@ -1221,12 +1238,46 @@ def _is_sensitive_url_param(name: str) -> bool:
             or _is_python_repr_secret_key(_JSON_VALUE_SUFFIX_RE.sub("", decoded)))
 
 
-def _redact_strict_url_credentials(text: str) -> str:
+_PRIVATE_HTTPS_LINK = re.compile(r"""((?:^|(?<=[\s(<\["'`]))https://[^\s<>"'`]+)""", re.IGNORECASE)
+_SIGV4_SCOPE = re.compile(
+    r"(?:^|&)X-Amz-Credential=(AKIA[A-Z0-9]{16})(?:%2[Ff]|/)\d{8}"
+    r"(?:%2[Ff]|/)[a-z0-9-]+(?:%2[Ff]|/)[a-z0-9-]+(?:%2[Ff]|/)aws4_request(?=&|$)"
+)
+
+
+def _private_signing_ids(text: str) -> list[tuple[int, int]]:
+    """Only exempt the signing ID at its own position in a scoped HTTPS SigV4 query."""
+    spans = []
+    for link in _PRIVATE_HTTPS_LINK.finditer(text):
+        target = link.group().split("#", 1)[0].rstrip(").,]")
+        base, sep, query = target.partition("?")
+        if not sep or "@" in base:
+            continue
+        if not re.search(r"(?:^|&)X-Amz-Algorithm=AWS4-HMAC-SHA256(?:&|$)", query):
+            continue
+        if not re.search(r"(?:^|&)X-Amz-Signature=[a-fA-F0-9]{64}(?:&|$)", query):
+            continue
+        scope = _SIGV4_SCOPE.search(query)
+        if scope:
+            offset = link.start() + len(base) + 1
+            spans.append((offset + scope.start(1), offset + scope.end(1)))
+    return spans
+
+
+_PRIVATE_LINK_PARAMS = frozenset({
+    "token", "code", "signature", "sig", "x-amz-signature", "x-amz-credential",
+    "x-amz-security-token", "x-goog-signature", "x-goog-credential",
+})
+
+
+def _redact_strict_url_credentials(text: str, *, private_link: bool = False) -> str:
     """Strict egress-boundary redaction of URL credentials (absolute, relative and
     network references); preserves keys, separators, public params, hosts, paths."""
     text = _STRICT_URL_PARAM_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}=***"
-        if _is_sensitive_url_param(m.group(2)) else m.group(0), text)
+        if _is_sensitive_url_param(m.group(2))
+        and not (private_link and m.group(2).casefold() in _PRIVATE_LINK_PARAMS)
+        else m.group(0), text)
     return _STRICT_URL_USERINFO_RE.sub("//***:***@", text)
 
 
@@ -1482,7 +1533,8 @@ def _redact_phone(m):
 
 def redact_sensitive_text(text: str, *, force: bool = False, code_file: bool = False,
                           file_read: bool = False, secret_file: bool = False,
-                          redact_url_credentials: bool = False, keep_phone_numbers: bool = False) -> str:
+                          redact_url_credentials: bool = False, keep_phone_numbers: bool = False,
+                          _private_terminal: bool = False) -> str:
     """Apply all redaction patterns to a block of text.
 
     Safe on any string. Enabled by default (``security.redact_secrets: false``
@@ -1531,12 +1583,13 @@ def redact_sensitive_text(text: str, *, force: bool = False, code_file: bool = F
         return text
     return redact_credential_shapes(text, force=force, code_file=code_file, file_read=file_read,
                                     secret_file=secret_file, redact_url_credentials=redact_url_credentials,
-                                    keep_phone_numbers=keep_phone_numbers)
+                                    keep_phone_numbers=keep_phone_numbers, _private_terminal=_private_terminal)
 
 
 def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool = False,
                              file_read: bool = False, secret_file: bool = False,
-                             redact_url_credentials: bool = False, keep_phone_numbers: bool = False) -> str:
+                             redact_url_credentials: bool = False, keep_phone_numbers: bool = False,
+                             _private_terminal: bool = False) -> str:
     """The pattern passes of ``redact_sensitive_text`` alone: no registered exact values, no preference
     gate. A classifier (does this value have a credential shape?) must not read a registry, or another
     profile's values would decide what this one treats as secret."""
@@ -1554,8 +1607,14 @@ def redact_credential_shapes(text: str, *, force: bool = False, code_file: bool 
         # across them — a secret smuggled as ``sk-abc\\x1bdef…`` leaks verbatim (issue #77484). Mask such
         # runs by first matching on a control-stripped copy, then re-masking the corresponding span in the
         # original (the stripped copy and the original are aligned 1:1 for non-control chars).
-        text = mask_control_split_tokens(text, _prefix_sub, _PREFIX_RE, _PREFIX_SUB_RE, _is_glued_identifier)
-        text = mask_prefix_matches(text, _prefix_sub, _PREFIX_SUB_RE, _is_glued_identifier)
+        def scrub_prefixes(segment: str) -> str:
+            segment = mask_control_split_tokens(segment, _prefix_sub, _PREFIX_RE, _PREFIX_SUB_RE, _is_glued_identifier)
+            return mask_prefix_matches(segment, _prefix_sub, _PREFIX_SUB_RE, _is_glued_identifier)
+
+        # Exact-value scrubbing has already run. Exempt only the signing ID
+        # from both prefix passes, including the one triggered by newlines.
+        text = (outside_spans(text, _private_signing_ids(text), scrub_prefixes)
+                if _private_terminal else scrub_prefixes(text))
 
     if "." in text:
         _mask = _mask_token_nonreusable if file_read else _mask_token
@@ -1791,15 +1850,28 @@ def redact_for_egress(text: str, *, urls: bool = False, keep_phone_numbers: bool
     ``urls=True`` also masks credential-named query params and URL userinfo — for archival sinks
     (memory providers, telemetry) where no one follows the URL. Chat delivery leaves it off so a magic
     link or OAuth URL the agent hands the user still works."""
+    return _scrub_egress(text, urls=urls, keep_phone_numbers=keep_phone_numbers)
+
+
+def _scrub_egress(text: str, *, urls: bool, keep_phone_numbers: bool = False, private_terminal: bool = False) -> str:
     text = str(text or "")
     try:
         text = redact_sensitive_text(text, force=True, redact_url_credentials=urls,
-                                     keep_phone_numbers=keep_phone_numbers)
+                                     keep_phone_numbers=keep_phone_numbers, _private_terminal=private_terminal)
     except Exception:
         return REDACTION_UNAVAILABLE
     if "earer" in text.lower():  # IGNORECASE regex; the gate must fold case too (#108807)
         text = _BEARER_RESIDUE_RE.sub("Bearer [redacted]", text)
     return text
+
+
+def redact_for_private_terminal(text: str) -> str:
+    """Preserve signed HTTPS links on opt-in, still masking URL passwords and API keys."""
+    clean = _scrub_egress(text, urls=False, private_terminal=True)
+    # Only the captured HTTPS URLs (odd indexes) can contain navigable link parameters.
+    parts = _PRIVATE_HTTPS_LINK.split(clean)
+    return "".join(_redact_strict_url_credentials(part, private_link=bool(i % 2))
+                   for i, part in enumerate(parts))
 
 
 def redact_terminal_output(output: str, command: str | None = None, *, force: bool = False) -> str:

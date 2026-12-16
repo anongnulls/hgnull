@@ -3,7 +3,6 @@ tail are protected (iterative summaries, token-budget tail, tool-output pruning 
 
 import contextlib
 import contextvars
-import hashlib
 import json
 import logging
 import sqlite3
@@ -11,6 +10,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
 
 from agent.image_eviction_policy import images_all_within_many_image_limit, latched_retire_count, outbound_image_retire_count, outbound_retired_image_ids
 from agent.compression_marker import (
@@ -2082,14 +2082,7 @@ class ContextCompressor(
         if not getattr(self, "_log_init_summary", False):
             return
         self._log_init_summary = False
-        logger.info(
-            "Context compressor initialized: model=%s context_length=%d threshold=%d (%.0f%%) "
-            "target_ratio=%.0f%% tail_budget=%d provider=%s base_url=%s",
-            self.model, self._resolved_context_length, self.threshold_tokens,
-            self.threshold_percent * 100, self.summary_target_ratio * 100,
-            self.tail_token_budget,
-            self.provider or "none", self.base_url or "none",
-        )
+        logger.info("Context compressor initialized with a resolved context window")
 
     def _resolve_context_length(self) -> int:
         """Resolve and cache the model's context length on first access."""
@@ -3040,18 +3033,17 @@ class ContextCompressor(
     def _dedupe_tool_results(result: list[dict[str, Any]]) -> int:
         """Pass 1: keep the newest copy of identical tool results, back-reference older ones."""
         pruned = 0
-        content_hashes: set = set()
+        seen_outputs: set[str] = set()
         for i in range(len(result) - 1, -1, -1):
             msg = result[i]
             content = msg.get("content") or ""
             # Non-string/multimodal-envelope shapes can't be hashed by text.
             if msg.get("role") != "tool" or not isinstance(content, str) or len(content) < _PRUNE_MIN_CHARS:
                 continue
-            h = hashlib.md5(content.encode("utf-8", errors="replace"), usedforsecurity=False).hexdigest()[:12]
-            if h in content_hashes:
+            if content in seen_outputs:
                 result[i] = {**msg, "content": "[Duplicate tool output — same content as a more recent call]"}
                 pruned += 1
-            content_hashes.add(h)
+            seen_outputs.add(content)
         return pruned
 
     @staticmethod
@@ -3477,9 +3469,8 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
         # Per-attempt observable (#114594): with this line a stalled attempt is distinguishable from a slow
         # one — silence before it is prompt build, silence after it is the summary provider.
         logger.info(
-            "Compression summary call dispatched: model=%s prompt_chars=%s prompt_build_ms=%s",
-            self.summary_model or self.model, f"{sum(len(m.get('content') or '') for m in messages):,}",
-            _latency_info["prompt_build_ms"],
+            "Compression summary call dispatched: prompt_chars=%d prompt_build_ms=%s",
+            sum(len(m.get("content") or "") for m in messages), _latency_info["prompt_build_ms"],
         )
         try:
             with aux_interrupt_protection():

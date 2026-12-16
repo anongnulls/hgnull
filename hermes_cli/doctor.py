@@ -81,7 +81,8 @@ def _check_auth_providers(should_fix: bool, f: Finding) -> None:
         if not _login_row("OpenAI Codex auth", get_codex_auth_status(), show_error=True) and not _safe_which("codex"):
             check_info("codex CLI not installed (optional — only required to import tokens from an existing Codex CLI login)")
         minimax_status = get_minimax_oauth_auth_status()
-        _login_row("MiniMax OAuth", minimax_status, f"(logged in, region={minimax_status.get('region', 'global')})")
+        region = "cn" if minimax_status.get("region") == "cn" else "global"
+        _login_row("MiniMax OAuth", minimax_status, f"(logged in, region={region})")
     with warn_on_error(""):  # xAI OAuth separately, so an import failure cannot disrupt the rows already printed
         from hermes_cli.auth import get_xai_oauth_auth_status
         _login_row("xAI OAuth", get_xai_oauth_auth_status() or {}, show_error=True)
@@ -91,7 +92,7 @@ def _login_row(label: str, status: dict, ok_detail: str = "(logged in)", show_er
     """ok/warn row for an OAuth status dict; with show_error, its ``error`` hint prints under a not-logged-in row."""
     logged_in = check_bool(status.get("logged_in"), (label, ok_detail), (label, "(not logged in)"))
     if not logged_in and show_error and status.get("error"):
-        check_info(status["error"])
+        check_info("Authentication failed. Sign in again with hgnull model.")
     return logged_in
 
 

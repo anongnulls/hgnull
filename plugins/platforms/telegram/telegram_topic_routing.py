@@ -17,6 +17,8 @@ import logging
 import time
 from typing import Any, Optional
 
+from .telegram_ids import log_id
+
 logger = logging.getLogger("plugins.platforms.telegram.adapter")
 
 
@@ -94,7 +96,7 @@ class TelegramTopicRoutingMixin:
             while len(pending) >= self._NEW_TOPIC_OPENER_MAX_PENDING:
                 del pending[min(pending, key=lambda k: pending[k][2])]
             pending[key] = (str(thread_id), sent_at, now)
-            logger.debug("[%s] Recorded new Telegram topic %s (chat=%s)", self.name, thread_id, key[0])
+            logger.debug("[%s] Recorded new Telegram topic %s (chat=%s)", self.name, log_id(thread_id), log_id(key[0]))
             return None
         record = pending.get(key)
         # An edit of a message sent before the creation stays where that message lived and leaves
@@ -106,14 +108,14 @@ class TelegramTopicRoutingMixin:
             return None
         pending[key] = (record[0], sent_at, now)
         logger.info("[%s] Thread-less message %s adopted by new Telegram topic %s (chat=%s)",
-                    self.name, getattr(message, "message_id", "?"), record[0], key[0])
+                    self.name, log_id(getattr(message, "message_id", None)), log_id(record[0]), log_id(key[0]))
         return record[0]
 
     def _topic_gates_pass(self, thread_id, *, warn_non_numeric: bool, message: Any = None) -> Optional[bool]:
         """``allowed_topics`` / ``ignored_threads`` gates; False = blocked, None = undecided."""
         allowed_topics = self._telegram_allowed_topics()
         if allowed_topics and self._topic_id_or_general(thread_id) not in allowed_topics:
-            self._log_topic_gate_drop(message, thread_id, "allowed_topics", sorted(allowed_topics))
+            self._log_topic_gate_drop(message, thread_id)
             return False
         if thread_id is not None:
             try:
@@ -122,10 +124,10 @@ class TelegramTopicRoutingMixin:
             except (TypeError, ValueError):
                 if not warn_non_numeric:
                     return False
-                logger.warning("[%s] Ignoring non-numeric Telegram message_thread_id: %r", self.name, thread_id)
+                logger.warning("[%s] Ignoring non-numeric Telegram message_thread_id", self.name)
         return None
 
-    def _log_topic_gate_drop(self, message: Any, thread_id: Any, gate: str, allowed: list) -> None:
+    def _log_topic_gate_drop(self, message: Any, thread_id: Any) -> None:
         """One INFO line per (chat, topic) the first time ``allowed_topics`` drops it: the drop is
         otherwise silent, and a topic the operator meant to allow looks like a dead gateway (#52635).
         A missing ``message_thread_id`` is the General topic ``1``."""
@@ -136,8 +138,8 @@ class TelegramTopicRoutingMixin:
         if len(logged) >= self._NEW_TOPIC_OPENER_MAX_PENDING:
             logged.clear()
         logged.add(key)
-        logger.info("[%s] Ignoring messages in chat %s topic %s: not in %s %s (a message without "
-                    "message_thread_id counts as the General topic 1)", self.name, key[0], key[1], gate, allowed)
+        logger.info("[%s] Ignoring messages in chat %s topic %s: not in allowed_topics (a message without "
+                    "message_thread_id counts as the General topic 1)", self.name, log_id(key[0]), log_id(key[1]))
 
     def _is_ignored_root_dm(self, message: Any, *, is_command: bool) -> bool:
         """``extra.ignore_root_dm``: a non-command root-DM message (no topic) from a chat with ``dm_topics``
@@ -209,7 +211,7 @@ class TelegramTopicRoutingMixin:
             from hermes_cli.config import load_config_readonly
             saved = load_config_readonly().get("platforms", {}).get("telegram", {}).get("extra", {}).get("dm_topics") or []
         except Exception as e:
-            logger.debug("[%s] Could not read saved DM topic thread_ids: %s", self.name, e, exc_info=True)
+            logger.debug("[%s] Could not read saved DM topic thread_ids: %s", self.name, type(e).__name__)
             saved = []
         ids = {(str(chat.get("chat_id")), topic.get("name")): topic["thread_id"]
                for chat in saved if isinstance(chat, dict)

@@ -1053,19 +1053,48 @@ async def local_models_download_browsed(body: BrowsedDownloadBody):
 async def local_models_sideload(body: SideloadBody):
     """Register a GGUF already on this machine: link it into the managed models dir (copy only when linking is
     impossible) and bounce the router. The original stays put; delete-from-hgnull removes only our link."""
-    src = Path(body.path)
-    if not src.is_file() or src.suffix.lower() != ".gguf":
-        raise HTTPException(status_code=422, detail="Pick a .gguf model file")
-    dest = bootstrap.models_dir() / src.name
-    if dest.exists():
+    from hermes_cli.web_paths import local_path, read_regular
+    from hermes_cli.web_server_files import _hosted_fs_read_guard
+
+    def stage():
+        selected = local_path(body.path)
+        if not selected.is_absolute() or selected.suffix.lower() != ".gguf" or selected.is_symlink():
+            raise HTTPException(422, "Pick a .gguf model file")
+        src = selected.resolve()
+        _hosted_fs_read_guard(src)
+        if not src.is_file():
+            raise HTTPException(422, "Pick a .gguf model file")
+        with read_regular(src) as source:
+            if source.read(4) != b"GGUF":
+                raise HTTPException(422, "Invalid GGUF model header")
+            source.seek(0)
+            root = bootstrap.models_dir().resolve()
+            root.mkdir(parents=True, exist_ok=True)
+            dest = root / src.name
+            if dest.is_symlink():
+                raise HTTPException(409, "Model destination is a link")
+            if dest.exists():
+                return dest, True
+            try:
+                os.link(src, dest, follow_symlinks=False)
+            except FileExistsError:
+                raise HTTPException(409, "Model destination changed") from None
+            except (OSError, NotImplementedError):
+                # Cross-volume: copy only from the validated descriptor and never overwrite.
+                with dest.open("xb") as out:
+                    try:
+                        shutil.copyfileobj(source, out)
+                    except BaseException:
+                        dest.unlink(missing_ok=True)
+                        raise
+            else:
+                if not os.path.samestat(dest.lstat(), os.fstat(source.fileno())):
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(409, "Model source changed")
+            return dest, False
+
+    dest, present = await run_in_threadpool(stage)
+    if present:
         return {"ok": True, "model_id": dest.stem, "already_present": True}
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(src, dest)          # hardlink: instant, no extra disk
-    except (OSError, AttributeError):
-        try:
-            os.symlink(src, dest)   # cross-volume fallback
-        except OSError:
-            await run_in_threadpool(shutil.copyfile, src, dest)
     _refresh_runtime("post-sideload runtime refresh skipped")
     return {"ok": True, "model_id": dest.stem}

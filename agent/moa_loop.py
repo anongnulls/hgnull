@@ -20,6 +20,7 @@ from dataclasses import KW_ONLY, dataclass, replace
 from types import SimpleNamespace
 from typing import Any
 
+
 from agent.auxiliary_client import call_llm
 from session_rules.turns import flatten_message_text
 from agent.message_metadata import DATA_USE
@@ -608,11 +609,7 @@ def _trim_messages_for_reference(
     trimmed = messages[:head_count] + messages[start:]
     dropped = len(messages) - len(trimmed)
     if dropped:
-        logger.info(
-            "MoA reference %s: estimated %d tokens exceeds budget %d "
-            "(window %d, output reserve %d); dropped %d oldest message(s).",
-            _slot_label(slot), estimated, budget, context_length, reserve, dropped,
-        )
+        logger.info("MoA reference exceeded its context budget. Dropped %d oldest messages.", dropped)
     return trimmed
 
 

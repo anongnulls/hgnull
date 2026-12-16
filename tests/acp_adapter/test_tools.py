@@ -1,6 +1,8 @@
 """Tests for acp_adapter.tools — tool kind mapping and ACP content building."""
 
 
+from tests.fixture_security import mentions_host
+
 import pytest
 
 from acp_adapter.edit_approval import EditProposal
@@ -148,9 +150,9 @@ class TestBuildToolStart:
         args = {"url": "https://x.com"}
         result = build_tool_start("tc-browser-start", "browser_navigate", args)
         assert isinstance(result, ToolCallStart)
-        assert "https://x.com" in result.title
+        assert mentions_host(result.title, "https://x.com")
         assert result.kind == "fetch"
-        assert "https://x.com" in result.content[0].content.text
+        assert mentions_host(result.content[0].content.text, "https://x.com")
         assert result.raw_input is None
 
 

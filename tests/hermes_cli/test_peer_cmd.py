@@ -646,15 +646,22 @@ class _AttackerOrigin(BaseHTTPRequestHandler):
 
 
 class _RedirectingPeer(BaseHTTPRequestHandler):
-    """A "peer" that 302-redirects every request to a different origin —
+    """A "peer" that 302-redirects session listings to a different origin —
     the shape of a compromised peer or a LAN MITM answering ``hermes peer
     add``'s registered URL."""
 
     redirect_target: str = ""
 
     def do_GET(self):
+        if self.path != "/api/sessions":
+            self.send_error(404)
+            return
+        location = type(self).redirect_target + "/api/sessions"
+        if "\r" in location or "\n" in location:
+            self.send_error(400)
+            return
         self.send_response(302)
-        self.send_header("Location", type(self).redirect_target + self.path)
+        self.send_header("Location", location)
         self.end_headers()
 
     def log_message(self, *args):

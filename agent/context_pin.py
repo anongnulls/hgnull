@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+
 logger = logging.getLogger(__name__)
 
 _warned_pins: set = set()
@@ -117,9 +118,10 @@ def warn_once_on_pin_disagreement(model: str, base_url: str, config_context_leng
         return False
     _warned_pins.add(key)
     logger.warning(
-        "model.context_length pins %s at %s tokens but the provider advertises %s; the pin wins. "
-        "Remove model.context_length from config.yaml to use the advertised window.",
-        model, f"{config_context_length:,}", f"{advertised:,}",
+        "model.context_length pins the context window at %s tokens but the provider advertises %s. Remove "
+        "the setting to use the advertised window.",
+        f"{config_context_length:,}",
+        f"{advertised:,}",
     )
     return True
 

@@ -409,7 +409,7 @@ def validate_profile_name(name: str) -> None:
     """
     if name == "default":
         return  # special alias for ~/.hermes
-    if not _PROFILE_ID_RE.match(name):
+    if not _PROFILE_ID_RE.fullmatch(name):
         raise _invalid_profile_name_error(name)
     if name in _RESERVED_NAMES:
         raise ValueError(
@@ -422,7 +422,7 @@ def validate_profile_name(name: str) -> None:
 def validate_alias_name(name: str) -> None:
     """Raise ``ValueError`` unless *name* is a safe wrapper filename: it is used verbatim
     under ``~/.local/bin``, so ``../../.bashrc`` must never escape the wrapper dir."""
-    if not _PROFILE_ID_RE.match(name):
+    if not _PROFILE_ID_RE.fullmatch(name):
         raise ValueError(f"Invalid alias name {name!r}. {_PROFILE_NAME_RULE}.")
 
 
@@ -452,9 +452,11 @@ def get_profile_dir(name: str) -> Path:
     # prefixes, tool args) fails closed instead of escaping the root. The
     # regex only, not _RESERVED_NAMES: a pre-reserved-list dir like
     # profiles/hermes may still exist and must keep resolving.
-    if not _PROFILE_ID_RE.match(canon):
+    if not _PROFILE_ID_RE.fullmatch(canon) or (hasattr(os.path, "isreserved") and os.path.isreserved(canon)):
         raise _invalid_profile_name_error(canon)
-    return _get_profiles_root() / canon
+    # Existing profile directories can be linked by their owner. Keep that
+    # spelling and accept exactly one validated component from the request.
+    return _get_profiles_root() / os.path.basename(canon)
 
 
 def profile_exists(name: str) -> bool:
@@ -469,6 +471,29 @@ def profile_exists(name: str) -> bool:
     return named_profile_is_live(profile_dir)
 
 
+def registered_profile_id(name: str) -> str:
+    """Select a directory name from the host registry, never build a path from remote text.
+
+    The default profile lives at the root. This checks registration only. The caller
+    must authorize the selected home, including owner-created aliases, for its use.
+    """
+    if name == "default":
+        return "default"
+    if not _PROFILE_ID_RE.fullmatch(name):
+        raise _invalid_profile_name_error(name)
+    root = _get_profiles_root()
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.name == name and entry.is_dir():
+                    return entry.name
+    except PermissionError as denied:
+        for own in own_profile_dir_when_unlistable(root, denied, live_only=True):
+            if own.name == name:
+                return own.name
+    raise _unknown_profile_error(name)
+
+
 def profile_matches_home(name: str, home: Path | None = None) -> bool:
     """True when *name* refers to the profile served from *home* (default: current home).
 
@@ -476,7 +501,8 @@ def profile_matches_home(name: str, home: Path | None = None) -> bool:
     self-referential (safe on the bare route) or names a different profile, which must fail
     closed rather than silently resolve the owner's config. Invalid names return False."""
     try:
-        target = get_profile_dir(name)
+        registered = registered_profile_id(normalize_profile_name(name))
+        target = get_profile_dir(registered)
         if home is None:
             from hermes_constants import get_hermes_home
             home = get_hermes_home()
@@ -1241,8 +1267,7 @@ def _clone_all_into(source_dir: Path, profile_dir: Path, canon: str) -> Optional
     stripped = strip_cloned_single_use_oauth_grants(profile_dir, source_profile_dir=source_dir)
     if any(stripped.values()):
         logger.info(
-            "profile %s: dropped cloned single-use OAuth grants %s "
-            "(inherits the root grant instead)", canon, stripped,
+            "Dropped cloned single-use OAuth grants (inherits the root grant instead)"
         )
     from agent.vault_store import VaultError, VaultStore
     try:  # a keychain-mode vault's copied pointer names the source's entry: the clone gets its own

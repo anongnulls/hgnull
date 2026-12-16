@@ -681,24 +681,10 @@ def external_restore_roots(has_external: bool) -> ExternalRestoreRoots:
 
 
 def _default_new_file_mode() -> Optional[int]:
-    """Return the mode ``open(path, "wb")`` gives a file it has to create.
+    """Sample ordinary file permissions once per import without changing the umask."""
+    from utils.files import default_new_file_mode
 
-    ``tempfile.mkstemp`` always creates at 0600, so staging an import through a
-    temp file would tighten every *newly created* file to owner-only — the same
-    hazard ``utils.restore_file_mode`` documents for Docker/NAS volume mounts
-    that rely on broader permissions.  The umask can only be read by setting it,
-    so this is resolved once per import rather than once per member.  The probe
-    installs a *restrictive* mask rather than 0 so that anything another thread
-    creates inside the two-syscall window is owner-only, never world-writable.
-    Returns ``None`` if the umask cannot be read, in which case the caller
-    leaves mkstemp's mode alone.
-    """
-    try:
-        current = os.umask(0o077)
-        os.umask(current)
-    except OSError:
-        return None
-    return 0o666 & ~current
+    return default_new_file_mode()
 
 
 def _extract_member_atomically(

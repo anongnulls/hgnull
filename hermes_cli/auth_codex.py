@@ -276,16 +276,15 @@ def _recover_codex_tokens_from_cli(
         stored = (state or {}).get("tokens")
         stored = stored if isinstance(stored, dict) else {}
         if (_stripped(stored.get("access_token")) or None) != observed:
-            logger.info("Codex CLI recovery skipped (%s): the credential was re-authenticated meanwhile.", reason)
+            logger.info("Codex CLI recovery skipped: the credential was re-authenticated meanwhile.")
             return None
         known = _codex_principal_identity(observed)
         if known and _codex_principal_identity(imported["access_token"]) not in (None, known):
             logger.warning(
-                "Codex CLI recovery refused (%s): the Codex CLI login belongs to a different ChatGPT "
-                "workspace than the hgnull credential. Run `%s` to re-authenticate it.",
-                reason, _codex_relogin_command())
+                "Codex CLI recovery refused: the Codex CLI login belongs to a different ChatGPT "
+                "workspace. Re-authenticate the Codex credential in the active profile.")
             return None
-        logger.info("Codex auth recovered from Codex CLI auth.json (%s).", reason)
+        logger.info("Codex auth recovered from Codex CLI auth.json.")
         _save_codex_tokens(imported)  # nested: the per-path lock is reentrant
     return dict(imported)
 
@@ -796,7 +795,9 @@ _codex_quota_probe_lock = threading.Lock()
 
 
 def _codex_quota_probe_cache_key(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    from agent.fingerprints import cache_digest
+
+    return cache_digest("codex-quota", token).hex()
 
 
 def _codex_usage_probe_url(base_url: Optional[str]) -> str:
@@ -1285,17 +1286,13 @@ def _codex_exchange_authorization_code(
 
 def _codex_device_code_login() -> dict[str, Any]:
     """Run the OpenAI device code login flow and return credentials dict."""
-    from hermes_cli.auth import _utc_now_z
+    from hermes_cli.auth import _print_device_code_instructions, _utc_now_z
     issuer, client_id = "https://auth.openai.com", CODEX_OAUTH_CLIENT_ID
     device_data = _codex_request_device_code(issuer, client_id)
     user_code = device_data["user_code"]
 
-    # Step 2: Show user the code
-    print("To continue, follow these steps:\n")
-    print("  1. Open this URL in your browser:")
-    print(f"     \033[1m{issuer}/codex/device\033[0m\n")
-    print("  2. Enter this code:")
-    print(f"     \033[1m{user_code}\033[0m\n")
+    if not _print_device_code_instructions(f"{issuer}/codex/device", user_code, open_browser=False):
+        raise _codex_err("Retry Codex sign-in in an interactive terminal.", "device_prompt_unavailable")
     print("Waiting for sign-in... (press Ctrl+C to cancel)")
     code_resp = _codex_poll_authorization_code(
         issuer, device_auth_id=device_data["device_auth_id"], user_code=user_code,

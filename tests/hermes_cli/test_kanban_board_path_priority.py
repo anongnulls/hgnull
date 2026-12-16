@@ -268,3 +268,27 @@ def test_notifier_seam_connect_lands_on_pinned_db(monkeypatch, tmp_path):
             assert any(r[0] == "pinned task" for r in rows), (
                 f"per-slug connect lost the pinned DB for board={slug!r}"
             )
+
+
+@pytest.mark.parametrize("parent_name", [
+    "parent", pytest.param("alias", marks=pytest.mark.require_symlinks),
+])
+def test_relative_scratch_home_stays_outside_delegated_parent_fence(monkeypatch, tmp_path, parent_name):
+    from types import SimpleNamespace
+    from agent.delegation_context import DELEGATED_CHILD_ENV_MARKER
+    from hermes_cli.kanban import _is_delegated_child_cli_mutation
+
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(DELEGATED_CHILD_ENV_MARKER, str(parent))
+    monkeypatch.setenv("HGNULL_KANBAN_HOME", "./scratch")
+    args = SimpleNamespace(kanban_action="boards", boards_action="create")
+    assert not _is_delegated_child_cli_mutation(args)
+    monkeypatch.setenv("HGNULL_KANBAN_DB", str(tmp_path / "pinned.db"))
+    assert _is_delegated_child_cli_mutation(args)
+    monkeypatch.delenv("HGNULL_KANBAN_DB")
+    if parent_name == "alias":
+        (tmp_path / "alias").symlink_to(parent, target_is_directory=True)
+    monkeypatch.setenv("HGNULL_KANBAN_HOME", f"./{parent_name}")
+    assert _is_delegated_child_cli_mutation(args)

@@ -26,7 +26,7 @@ from hermes_cli.config import (
 )
 from hermes_cli.colors import Colors, color
 from hermes_cli.cli_output import print_error, print_info, print_success, print_warning
-from hermes_cli.secret_prompt import masked_secret_prompt
+from hermes_cli.secret_prompt import SecretPromptLabel, masked_secret_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -105,16 +105,28 @@ def _sanitize_pasted_input(value: str) -> str:
     return _BRACKETED_PASTE_PATTERN.sub("", value) if isinstance(value, str) and value else value
 
 
-def prompt(question: str, default: str | None = None, password: bool = False) -> str:
-    """Prompt for input with optional default."""
+def prompt_text(question: str, default: str | None = None) -> str:
+    """Read an ordinary setup answer. Only public defaults may be displayed."""
+    from hermes_cli.cli_output import line_input
     display = color(f"{question} [{default}]: " if default else f"{question}: ", Colors.YELLOW)
     try:
-        if password:
-            value = masked_secret_prompt(display)
-        else:
-            from hermes_cli.cli_output import line_input
-            value = line_input(display)
-        return _sanitize_pasted_input(value).strip() or default or ""
+        return _sanitize_pasted_input(line_input(display)).strip() or default or ""
+    except (KeyboardInterrupt, EOFError):
+        print()
+        sys.exit(1)
+
+
+def prompt(question: str, default: str | None = None, password: bool = False) -> str:
+    """Read a setup answer, keeping any existing secret out of the prompt."""
+    if isinstance(question, SecretPromptLabel):
+        display = question
+    elif password:
+        hint = " [Enter to keep current value]" if default else ""
+        display = color(f"{question}{hint}: ", Colors.YELLOW)
+    else:
+        return prompt_text(question, default)
+    try:
+        return _sanitize_pasted_input(masked_secret_prompt(display)).strip() or default or ""
     except (KeyboardInterrupt, EOFError):
         print()
         sys.exit(1)
@@ -426,7 +438,7 @@ def _apply_default_agent_settings(config: dict):
 def _prompt_number(label: str, current, cast=int):
     """Prompt for a number; ``None`` when the answer does not parse."""
     try:
-        return cast(prompt(label, str(current)))
+        return cast(prompt_text(label, str(current)))
     except ValueError:
         return None
 
@@ -473,16 +485,16 @@ def setup_agent_settings(config: dict):
     # Unset = each platform keeps its own default (CLI all, Telegram/Slack off). Enter on an unset key must keep
     # that: a global display.tool_progress beats every platform tier (#121230).
     current_mode = cfg_get(config, "display", "tool_progress")
-    mode = prompt("Tool progress mode" if current_mode else "Tool progress mode (Enter keeps per-platform defaults)",
-                  current_mode)
+    mode = prompt_text("Tool progress mode" if current_mode else "Tool progress mode (Enter keeps per-platform defaults)",
+                       current_mode)
     if not mode and not current_mode:
         print_info("Keeping each platform's default tool progress")
     elif mode.lower() in {"off", "new", "all", "verbose", "log"}:
         config.setdefault("display", {})["tool_progress"] = mode.lower()
         save_config(config)
-        print_success(f"Tool progress set to: {mode.lower()}")
+        print_success("Tool progress mode saved")
     else:
-        print_warning(f"Unknown mode '{mode}', keeping '{current_mode or 'per-platform defaults'}'")
+        print_warning("Unknown mode. Keeping the current tool progress settings.")
 
     # ── Context Compression ──
     print_header("Context Compression")

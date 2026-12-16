@@ -1540,8 +1540,8 @@ def _profile_live_catalog(normalized: str) -> Optional[list[str]]:
     if profile.auth_type == "external_process":
         try:
             live = profile.fetch_models()
-        except Exception as exc:  # a failed subprocess launch degrades to the curated list, like api_key below
-            logger.debug("external_process catalog fetch failed for %s: %s", normalized, exc)
+        except Exception:  # a failed subprocess launch degrades to the curated list, like api_key below
+            logger.debug("External process model catalog fetch failed")
             live = None
         # Same merge as setup (`_model_flow_plugin_provider`) so /model, the Desktop picker and
         # `hermes model` offer one list: live ids plus any pinned id the probe omitted.
@@ -1815,6 +1815,22 @@ def _provider_models_cache_path() -> Path:
     return get_hermes_home() / "provider_models_cache.json"
 
 
+def _catalog_fingerprint(namespace: str, fields: list[Any]) -> str:
+    """Stable cache identity for opaque API tokens and their request settings.
+
+    HKDF keeps the catalog domains distinct without running a password KDF
+    for each provider on the synchronous picker path. Never use as an
+    authentication check or a password verifier.
+    """
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    data = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=b"model-catalog-v1", info=namespace.encode("ascii"),
+    ).derive(data).hex()
+
+
 def _credential_fingerprint(provider: str) -> str:
     """Short hash of the credentials ``provider_model_ids(provider)`` would see right now.
 
@@ -1822,12 +1838,14 @@ def _credential_fingerprint(provider: str) -> str:
     stable principal selected by its read-only resolver: routine token and pool-state writes must
     not discard an account-scoped catalog, while a real account switch must invalidate it.
     """
-    import hashlib
-
     parts: list[str] = []
     try:
         from hermes_cli.auth import PROVIDER_REGISTRY
         pcfg = PROVIDER_REGISTRY.get(provider)
+        if pcfg is None and provider == "openrouter":
+            # The bundled OpenRouter profile is synthesized outside the registry.
+            from hermes_cli.auth_openrouter import _openrouter_pconfig
+            pcfg = _openrouter_pconfig()
         if pcfg is not None:
             for ev in getattr(pcfg, "api_key_env_vars", ()) or ():
                 parts.append(f"{ev}={_provider_env(ev)}")
@@ -1934,10 +1952,7 @@ def _credential_fingerprint(provider: str) -> str:
             for path in _isolated_or_ambient(rel):
                 _mtime_part(str(path), path)
 
-    blob = "|".join(parts).encode("utf-8", errors="replace")
-    # blake2b, not sha256: fingerprint only (collisions = a harmless cache miss), and CodeQL's
-    # weak-sensitive-data-hashing rule flags sha256 over env vars named *API_KEY*/*TOKEN*.
-    return hashlib.blake2b(blob, digest_size=8).hexdigest()
+    return _catalog_fingerprint("provider", [provider, *parts])
 
 
 def _load_provider_models_cache() -> dict:
@@ -2518,13 +2533,10 @@ def _custom_endpoint_fingerprint(
     api_key: Any, api_mode: Optional[str], headers: Optional[dict[str, str]]) -> str:
     """Custom endpoints have no ``PROVIDER_REGISTRY`` slug, so hash exactly what callers pass to
     :func:`fetch_api_models`: a rotated ``api_key``, changed ``api_mode`` or edited ``extra_headers``
-    each bust the cache entry. blake2b for the same CodeQL rationale as ``_credential_fingerprint``."""
-    import hashlib
-
+    each bust the cache entry."""
     from agent.command_token_source import CommandTokenSource
     identity = api_key.cache_identity if isinstance(api_key, CommandTokenSource) else api_key
-    blob = "|".join((identity or "", api_mode or "", json.dumps(headers or {}, sort_keys=True)))
-    return hashlib.blake2b(blob.encode("utf-8", errors="replace"), digest_size=8).hexdigest()
+    return _catalog_fingerprint("custom", [identity or "", api_mode or "", headers or {}])
 
 
 def _cache_entry_valid(

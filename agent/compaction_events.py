@@ -13,11 +13,14 @@ hook, so plugins learn about every compaction the model will see without inferri
 from __future__ import annotations
 
 import functools
+import json
 import logging
+import math
 import threading
 import uuid
 from typing import Any
 
+from agent.diagnostics import log_identifier
 from agent.error_classifier import CONTEXT_PRESSURE_REASON_VALUES
 from agent.model_metadata import estimate_messages_tokens_rough
 
@@ -126,6 +129,57 @@ def failure_class(value: Any) -> str:
     if value.startswith(("exception:", "rollback:")):
         value = value.split(":", 1)[0]
     return value if value in _failure_classes() else "other"
+
+
+_LOG_COUNTS = frozenset(_ATTEMPT_INTS) | {
+    "current_estimated_tokens", "prellm_skip_count", "aux_prompt_tokens", "aux_output_reservation",
+    "effective_aux_context", "fit_margin", "chunk_count", "prompt_build_ms", "time_to_first_progress_ms",
+    "summary_input_chars", "summary_input_sampled_chars", "summary_input_record_count",
+    "summary_input_sampled_record_count", "summary_input_elided_record_count", "tokens_delta",
+    "exchange_tokens", "rolling_summary_tokens", "cursor", "passes_total", "tokens_saved_total",
+    "duration_ms", "threshold_tokens", "context_limit",
+}
+_LOG_FLAGS = {"chunking", "fallback_used", "has_focus_topic", "history_rewritten", "prepared_summary"}
+
+
+def compaction_log_record(payload: dict[str, Any], *, micro: bool = False) -> str:
+    """Serialize only measurements, closed labels and process-local identifiers for the log."""
+    record: dict[str, Any] = {"event": "micro_compaction" if micro else "compression_attempt"}
+    for key in _LOG_COUNTS:
+        if key in payload:
+            value = payload[key]
+            record[key] = int(value) if type(value) is int else None
+    for key in _LOG_FLAGS:
+        if key in payload:
+            value = payload[key]
+            record[key] = bool(value) if type(value) is bool else None
+    if "occupancy_pct" in payload:
+        value = payload["occupancy_pct"]
+        record["occupancy_pct"] = float(value) if type(value) is float and math.isfinite(value) else None
+    for key in ("session_id", "attempt_id", "main_model", "main_provider", "aux_model", "aux_provider"):
+        if key in payload:
+            record[key] = log_identifier(key, payload[key])
+    labels = {
+        "trigger_source": _TRIGGERS | {"auto"}, "overflow_reason": _OVERFLOW_REASONS,
+        "method": _METHODS, "token_count_method": _TOKEN_COUNT_METHODS,
+        "commit_status": _OUTCOMES, "split_status": _SPLIT_STATUSES,
+        "route": {"hermes", "codex_app_server"},
+        "outcome": set(_MICRO_OUTCOMES) | {"defrag_failed", "exchange_skipped", "summarize_failed"},
+        "failure_class": _failure_classes() | {
+            "exception:CompressionCheckpointUnavailable", "exception:RuntimeError",
+            "exception:ValueError", "exception:OSError", "exception:TimeoutError",
+        },
+    }
+    for key, allowed in labels.items():
+        if key in payload:
+            value = payload[key]
+            if type(value) is str:
+                if key == "failure_class" and value not in allowed:
+                    value = failure_class(value)
+                record[key] = next((label for label in allowed if label == value), "other")
+            else:
+                record[key] = None if value is None else "other"
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def event_name(payload: dict[str, Any]) -> str:

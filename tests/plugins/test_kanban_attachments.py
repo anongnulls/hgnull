@@ -323,3 +323,306 @@ def test_cli_attach_attachments_and_rm(kanban_home, tmp_path):
         assert kb.list_attachments(conn, task_id) == []
     finally:
         conn.close()
+
+
+@pytest.mark.platforms("posix")
+def test_upload_refuses_symlinked_task_directory(client, tmp_path):
+    task_id = _create_task_via_api(client)
+    path = kb.task_attachments_dir(task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    path.symlink_to(outside, target_is_directory=True)
+    response = client.post(
+        f"/api/plugins/kanban/tasks/{task_id}/attachments",
+        files={"file": ("sample.txt", b"sample", "text/plain")},
+    )
+    assert response.status_code == 400
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.platforms("posix")
+def test_upload_skips_dangling_link_and_does_not_replace_existing_files(client, tmp_path):
+    task_id = _create_task_via_api(client)
+    path = kb.task_attachments_dir(task_id)
+    path.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (path / "sample.txt").symlink_to(outside)
+    (path / "sample (1).txt").write_bytes(b"old")
+    response = client.post(
+        f"/api/plugins/kanban/tasks/{task_id}/attachments",
+        files={"file": ("sample.txt", b"sample", "text/plain")},
+    )
+    assert response.status_code == 200
+    assert response.json()["attachment"]["filename"] == "sample (2).txt"
+    assert not outside.exists()
+    assert (path / "sample (1).txt").read_bytes() == b"old"
+
+
+@pytest.mark.platforms("posix")
+def test_worker_log_refuses_links_and_tails_regular_files(client, tmp_path):
+    task_id = _create_task_via_api(client)
+    log = kb.worker_log_path(task_id)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"forbidden")
+    log.symlink_to(outside)
+    endpoint = f"/api/plugins/kanban/tasks/{task_id}/log"
+    response = client.get(endpoint)
+    assert response.status_code == 200
+    assert not response.json()["exists"]
+    assert response.json()["size_bytes"] == 0
+    assert not response.json()["content"]
+    log.unlink()
+    log.write_bytes(b"one\ntwo")
+    response = client.get(endpoint + "?tail=5").json()
+    assert response["size_bytes"] == 7
+    assert response["content"] == "two"
+
+
+def test_board_directory_honors_dashboard_root(client, tmp_path, monkeypatch):
+    root = tmp_path / "allowed"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    endpoint = "/api/plugins/kanban/boards"
+    denied = client.post(endpoint, json={"slug": "one", "default_workdir": str(outside)})
+    assert denied.status_code == 403
+    allowed = client.post(endpoint, json={"slug": "two", "default_workdir": str(root)})
+    assert allowed.status_code == 200
+    assert kb.read_board_metadata("two")["default_workdir"] == str(root.resolve())
+    denied_update = client.patch(f"{endpoint}/two", json={"default_workdir": root.anchor})
+    assert denied_update.status_code == 403
+    assert kb.read_board_metadata("two")["default_workdir"] == str(root.resolve())
+    nested = root / "checkout"
+    nested.mkdir()
+    assert client.patch(f"{endpoint}/two", json={"default_workdir": str(nested)}).status_code == 200
+    assert kb.read_board_metadata("two")["default_workdir"] == str(nested.resolve())
+
+
+@pytest.mark.platforms("posix")
+def test_profile_description_cannot_follow_profile_link(client, tmp_path, monkeypatch):
+    from hermes_cli import profiles
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    monkeypatch.setattr(profiles, "_get_profiles_root", lambda: root)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.yaml").write_text("{}")
+    (root / "alias").symlink_to(outside, target_is_directory=True)
+    response = client.patch("/api/plugins/kanban/profiles/alias", json={"description": "test"})
+    assert response.status_code == 404
+    assert not (outside / "profile.yaml").exists()
+    local = root / "local"
+    local.mkdir()
+    (local / "config.yaml").write_text("{}")
+    response = client.patch("/api/plugins/kanban/profiles/Local", json={"description": "local profile"})
+    assert response.status_code == 200
+    assert profiles.read_profile_meta(local)["description"] == "local profile"
+
+
+@pytest.mark.platforms("posix")
+def test_failed_upload_rolls_back_in_the_original_directory(kanban_home, tmp_path):
+    from hermes_cli.kanban_task_files import new_attachment
+
+    directory = kb.task_attachments_dir("t_12345678")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "item").write_bytes(b"untouched")
+    moved = directory.with_name("moved")
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with new_attachment(directory, "item") as (_, stream):
+            directory.rename(moved)
+            directory.symlink_to(outside, target_is_directory=True)
+            stream.write(b"partial")
+            raise RuntimeError("cancelled")
+    assert not list(moved.iterdir())
+    assert (outside / "item").read_bytes() == b"untouched"
+
+
+@pytest.mark.platforms("posix")
+def test_cancelled_upload_preserves_replacement(kanban_home):
+    from hermes_cli.kanban_task_files import new_attachment
+
+    directory = kb.task_attachments_dir("t_12345678")
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with new_attachment(directory, "item") as (dest, stream):
+            stream.write(b"partial")
+            dest.unlink()
+            dest.write_bytes(b"replacement")
+            raise RuntimeError("cancelled")
+    assert (directory / "item").read_bytes() == b"replacement"
+
+
+@pytest.mark.platforms("posix")
+def test_board_workdir_refuses_sibling_prefix_and_linked_escape(client, tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace-private"
+    sibling.mkdir()
+    (root / "escape").symlink_to(sibling, target_is_directory=True)
+    (sibling / "back").symlink_to(root, target_is_directory=True)
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    endpoint = "/api/plugins/kanban/boards"
+    for bad in (sibling, root / "escape", sibling / "back"):
+        assert client.post(endpoint, json={"slug": "one", "default_workdir": str(bad)}).status_code == 403
+    assert not kb.board_exists("one")
+    local = root / "checkout"
+    local.mkdir()
+    assert client.post(endpoint, json={"slug": "one", "default_workdir": str(local)}).status_code == 200
+    assert kb.read_board_metadata("one")["default_workdir"] == str(local.resolve())
+
+
+@pytest.mark.platforms("posix")
+def test_auto_description_uses_only_installed_profiles(client, tmp_path, monkeypatch):
+    from hermes_cli import profiles, profile_describer
+
+    root = tmp_path / "profiles"
+    root.mkdir()
+    monkeypatch.setattr(profiles, "_get_profiles_root", lambda: root)
+    local = root / "local"
+    local.mkdir()
+    (local / "config.yaml").write_text("{}")
+    (root / "alias").symlink_to(local, target_is_directory=True)
+    seen = []
+
+    def describe(name, *, overwrite):
+        seen.append((name, overwrite))
+        return profile_describer.DescribeOutcome(name, False, "no model")
+
+    monkeypatch.setattr(profile_describer, "describe_profile", describe)
+    for name in ("missing", "alias", "Local"):
+        response = client.post(f"/api/plugins/kanban/profiles/{name}/describe-auto", json={"overwrite": True})
+        assert response.status_code == 200
+        assert response.json()["ok"] is False
+    assert seen == [("local", True)]
+
+
+def test_locked_workdir_matches_platform_case_rules(client, tmp_path, monkeypatch):
+    import os
+    from unittest.mock import Mock
+    from hermes_cli import web_server_files
+
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "WORKSPACE-private"
+    sibling.mkdir()
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    resolver = Mock(wraps=web_server_files._resolve_managed_path)
+    monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolver)
+    endpoint = "/api/plugins/kanban/boards"
+    alias = str(tmp_path / "workspace")
+    expected = 200 if os.name == "nt" and Path(alias).exists() and root.samefile(alias) else 403
+    assert client.post(endpoint, json={"slug": "one", "default_workdir": alias}).status_code == expected
+    if expected == 200:
+        resolver.assert_called_once()
+        assert Path(kb.read_board_metadata("one")["default_workdir"]) == root.resolve()
+    else:
+        resolver.assert_not_called()
+        assert client.post(endpoint, json={"slug": "one", "default_workdir": str(root)}).status_code == 200
+    assert client.patch(endpoint + "/one", json={"default_workdir": alias}).status_code == expected
+    assert client.patch(endpoint + "/one", json={"default_workdir": str(sibling)}).status_code == 403
+    assert Path(kb.read_board_metadata("one")["default_workdir"]) == root.resolve()
+
+
+def test_unlocked_workdir_accepts_cross_drive_junction(client, tmp_path, monkeypatch):
+    """Simulate a Windows parent junction while exercising the real route and directory checks."""
+    import ntpath
+    from pathlib import PureWindowsPath
+    from types import SimpleNamespace
+    from hermes_cli import web_paths, web_server_files
+    from hermes_cli.web_routers import files
+
+    api = sys.modules["hermes_dashboard_plugin_kanban_attach_test"]
+    parent = PureWindowsPath(r"C:\project")
+    selected = parent / "child"
+    target = PureWindowsPath(r"D:\actual\child")
+    resolved = tmp_path / "actual" / "child"
+    resolved.mkdir(parents=True)
+    policy = SimpleNamespace(locked_root=None)
+    checked = []
+
+    class JunctionPaths:
+        join = staticmethod(ntpath.join)
+        abspath = staticmethod(ntpath.abspath)
+
+        @staticmethod
+        def realpath(path):
+            assert path == parent
+            return str(target.parent)
+
+    def resolve(path, request, **kwargs):
+        assert PureWindowsPath(path) in (selected, target)
+        return policy, resolved, str(resolved)
+
+    monkeypatch.setattr(api, "os", SimpleNamespace(path=JunctionPaths))
+    monkeypatch.setattr(web_paths, "local_path", PureWindowsPath)
+    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolve)
+    monkeypatch.setattr(files, "_refuse_sensitive_write", lambda path, raw, root: checked.append((path, root)))
+    endpoint = "/api/plugins/kanban/boards"
+    assert client.post(endpoint, json={"slug": "one", "default_workdir": str(selected)}).status_code == 200
+    assert client.patch(endpoint + "/one", json={"default_workdir": str(selected)}).status_code == 200
+    assert checked == [(resolved, None), (resolved, None)]
+    assert kb.read_board_metadata("one")["default_workdir"] == str(resolved)
+
+
+@pytest.mark.parametrize("real_identity", [False, True])
+def test_locked_workdir_checks_identity_before_resolver(real_identity, client, tmp_path, monkeypatch):
+    import os
+    from unittest.mock import Mock
+    from hermes_cli import web_server_files
+
+    root = tmp_path / "Workspace"
+    root.mkdir()
+    sibling = tmp_path / "workspace"
+    sibling.mkdir(exist_ok=True)
+    if real_identity and root.samefile(sibling):
+        pytest.skip("This filesystem aliases case variants")
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    # Simulate Windows spelling rules with two distinct directory identities.
+    monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+    if not real_identity:
+        monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+    resolver = Mock(wraps=web_server_files._resolve_managed_path)
+    monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolver)
+    endpoint = "/api/plugins/kanban/boards"
+    response = client.post(endpoint, json={"slug": "one", "default_workdir": str(sibling)})
+    assert response.status_code == 403
+    resolver.assert_not_called()
+    assert not kb.board_exists("one")
+    # Listing a legacy selection must not run a Git probe in the other directory.
+    api = sys.modules["hermes_dashboard_plugin_kanban_attach_test"]
+    monkeypatch.setattr(api.kbw, "_git_toplevel", lambda *args: pytest.fail("unexpected git probe"))
+    assert api._default_workspace_kind({"default_workdir": str(sibling)}) == "scratch"
+
+
+def test_resolved_windows_ancestor_requires_identity(monkeypatch):
+    import os
+    from pathlib import PureWindowsPath
+    from hermes_cli.web_server_files import _path_is_under
+
+    root = PureWindowsPath("C:/Workspace")
+    sibling = PureWindowsPath("C:/workspace")
+    monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
+    seen = []
+
+    def distinct(a, b):
+        seen.append((str(a), str(b)))
+        return False
+
+    monkeypatch.setattr(os.path, "samefile", distinct)
+    assert not _path_is_under(root, sibling)
+    assert not _path_is_under(root, sibling / "project" / "child")
+    assert seen == [(str(root), str(sibling))] * 2
+    monkeypatch.setattr(os.path, "samefile", lambda a, b: True)
+    assert _path_is_under(root, sibling / "project")
+    assert not _path_is_under(root, PureWindowsPath("C:/Workspace-other/project"))
+
+    def unavailable(a, b):
+        raise PermissionError
+
+    monkeypatch.setattr(os.path, "samefile", unavailable)
+    assert not _path_is_under(root, sibling)

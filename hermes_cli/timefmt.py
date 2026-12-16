@@ -8,6 +8,8 @@ import time as _time
 from datetime import datetime
 from typing import Any, Optional
 
+from utils.safe_diagnostics import safe_detail
+
 logger = logging.getLogger(__name__)
 
 # Epoch-seconds window a stored timestamp must fall in to be trusted: 1970 .. ~2103 (inside 32-bit
@@ -35,7 +37,7 @@ def coerce_epoch(value: Any, *, session_id: Optional[str] = None, field: str = "
     except (TypeError, ValueError):
         ts = math.nan
     if not (EPOCH_MIN <= ts <= EPOCH_MAX):  # also False for nan
-        logger.warning("Ignoring corrupt %s %r%s", field, value, f" on session {session_id}" if session_id else "")
+        logger.warning("Ignoring corrupt %s (%s)%s", safe_detail(field), type(value).__name__, f" on session {safe_detail(session_id)}" if session_id else "")
         return None
     return ts
 

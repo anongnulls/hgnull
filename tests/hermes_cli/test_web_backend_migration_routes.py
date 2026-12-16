@@ -112,7 +112,7 @@ _IS_STANDARD_ROOT = gateway_migrate_backends_plan._is_standard_root
 
 @pytest.fixture(autouse=True)
 def _standard_root(monkeypatch):
-    """The homes here stand for the user's standard Hermes root, so commands read ``hermes -p NAME`` (as in
+    """The homes here stand for the user's standard Hermes root, so commands read ``hgnull -p NAME`` (as in
     the engine's tests); the root pin for a temp root is tested on its own below."""
     monkeypatch.setattr(gateway_migrate_backends_plan, "_is_standard_root", lambda root: True)
 
@@ -206,7 +206,7 @@ def test_apply_maps_the_contract_flags_and_refuses_unknown_or_blocked(home, spaw
                     json={"address": "0.0.0.0:9119", "force_interrupt": True, "keep_webapp_address": False})
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True and r.json()["old_address"] == "0.0.0.0:9119"
-    # ``-p``: a sticky ``hermes profile use`` choice must not re-home the run away from this home.
+    # ``-p``: a sticky ``hgnull profile use`` choice must not re-home the run away from this home.
     assert spawned[-1]["argv"] == ["-p", "default", "gateway", "migrate", "--backends", "--apply", "--yes", "--detach",
                                    "--json", "--address", "0.0.0.0:9119", "--force-interrupt"]
     assert spawned[-1]["name"] == "gateway-migrate-backends"
@@ -294,7 +294,7 @@ def test_a_named_profile_is_planned_moved_and_followed_in_its_own_home(home, wor
     plan = client.get("/api/gateway/migrate/backends/plan", params={"profile": "work"})
     assert plan.status_code == 200, plan.text
     assert plan.json()["profile"] == "work" and plan.json()["run"]["state"] == "none"
-    assert plan.json()["commands"]["webapp"] == "hermes -p work webapp"  # the standard root: no pin
+    assert plan.json()["commands"]["webapp"] == "hgnull -p work webapp"  # the standard root: no pin
 
     started = client.post("/api/gateway/migrate/backends/apply", params={"profile": "work"}, json={})
     assert started.status_code == 200, started.text
@@ -389,14 +389,14 @@ def test_refusals_name_the_profile_in_the_commands_they_offer(home, work, spawne
     engine.write_manifest(work, _manifest("failed", step="stop_old_backend"))
     r = client.post("/api/gateway/migrate/backends/apply", params={"profile": "work"}, json={})
     assert r.status_code == 409 and r.json()["error"] == "unfinished_run"
-    assert r.json()["command"] == "hermes -p work gateway migrate --backends --apply"
-    assert "hermes -p work gateway migrate --backends --apply" in r.json()["message"]
+    assert r.json()["command"] == "hgnull -p work gateway migrate --backends --apply"
+    assert "hgnull -p work gateway migrate --backends --apply" in r.json()["message"]
 
     monkeypatch.setattr(FakeHost, "same_process", lambda self, pid, start_time: True)
     engine.write_manifest(work, _manifest("running", pid=_PID, pid_start_time=1))
     r = client.post("/api/gateway/migrate/backends/restore", params={"profile": "work"})
     assert r.status_code == 409 and r.json()["error"] == "already_running"
-    assert r.json()["status_command"] == "hermes -p work gateway migrate --backends --status"
+    assert r.json()["status_command"] == "hgnull -p work gateway migrate --backends --status"
     assert spawned == []
 
 
@@ -582,7 +582,7 @@ def test_a_launch_for_one_profile_never_blocks_another_but_blocks_its_own(home, 
         wait_until(lambda: len(spawned) == 1, timeout=30, what="work's launcher")
         again = client.post("/api/gateway/migrate/backends/apply", params={"profile": "work"}, json={})
         assert (again.status_code, again.json()["error"]) == (409, "already_running")
-        assert "hermes -p work" in again.json()["status_command"]
+        assert "hgnull -p work" in again.json()["status_command"]
         other = client.post("/api/gateway/migrate/backends/apply", params={"profile": "default"}, json={})
         assert other.status_code == 200, other.text  # another home: no false "already starting"
     finally:
@@ -613,7 +613,7 @@ def test_a_launch_nobody_confirmed_is_reported_as_unconfirmed_never_as_started(h
     assert r.status_code == 202, r.text
     body = r.json()
     assert (body["ok"], body["confirmed"], body["outcome"]) == (True, False, "unconfirmed")
-    assert body["status_command"] == "hermes -p default gateway migrate --backends --status"
+    assert body["status_command"] == "hgnull -p default gateway migrate --backends --status"
     assert isinstance(body["requested_at"], float)
 
 
@@ -647,22 +647,22 @@ def test_manual_steps_name_the_profile(home, work, spawned, monkeypatch):
         backups={"config": str(work / "backend_migration" / "config.yaml.bak"), "env": None},
         gateway={"installed": True, "active": True}))
     steps = client.get("/api/gateway/migrate/backends/status", params={"profile": "work"}).json()["manual_steps"]
-    commands = [s for s in steps if "hermes " in s]
-    assert commands and all("hermes -p work " in s for s in commands), steps
+    commands = [s for s in steps if "hgnull " in s]
+    assert commands and all("hgnull -p work " in s for s in commands), steps
     assert any(str(work / "config.yaml") in s for s in steps)  # paths are left alone
 
 
 def test_qualify_adds_the_profile_once_and_leaves_paths_and_units_alone():
     q = routes.qualify
     verb = "gateway " + "start"
-    assert q(f"hermes {verb}", "work") == f"hermes -p work {verb}"
-    assert q(f"hermes -p work {verb}", "work") == f"hermes -p work {verb}"
-    assert q(f"hermes gateway install && hermes {verb}", "w") == f"hermes -p w gateway install && hermes -p w {verb}"
+    assert q(f"hgnull {verb}", "work") == f"hgnull -p work {verb}"
+    assert q(f"hgnull -p work {verb}", "work") == f"hgnull -p work {verb}"
+    assert q(f"hgnull gateway install && hgnull {verb}", "w") == f"hgnull -p w gateway install && hgnull -p w {verb}"
     assert q("cp /x/.hermes/config.yaml.bak /home/u/.hermes/config.yaml", "w") == \
         "cp /x/.hermes/config.yaml.bak /home/u/.hermes/config.yaml"
     assert q("systemctl --user enable --now hermes-dashboard.service", "w") == \
         "systemctl --user enable --now hermes-dashboard.service"
-    assert q([f"hermes {verb}"], None) == [f"hermes {verb}"]
+    assert q([f"hgnull {verb}"], None) == [f"hgnull {verb}"]
 
 
 # --------------------------------------------------------------------------- final PR5/PR6 contract
@@ -670,11 +670,11 @@ def test_qualify_adds_the_profile_once_and_leaves_paths_and_units_alone():
 
 def test_commands_carry_the_engines_root_pin_for_a_profile_outside_the_standard_root(home, work, spawned,
                                                                                     monkeypatch):
-    """A home outside ``~/.hermes`` needs ``HGNULL_HOME=ROOT hermes -p NAME``: the routes take the engine's
+    """A home outside ``~/.hermes`` needs ``HGNULL_HOME=ROOT hgnull -p NAME``: the routes take the engine's
     spelling (``hermes_command``) for every command they offer, and hand the card the ones it shows."""
     monkeypatch.setattr(gateway_migrate_backends_plan, "_is_standard_root", _IS_STANDARD_ROOT)  # a temp root
     pinned = gateway_migrate_backends_plan.hermes_command(str(work))
-    assert pinned.startswith("HGNULL_HOME=") and pinned.endswith(" hermes -p work"), pinned
+    assert pinned.startswith("HGNULL_HOME=") and pinned.endswith(" hgnull -p work"), pinned
     client = _client(home, monkeypatch)
     plan = client.get("/api/gateway/migrate/backends/plan?profile=work").json()
     status = client.get("/api/gateway/migrate/backends/status?profile=work").json()
@@ -847,7 +847,7 @@ def test_a_launcher_exit_6_is_the_unsupported_refusal_with_the_steps(home, spawn
     assert body["error"] == "unsupported" and body["launcher_exit_code"] == 6
     [u] = body["unsupported"]
     assert u["unit"] == "hermes-dashboard.service" and u["steps"], u
-    assert all(s.startswith("hermes -p default ") for s in u["steps"] if s.startswith("hermes ")), u["steps"]
+    assert all(s.startswith("hgnull -p default ") for s in u["steps"] if s.startswith("hgnull ")), u["steps"]
     assert len(spawned) == 1
     # The same answer as the route's own pre-check once the plan is unsupported (nothing spawned then).
     again = client.post("/api/gateway/migrate/backends/apply?profile=default", json={})
@@ -1009,7 +1009,7 @@ def test_a_restore_of_a_hand_started_backend_answers_with_the_engines_refusal(ho
     the route answers 409 ``not_started`` with the engine's own message (which names the terminal command)."""
     message = ("Nothing changed: the old backend was started by hand, and a background run is a transient systemd "
                "unit that stops what it starts when the run ends. Restore from a terminal, without --detach: "
-               "hermes -p default gateway migrate --backends --restore.")
+               "hgnull -p default gateway migrate --backends --restore.")
 
     def spawn(subcommand, name, *, env_overrides=None, output=None):
         spawned.append(list(subcommand))
@@ -1070,7 +1070,7 @@ def test_a_detach_refused_for_a_non_file_config_backend_answers_with_the_engines
     assert client.get("/api/gateway/migrate/backends/status").json()["state"] == "none"
 
 
-_CLOUD = "This agent is run by Hermes Cloud, whose Portal uses its dashboard, so it is not moved to the gateway here."
+_CLOUD = "This agent is run by hgnull Cloud, whose Portal uses its dashboard, so it is not moved to the gateway here."
 
 
 @pytest.mark.parametrize("stamp", ["nous_cloud", " NOUS_CLOUD "])

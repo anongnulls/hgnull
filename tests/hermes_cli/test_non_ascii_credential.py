@@ -32,7 +32,9 @@ class TestCheckNonAsciiCredential:
         result = _check_non_ascii_credential("OPENAI_API_KEY", key)
         assert result == "sk-proj-abcd"
         captured = capsys.readouterr()
-        assert "U+028B" in captured.err  # reports the char
+        assert "non-ASCII" in captured.err
+        for part in ("U+028B", "ʋ", "é", "OPENAI_API_KEY", "sk-proj-"):
+            assert part not in captured.err
 
 class TestEnvLoaderSanitization:
     """Tests for _sanitize_loaded_credentials in env_loader."""

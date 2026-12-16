@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from approval import context as _ctx, gateway_wait as _gw
 from approval.human_wait import activity_heartbeat, human_wait_window
 from tools.context import is_interrupted
@@ -80,20 +81,118 @@ _CLI_CHOICE_I18N = {
 }
 
 
-def _read_choice(prompt: str, timeout_seconds: int) -> str | None:
-    """Read one answer on a daemon thread; None when the user never answered."""
+def _open_approval_terminal():
+    """Pin the operator's stdout terminal, never a redirected log or pipe.
+
+    Check the duplicate itself before writing, so even a concurrent stdout
+    redirection cannot move the panel to another destination.
+    """
+    if (not sys.stdin or not sys.stdout or not sys.stdin.isatty()
+            or not sys.stdout.isatty() or not os.isatty(sys.stdin.fileno())):
+        raise OSError("Interactive input and output are required")
+    sys.stdout.flush()
+    encoding = sys.stdout.encoding or "utf-8"
+    terminal = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding=encoding, errors="backslashreplace")
+    if not terminal.isatty():
+        terminal.close()
+        raise OSError("Output is no longer a terminal")
+    return terminal
+
+
+_TERMINAL_READ_LOCK = threading.Lock()
+
+
+def _read_terminal_choice(stream, deadline: float) -> str | None:
+    """Read through the text wrapper without blocking on a partial line."""
+    import select
+
+    fd = stream.fileno()
+    blocking = os.get_blocking(fd)
+    os.set_blocking(fd, False)
+    try:
+        # The wrapper may already hold a decoded answer with no bytes left
+        # on the descriptor. Probe it before waiting for more input.
+        answer = ""
+        ready = bool(select.select([fd], [], [], 0)[0])
+        while time.monotonic() < deadline:
+            try:
+                chunk = stream.readline(256)
+            except BlockingIOError:
+                chunk = ""
+                ready = False
+            if chunk:
+                # A canonical terminal can deliver a fragment on Ctrl-D.
+                # Drain oversized lines but never accept a truncated choice.
+                if len(answer) <= 256:
+                    answer += chunk
+                if chunk.endswith("\n"):
+                    if time.monotonic() >= deadline:
+                        return None
+                    return answer.strip().lower() if len(answer) <= 256 else ""
+                ready = False
+                continue
+            if ready:  # Readable but empty: end of input.
+                return ""
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                break
+            ready = True
+
+        # No complete line arrived. Discard both the terminal's unsubmitted
+        # keystrokes and any text already read ahead by the Python wrapper.
+        # Keep the read lock and nonblocking mode through both operations.
+        if os.isatty(fd):
+            import termios
+
+            try:
+                termios.tcflush(fd, termios.TCIFLUSH)
+            except termios.error as exc:
+                raise OSError("Could not clear expired terminal input") from exc
+        try:
+            while stream.read(8192):
+                # Stop at newly arriving input instead of following a busy
+                # descriptor indefinitely after the deadline.
+                if select.select([fd], [], [], 0)[0]:
+                    break
+        except BlockingIOError:
+            pass
+        return None
+    finally:
+        os.set_blocking(fd, blocking)
+
+
+def _read_choice(timeout_seconds: int) -> str | None:
+    """Read only the answer. An expired reader must never display a question."""
+    deadline = time.monotonic() + timeout_seconds
+    if timeout_seconds <= 0:
+        return None
+
+    if os.name == "posix" and sys.stdin is not None and sys.stdin.isatty():
+        # Serialize temporary changes to the descriptor's blocking mode.
+        if not _TERMINAL_READ_LOCK.acquire(timeout=max(0, deadline - time.monotonic())):
+            return None
+        try:
+            return _read_terminal_choice(sys.stdin, deadline)
+        except (EOFError, OSError, ValueError):
+            return ""
+        finally:
+            _TERMINAL_READ_LOCK.release()
+
+    # Streams without terminal readiness support still need bounded waiting.
+    # The worker owns no panel text and its result is private to this request.
     result = {"choice": ""}
 
     def get_input():
         try:
-            result["choice"] = input(prompt).strip().lower()
+            if time.monotonic() < deadline:
+                result["choice"] = input().strip().lower()
         except (EOFError, OSError):
             result["choice"] = ""
 
     thread = threading.Thread(target=get_input, daemon=True)
     thread.start()
-    thread.join(timeout=timeout_seconds)
-    return None if thread.is_alive() else result["choice"]
+    thread.join(timeout=max(0, deadline - time.monotonic()))
+    return None if thread.is_alive() or time.monotonic() >= deadline else result["choice"]
 
 
 def callback_accepts(callback, keyword: str) -> bool:
@@ -112,8 +211,10 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
     # Redact before any user-visible rendering; the original `command` still executes after approval. Same redactor as
     # memory/log sanitization so tokens mask consistently across surfaces.
     from agent.redact import redact_approval_display
-    display_command = redact_approval_display(command)
-    display_description = redact_approval_display(description)
+    display_command = redact_approval_display(command, force=True)
+    display_description = redact_approval_display(description, force=True)
+    if title:
+        title = redact_approval_display(title, force=True, prose=True)
     # Smart DENY and a session-less gate both reduce the menu to once/deny.
     once_only = smart_denied or not allow_session
 
@@ -126,7 +227,7 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
                                **({"title": title} if title and callback_accepts(approval_callback, "title") else {})}
             return approval_callback(display_command, display_description, **callback_kwargs)
         except Exception as e:
-            logger.error("Approval callback failed: %s", e, exc_info=True)
+            logger.error("Approval callback failed (%s)", type(e).__name__)
             return Unanswered(f"the approval callback failed: {type(e).__name__}")
 
     # Fail-closed guard: when prompt_toolkit owns the terminal and no callback is registered on this thread, the
@@ -141,14 +242,14 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         # pattern). See #15216.
         from prompt_toolkit.application.current import get_app_or_none
         if get_app_or_none() is not None:
-            logger.warning("Dangerous-command approval requested on a thread with no "
-                           "approval callback while prompt_toolkit is active; failing closed "
-                           "to avoid stdin deadlock. command=%r description=%r", command, description)
+            logger.warning(
+                "Dangerous-command approval requested without an approval callback while prompt_toolkit is active; failing closed to avoid stdin deadlock.")
             return Unanswered("no approval callback is registered on this thread while prompt_toolkit owns "
                               "the terminal, so the prompt could not be shown")
     except Exception:
         pass  # prompt_toolkit absent or detection failed: legacy input() path is safe
 
+    panel_shown = False
     os.environ["HGNULL_SPINNER_PAUSE"] = "1"
     try:
         from agent.i18n import t
@@ -156,12 +257,23 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         shape = "smart_deny" if once_only else "long" if allow_permanent else "short"
         prompt_key, menu_key = f"approval.prompt_{shape}", f"approval.choose_{shape}"
         header = title or t('approval.dangerous_header', description=display_description)
-        print(f"\n  {header}"
-              f"\n      {display_command}\n\n{t(menu_key)}\n")
-        sys.stdout.flush()
-        choice = _read_choice(t(prompt_key), timeout_seconds)
+        # Render the redacted panel exactly once, synchronously on stdout.
+        # Escape any remaining control bytes in the translated menu as well.
+        question = f"\n  {header}\n      {display_command}\n\n{t(menu_key)}\n\n{t(prompt_key)}"
+        panel = "".join(c if c.isprintable() or c in "\n\t" else ascii(c)[1:-1] for c in question)
+        if timeout_seconds > 0:
+            try:
+                with _open_approval_terminal() as terminal:
+                    terminal.write(panel)
+                    terminal.flush()
+                    panel_shown = True
+            except (OSError, ValueError, AttributeError):
+                return Unanswered("the approval requires an interactive input and output terminal")
+        choice = _read_choice(timeout_seconds)
         if choice is None:
-            print("\n" + t("approval.timeout", **_ctx.approval_timeout_notice_kwargs()))
+            notice = _ctx.approval_timeout_notice_kwargs()
+            notice["waited"] = _ctx.format_approval_window(timeout_seconds)
+            print("\n" + t("approval.timeout", **notice))
             return "timeout"  # distinct from deny: the user never answered
         if once_only:
             decision = {**dict.fromkeys(t("approval.smart_deny_once_inputs").split(","), "once"),
@@ -178,8 +290,8 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         return Unanswered("the prompt was interrupted before an answer was given")
     finally:
         os.environ.pop("HGNULL_SPINNER_PAUSE", None)
-        print()
-        sys.stdout.flush()
+        if panel_shown:
+            print(flush=True)
 
 
 def get_plugin_manager():

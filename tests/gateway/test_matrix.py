@@ -2859,7 +2859,8 @@ class TestCryptoStoreResetOnDeviceChange:
 
         assert reset is True
         store.delete.assert_awaited_once()
-        assert "OLDDEVICE" in caplog.text and "NEWDEVICE" in caplog.text
+        assert "resetting local Olm account" in caplog.text
+        assert "OLDDEVICE" not in caplog.text and "NEWDEVICE" not in caplog.text
 
     @pytest.mark.asyncio
     async def test_no_reset_when_device_id_same(self):
@@ -2999,7 +3000,8 @@ class TestCryptoStoreResetOnDeviceChange:
         assert mock_client.device_id == "DEVICE_B"
         # ...which is what lets the mismatch be seen and the store reset.
         assert deleted["count"] == 1
-        assert "MATRIX_DEVICE_ID=DEVICE_A" in caplog.text
+        assert "MATRIX_DEVICE_ID does not match" in caplog.text
+        assert "DEVICE_A" not in caplog.text and "DEVICE_B" not in caplog.text
 
         await adapter.disconnect()
 

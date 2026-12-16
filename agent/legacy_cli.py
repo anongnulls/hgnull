@@ -51,6 +51,9 @@ def _build_parser() -> argparse.ArgumentParser:
                         action="store_true", help="append the conversation to trajectory JSONL files")
     parser.add_argument("--save-sample", "--save_sample", dest="save_sample", action="store_true",
                         help="save one trajectory sample to a UUID-named file")
+    parser.add_argument("--show-private-links", action="store_true",
+                        help="keep signed links usable in the final answer on a private terminal only "
+                             "(masked by default and whenever output is redirected)")
     parser.add_argument("--verbose", action="store_true", help="verbose logging")
     parser.add_argument("--log-prefix-chars", "--log_prefix_chars", dest="log_prefix_chars", type=int,
                         default=20, help="characters shown in tool-call log previews (default: 20)")
@@ -88,6 +91,7 @@ def main(argv: Optional[list[str]] = None, *, run: Optional[Callable[..., object
         list_tools=args.list_tools,
         save_trajectories=args.save_trajectories,
         save_sample=args.save_sample,
+        show_private_links=args.show_private_links,
         verbose=args.verbose,
         log_prefix_chars=args.log_prefix_chars,
     )

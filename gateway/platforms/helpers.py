@@ -1316,7 +1316,7 @@ async def send_reply_as_file(adapter: Any, chat_id: str, text: str, *, reply_to:
                                 file_name=name, reply_to=reply_to if index == 1 else None, metadata=metadata)
             raw = getattr(result, "raw_response", None)
             if not getattr(result, "success", False) or (isinstance(raw, dict) and raw.get("ambiguous")):
-                logger.warning("Long reply file %s was not confirmed delivered: %s", name, getattr(result, "error", None))
+                logger.warning("Long reply file was not confirmed delivered")
                 return None
             if getattr(result, "message_id", None):
                 ids.append(str(result.message_id))

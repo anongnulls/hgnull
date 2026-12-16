@@ -25,24 +25,33 @@ def _show_managed_banner() -> None:
         return
     print()
     print(color(
-        f"  ⚷ Some settings are managed by your administrator ({managed_scope.get_managed_dir()}) "
-        f"and cannot be changed", Colors.YELLOW, Colors.BOLD))
-    for label, keys in (("config", managed_keys), ("env", managed_env)):
-        if keys:
-            print(color(f"    Managed {label} keys: {', '.join(sorted(keys))}", Colors.YELLOW))
+        "  ⚷ Some settings are managed by your administrator and cannot be changed",
+        Colors.YELLOW, Colors.BOLD))
+    if managed_keys:
+        print(color(f"    Managed config keys: {len(managed_keys)}", Colors.YELLOW))
+    if managed_env:
+        print(color(f"    Managed env keys: {len(managed_env)}", Colors.YELLOW))
 
 
-_SHOW_CONFIG_API_KEYS = (
-    ("OPENROUTER_API_KEY", "OpenRouter"),
-    ("VOICE_TOOLS_OPENAI_KEY", "OpenAI (STT/TTS)"),
-    ("EXA_API_KEY", "Exa"),
-    ("PARALLEL_API_KEY", "Parallel"),
-    ("FIRECRAWL_API_KEY", "Firecrawl"),
-    ("TAVILY_API_KEY", "Tavily"),
-    ("PERPLEXITY_API_KEY", "Perplexity"),
-    ("BROWSERBASE_API_KEY", "Browserbase"),
-    ("BROWSER_USE_API_KEY", "Browser Use"),
-    ("FAL_KEY", "FAL"))
+def _show_api_keys() -> None:
+    """Pair fixed provider labels with a presence check only."""
+    from hermes_cli.auth import get_anthropic_key
+
+    def show(label: str, configured: bool) -> None:
+        print(f"  {label:<14} {'configured' if configured else '(not set)'}")
+
+    _section("API Keys")
+    show("OpenRouter", bool(_cfg.get_env_value("OPENROUTER_API_KEY")))
+    show("OpenAI (STT/TTS)", bool(_cfg.get_env_value("VOICE_TOOLS_OPENAI_KEY")))
+    show("Exa", bool(_cfg.get_env_value("EXA_API_KEY")))
+    show("Parallel", bool(_cfg.get_env_value("PARALLEL_API_KEY")))
+    show("Firecrawl", bool(_cfg.get_env_value("FIRECRAWL_API_KEY")))
+    show("Tavily", bool(_cfg.get_env_value("TAVILY_API_KEY")))
+    show("Perplexity", bool(_cfg.get_env_value("PERPLEXITY_API_KEY")))
+    show("Browserbase", bool(_cfg.get_env_value("BROWSERBASE_API_KEY")))
+    show("Browser Use", bool(_cfg.get_env_value("BROWSER_USE_API_KEY")))
+    show("FAL", bool(_cfg.get_env_value("FAL_KEY")))
+    show("Anthropic", bool(get_anthropic_key()))
 
 
 def _show_model_section(config: dict[str, Any]) -> None:
@@ -57,8 +66,8 @@ def _show_model_section(config: dict[str, Any]) -> None:
     except Exception:
         env_ghost = None
     if env_ghost is not None and str(env_ghost).strip() != str(cfg_max_turns).strip():
-        print(color(f"                ⚠ .env has stale HGNULL_MAX_ITERATIONS={env_ghost} "
-                    f"(run 'hgnull doctor --fix' to remove)", Colors.YELLOW))
+        print(color("                ⚠ .env has stale HGNULL_MAX_ITERATIONS "
+                    "(run 'hgnull doctor --fix' to remove)", Colors.YELLOW))
 
 
 def _show_display_section(config: dict[str, Any]) -> None:
@@ -156,7 +165,8 @@ def _show_skill_settings() -> None:
         _section("Skill Settings")
         for var in skill_vars:
             value = resolved.get(var["key"], "")
-            display_val = str(value) if value else color("(not set)", Colors.DIM)
+            visible = _cfg.redact_config_value(value, key=var["key"])
+            display_val = str(visible) if value else color("(not set)", Colors.DIM)
             skill_tag = color(f"[{var.get('skill', '')}]", Colors.DIM)
             print(f"  {var['key']:<20s} {display_val}  {skill_tag}")
     except Exception:
@@ -179,12 +189,7 @@ def show_config():
     print(f"  Secrets:      {_cfg.get_env_path()}")
     print(f"  Install:      {_cfg.get_project_root()}")
 
-    _section("API Keys")
-    for env_key, name in _SHOW_CONFIG_API_KEYS:
-        print(f"  {name:<14} {_cfg.redact_key(_cfg.get_env_value(env_key))}")
-    from hermes_cli.auth import get_anthropic_key
-    print(f"  {'Anthropic':<14} {_cfg.redact_key(get_anthropic_key())}")
-
+    _show_api_keys()
     _show_model_section(config)
     _show_display_section(config)
     _show_terminal_section(config)

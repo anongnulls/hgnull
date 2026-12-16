@@ -85,7 +85,7 @@ def schedule_adoption(authority, sid, receipt):
         pending = authority._local_adoptions = {}
     if sid in pending and not pending[sid].done():
         return
-    logger.info('Local session %s: committing its compression catch-up off the owner loop', sid)
+    logger.info("Local session: committing compression catch-up off the owner loop")
 
     async def adopt_then_publish():
         try:
@@ -93,6 +93,6 @@ def schedule_adoption(authority, sid, receipt):
             if not getattr(authority, 'retiring', False):
                 from gateway.session_local_recovery import restore_local_session
                 restore_local_session(authority, sid)
-        except AuthorityRefusal as exc:
-            logger.warning('Local session %s paused after its compression catch-up: %s', sid, exc.reason)
+        except AuthorityRefusal:
+            logger.warning("Local session paused after compression catch-up")
     pending[sid] = track_mutation(authority, adopt_then_publish())

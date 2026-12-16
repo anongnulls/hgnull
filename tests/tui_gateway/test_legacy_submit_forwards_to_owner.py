@@ -17,6 +17,7 @@ import pytest
 from persistence_assembly import open_persistence, profile_scope
 from tui_gateway import server
 from tests.fixtures.storage_read import conversation
+from tests.fixture_security import owner_fixture_request
 from tests.fixtures.storage_seed import seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 from tests.waiting import wait_until
@@ -251,7 +252,7 @@ def test_a_receipt_lost_after_the_owner_queued_it_is_unconfirmed_not_resendable(
                         return None
                 conn = AuthorityConnection(authority, _Socket(), {"user_id": "desktop"})
                 async for raw in ws:
-                    request = json.loads(raw)
+                    request = owner_fixture_request(json.loads(raw), key, "my question")
                     reply = await conn.dispatch(request)
                     seen.append(request["method"])
                     if request["method"] == "prompt.submit":

@@ -11,6 +11,7 @@ import logging
 import os
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from hermes_cli.output_privacy import display_endpoint
 from hermes_cli.providers import custom_provider_aliases, custom_provider_slug, normalize_provider
 from agent.custom_entry_pool import (bare_custom_key_owner, bare_custom_withheld, custom_entry_for_endpoint,
                                      entry_declares_credential, entry_scoped_pool)
@@ -46,7 +47,7 @@ def _clean(value: Any) -> str:
     return str(value or "").strip()
 
 
-def _key_env_secret(entry: dict[str, Any], label: str) -> str:
+def _key_env_secret(entry: dict[str, Any]) -> str:
     """The credential named by ``key_env`` / ``api_key_env`` on a config block, or "".
 
     A declared variable that resolves to nothing is logged: every custom rung substitutes
@@ -60,9 +61,9 @@ def _key_env_secret(entry: dict[str, Any], label: str) -> str:
         return ""
     value = get_secret_str(key_env, "").strip()
     if not value:
-        logger.warning("%s: key_env %s is set but the variable is empty/unset — unless another credential "
+        logger.warning("Custom provider: key_env is set but the variable is empty/unset — unless another credential "
                        "is configured for it, the request carries the placeholder no-key-required and the "
-                       "endpoint will reject it", label, key_env)
+                       "endpoint will reject it")
     return value
 
 
@@ -75,7 +76,7 @@ def _model_cfg_key_env_for(model_cfg: dict[str, Any], base_url: str) -> str:
     """``model.key_env`` for a bare ``provider: custom`` runtime, only when ``base_url`` IS the
     configured ``model.base_url`` — the key was declared for that endpoint, never for a direct alias
     or CUSTOM_BASE_URL pointing elsewhere."""
-    return _key_env_secret(model_cfg, "model") if _is_model_base_url(model_cfg, base_url) else ""
+    return _key_env_secret(model_cfg) if _is_model_base_url(model_cfg, base_url) else ""
 
 
 def main_endpoint_key_for(model_cfg: Any, base_url: str) -> str:
@@ -118,7 +119,7 @@ def main_endpoint_probe_selection(model_cfg: Any, base_url: str) -> Optional[str
     try:
         return _main_endpoint_probe_key(_rp(), model_cfg, base_url)
     except ConfigBackendUnavailable:  # a SystemExit on purpose; an optional probe goes keyless instead
-        logger.debug("Config backend unavailable; probing %s without a key", base_url)
+        logger.debug("Config backend unavailable; probing %s without a key", display_endpoint(base_url))
         return None
 
 
@@ -150,7 +151,7 @@ def _model_block_probe_key(rp, model_cfg: dict[str, Any], base_url: str, *, cust
         return pooled
     declared, entry_key = _owning_entry_credential(rp, base_url) if custom else (False, "")
     implicit = rp._host_gated_env_key_candidates(base_url, ollama=True) if env_keys and not declared else []
-    candidates = (_clean(model_cfg.get("api_key") or model_cfg.get("api")), _key_env_secret(model_cfg, "model"), *implicit)
+    candidates = (_clean(model_cfg.get("api_key") or model_cfg.get("api")), _key_env_secret(model_cfg), *implicit)
     key = next((c for c in candidates if rp.has_usable_secret(c)), "") or entry_key
     return key if isinstance(key, str) and key else None
 
@@ -736,7 +737,7 @@ def _entry_credential(rp, entry: dict[str, Any], name: str) -> Any:
         from agent.command_token_source import build_command_token_provider
         if (token_provider := build_command_token_provider(key_cmd, name)) is not None:
             return token_provider
-    candidates = (_clean(entry.get("api_key")), _key_env_secret(entry, f"custom provider '{name}'"))
+    candidates = (_clean(entry.get("api_key")), _key_env_secret(entry))
     return next((c for c in candidates if rp.has_usable_secret(c)), "")
 
 
@@ -752,7 +753,7 @@ def _custom_pool_pick(rp, base_url: str, provider_name: Any, *, probe: bool = Fa
         raw_keys = list(rp.custom_provider_pool_key_candidates(base_url, provider_name, **scope))
         owner = _owning_entry(rp, base_url, provider_name)
     except Exception:  # an unreadable config or auth store leaves the route to its config credential
-        logger.debug("Custom pool lookup for %s failed", base_url, exc_info=True)
+        logger.debug("Custom pool lookup for %s failed", display_endpoint(base_url))
         raw_keys, owner = [], None
     # Order-preserving dedupe of normalized keys.
     candidates = list(dict.fromkeys(k for k in (str(key or "").strip().lower() for key in raw_keys) if k))

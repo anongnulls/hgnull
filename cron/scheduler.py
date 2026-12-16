@@ -846,10 +846,7 @@ def _inflight_min_allowance_minutes() -> float:
             if val > 0:
                 return val
         except (ValueError, TypeError):
-            logger.warning(
-                "Invalid HGNULL_CRON_INFLIGHT_MAX_MINUTES=%r; using default %s",
-                raw,
-                _INFLIGHT_MIN_ALLOWANCE_MINUTES)
+            logger.warning("Invalid HGNULL_CRON_INFLIGHT_MAX_MINUTES; using default %s", _INFLIGHT_MIN_ALLOWANCE_MINUTES)
     return _INFLIGHT_MIN_ALLOWANCE_MINUTES
 
 
@@ -1176,7 +1173,7 @@ def _cron_inactivity_seconds() -> float:
     try:
         return float(raw)
     except (ValueError, TypeError):
-        logger.warning("Invalid HGNULL_CRON_TIMEOUT=%r; using default 600s", raw)
+        logger.warning("Invalid HGNULL_CRON_TIMEOUT; using default 600s")
         return 600.0
 
 
@@ -1722,9 +1719,7 @@ def _resolve_job_runtime(job: dict, job_id: str, jc: _CronJobConfig) -> tuple[di
                 # Named custom entries resolve to the bare "custom" billing class; keep the configured
                 # identity so job sessions record the provider name (#98739).
                 runtime["provider"] = effective_runtime_provider(entry, runtime)
-                logger.info(
-                    "Job '%s': fallback resolved to %s model %s",
-                    job_id, runtime.get("provider"), fb_model)
+                logger.info("Cron job resolved fallback model")
                 # Delivered with the job output (#74349): a cron agent has no status rail, so the
                 # switch would otherwise stay in the scheduler log only. run_job pops it.
                 from hermes_cli.fallback_config import pre_agent_fallback_notice
@@ -2452,7 +2447,7 @@ def run_job(
         from run_agent import AIAgent
 
         logger.info("Running job '%s' (ID: %s)", job_name, job_id)
-        logger.info("Prompt: %s", prompt_text[:100])
+        logger.info("Cron prompt assembled (%d chars)", len(prompt_text))
         scope = _CronRunScope(job, job_id, execution_id)
         scope.enter()
         if scope.workdir:

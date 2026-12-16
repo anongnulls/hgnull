@@ -38,7 +38,7 @@ def test_writer_precreates_file_with_header():
     w = LiveTranscriptWriter("deleg_test1", 0, "do the thing", context="some ctx")
     assert w.path is not None and w.path.exists()
     text = w.path.read_text(encoding="utf-8")
-    assert "Hermes subagent live transcript" in text
+    assert "hgnull subagent live transcript" in text
     assert "delegation: deleg_test1" in text
     assert "goal: do the thing" in text
     assert "kickoff" in text
@@ -478,3 +478,79 @@ def test_benign_transcript_content_is_untouched():
     assert "src/parser.py" in body
     assert "def parse(x)" in body
     assert "refactor the parser" in body
+
+
+@pytest.mark.parametrize("outcome", ["legacy", "exception", "dispatch"])
+def test_continue_transcript_ownership(tmp_path, monkeypatch, outcome):
+    """Only a successful dispatch can leave the manifest running."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from agent.subagents import batch, continuation, resumable, spawn
+
+    db = MagicMock()
+    db.sessions.get.return_value.model_config = {}
+    monkeypatch.setattr(continuation, "_transcript_store", lambda parent: nullcontext(db))
+    monkeypatch.setattr(continuation, "_segment_tip", lambda *args: "segment")
+    monkeypatch.setattr(continuation, "_conversation", lambda *args: [{"role": "user", "content": "first"}])
+    monkeypatch.setattr(spawn, "_oneshot_spawn_budget", lambda *args: None)
+    monkeypatch.setattr(spawn, "_parent_live_home", lambda parent: tmp_path)
+    monkeypatch.setattr(spawn, "_resolve_child_runtime", lambda *args, **kwargs: {
+        "provider": "example", "base_url": "https://example.invalid",
+    })
+    monkeypatch.setattr(resumable, "last_workspace", lambda *args: None)
+    monkeypatch.setattr(batch, "_run_batch", lambda *args: "dispatched")
+    if outcome == "exception":
+        monkeypatch.setattr(spawn, "_build_children", MagicMock(side_effect=RuntimeError("setup failed")))
+    elif outcome == "dispatch":
+        monkeypatch.setattr(spawn, "_build_children", lambda *args, **kw: ([(0, {}, SimpleNamespace())], None))
+    route = SimpleNamespace(
+        creds=dict(model="example", provider="example", api_key=None, api_mode=None, base_url=None),
+        profile_home=None, routing_cfg={}, reasoning_effort=None, error=None,
+    )
+    spec = dict(route=route, session_id="segment", goal="task", endpoint=["example", "0" * 64])
+    args = ("child", "next", spec, SimpleNamespace(), False)
+    if outcome == "exception":
+        with pytest.raises(RuntimeError, match="setup failed"):
+            continuation._start(*args)
+    elif outcome == "legacy":
+        result, error = continuation._start(*args)
+        assert result is None and "older endpoint binding" in error
+    else:
+        assert continuation._start(*args) == ("dispatched", None)
+
+    path, = live_transcript_root(tmp_path).glob("*/manifest.json")
+    manifest = json.loads(path.read_text())
+    log = (path.parent / "task-0.log").read_text()
+    if outcome == "dispatch":
+        assert manifest["tasks"][0]["status"] == "running"
+        assert "completed" not in manifest
+        assert "end status=" not in log
+    else:
+        assert manifest["tasks"][0]["status"] == "failed"
+        assert manifest["completed"]
+        assert log.count("end status=failed") == 1
+        assert "setup failed" not in log
+
+
+def test_spawn_setup_failure_preserves_previously_settled_task(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent.subagents import auto_resume, spawn
+
+    refused = {"task_index": 0, "status": "error", "exit_reason": "route_refused"}
+    routes = [
+        SimpleNamespace(error="refused", refused_entry=lambda i: refused),
+        SimpleNamespace(error=None, creds={"provider": "example", "model": "example"}),
+    ]
+    monkeypatch.setattr(spawn, "_routes_for", lambda *args: (routes, None))
+    monkeypatch.setattr(auto_resume, "refuse_waiting_duplicates", lambda *args: routes)
+    monkeypatch.setattr(spawn, "_parent_live_home", lambda parent: tmp_path)
+    monkeypatch.setattr(spawn, "_build_children", lambda *a, **kw: ([], "build refused"))
+    monkeypatch.setattr(spawn, "_announce_batch", lambda *args: None)
+    result = spawn.delegate_task(tasks=[{"goal": "check first file"}, {"goal": "check second file"}], parent_agent=SimpleNamespace())
+    assert "build refused" in result
+    path, = live_transcript_root(tmp_path).glob("*/manifest.json")
+    manifest = json.loads(path.read_text())
+    assert manifest["completed"]
+    assert [task["status"] for task in manifest["tasks"]] == ["error", "failed"]
+    for i in range(2):
+        assert (path.parent / f"task-{i}.log").read_text().count("end status=") == 1

@@ -82,7 +82,7 @@ def backup_config(config_path: Path, reason: str, *, keep: int = DEFAULT_KEEP) -
         _prune_backups([dest, *existing], reason, keep)
         return dest
     except OSError as exc:
-        logger.warning("Could not back up %s (%s): %s", config_path, reason, exc)
+        logger.warning("Could not back up config.yaml (%s)", type(exc).__name__)
         return None
 
 

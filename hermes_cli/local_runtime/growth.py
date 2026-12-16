@@ -10,6 +10,7 @@ from contextlib import suppress
 import json
 import logging
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -90,8 +91,8 @@ def maybe_grow_window(model_id: str, *, base_url: str, session_tokens: int,
 
     try:
         profile = profile_from_gguf(read_gguf_header(gguf))
-    except (ValueError, OSError) as exc:
-        logger.debug("growth skip %s: unreadable gguf (%s)", model_id, exc)
+    except (ValueError, OSError):
+        logger.debug("Context growth skipped: unreadable GGUF header")
         return None
 
     try:
@@ -118,7 +119,7 @@ def maybe_grow_window(model_id: str, *, base_url: str, session_tokens: int,
         occupancy_confirmed=True,
     )
     if decision.action != "grow" or not decision.next_window:
-        logger.debug("growth %s: %s (%s)", model_id, decision.action, decision.reason)
+        logger.debug("Context growth skipped: no larger window requested")
         return None
 
     # The grown instance loads after this one exits, so the model's own memory counts as free,
@@ -130,19 +131,18 @@ def maybe_grow_window(model_id: str, *, base_url: str, session_tokens: int,
     live = _launch_budget(budget, own_bytes=own_bytes)
     plan = preset_for_model(gguf, budget, set(), requested_window=decision.next_window, live=live)
     if plan is None or plan.refusal or plan.window < decision.next_window:
-        logger.debug("growth %s: the next rung does not fit beside other programs' GPU memory",
-                     model_id)
+        logger.debug("Context growth skipped: insufficient GPU memory for the next window")
         return None
 
-    logger.info("context growth %s: %s", model_id, decision.reason)
+    logger.info("Applying a larger context window")
     save_window_override(model_id, decision.next_window)
     if not refresh_local_runtime():
         # The override still lands at the next boot; report no growth NOW so the caller
         # compresses instead of overflowing a stale window.
-        logger.warning("growth %s: server refresh failed; compression proceeds", model_id)
+        logger.warning("Context growth: server refresh failed; compression proceeds")
         return None
     materialized = read_preset_decisions().get(model_id)
     if materialized is None or materialized.window < decision.next_window:
-        logger.warning("growth %s: refreshed preset did not grant the requested window", model_id)
+        logger.warning("Context growth: refreshed preset did not grant the requested window")
         return None
     return materialized.window

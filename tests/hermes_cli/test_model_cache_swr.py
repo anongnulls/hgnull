@@ -1,11 +1,7 @@
-"""Stale-while-revalidate behavior for the model-id disk cache and the
-remote model-catalog manifest.
+"""Test the provider cache and the offline picker separately.
 
-Regression tests for the /model picker stall: when the 1h provider-models
-cache TTL (or the catalog manifest TTL) lapsed mid-session, the picker
-blocked on 8-9 serial /v1/models round-trips (~2-3s) before rendering.
-With SWR, an expired-but-credential-matching entry is served immediately
-and refreshed off-thread for the next open.
+Only explicit provider discovery may refresh a stale catalog. A local picker read must
+never start a refresh or return account-gated rows for another principal.
 """
 
 from __future__ import annotations
@@ -145,13 +141,13 @@ class TestProviderModelsSWR:
         write_auth(jwt("account-a", "user-b", "new-member"), 0, 3_000_000_000)
         with patch.object(mod, "_spawn_swr_refresh") as spawn:
             assert mod.cached_provider_model_ids("openai-codex", non_blocking=True) == []
-        spawn.assert_called_once_with("openai-codex")
+        spawn.assert_not_called()
 
         seed(astra_models)
         write_auth(jwt("account-b", "user-b", "new-account"), 0, 4_000_000_000)
         with patch.object(mod, "_spawn_swr_refresh") as spawn:
             assert mod.cached_provider_model_ids("openai-codex", non_blocking=True) == []
-        spawn.assert_called_once_with("openai-codex")
+        spawn.assert_not_called()
 
         # An expired token only ever yields the static fallback (no Astra); the refresh to a live
         # token for the same principal must bust that row instead of serving it for the whole TTL.
@@ -160,7 +156,7 @@ class TestProviderModelsSWR:
         write_auth(jwt("account-b", "user-b", "fresh", exp=time.time() + 3600), 0, 6_000_000_000)
         with patch.object(mod, "_spawn_swr_refresh") as spawn:
             assert mod.cached_provider_model_ids("openai-codex", non_blocking=True) == []
-        spawn.assert_called_once_with("openai-codex")
+        spawn.assert_not_called()
 
     @pytest.mark.parametrize("fallback,age,expected", [(False, 0, True), (True, 0, False), (False, 2, False)])
     def test_codex_gpt62_cache_requires_fresh_verified_discovery(self, monkeypatch, fallback, age, expected):
@@ -238,40 +234,37 @@ class TestProviderModelsSWR:
 
 
 class TestCatalogSWR:
+    """The standalone remote manifest is disabled. Exercise the provider catalog on disk."""
+
     def test_stale_disk_catalog_served_with_background_refresh(self, tmp_path, monkeypatch):
-        import hermes_cli.model_catalog as mc
+        from hermes_cli import model_catalog, models
 
-        manifest = {"version": 1, "providers": {"nous": {"models": [{"id": "hermes-4"}]}}}
-        monkeypatch.setattr(mc, "_catalog_cache", None)
-        monkeypatch.setattr(mc, "_catalog_cache_source_mtime", 0.0)
-        with patch.object(mc, "_load_catalog_config", return_value={
-                 "enabled": True, "ttl_hours": 1.0, "url": "https://example/cat.json",
-                 "providers": {}}), \
-             patch.object(mc, "_read_disk_cache", return_value=(manifest, time.time() - 7200)), \
-             patch.object(mc, "_spawn_catalog_swr_refresh") as spawn, \
-             patch.object(mc, "_fetch_manifest_with_fallback") as fetch:
-            out = mc.get_catalog()
-        assert out == manifest  # stale copy served without blocking
-        spawn.assert_called_once()
-        fetch.assert_not_called()
+        monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+        with patch.object(models, "_credential_fingerprint", return_value="fp"), \
+             patch.object(models, "_spawn_swr_refresh") as spawn, \
+             patch.object(models, "provider_model_ids") as fetch:
+            models._store_cache_entry("nous", models._cache_entry("fp", ["cached"], time.time() - 7200))
+            assert model_catalog.get_catalog() == {}
+            assert models.cached_provider_model_ids("nous", non_blocking=True) == ["cached"]
+            spawn.assert_not_called()
+            assert models.cached_provider_model_ids("nous") == ["cached"]
+            spawn.assert_called_once_with("nous")
+            fetch.assert_not_called()
 
-    def test_cold_cache_still_blocks_on_fetch(self, monkeypatch):
-        import hermes_cli.model_catalog as mc
+    def test_cold_cache_still_blocks_on_explicit_fetch(self, tmp_path, monkeypatch):
+        from hermes_cli import model_catalog, models
 
-        manifest = {"version": 1, "providers": {}}
-        monkeypatch.setattr(mc, "_catalog_cache", None)
-        monkeypatch.setattr(mc, "_catalog_cache_source_mtime", 0.0)
-        with patch.object(mc, "_load_catalog_config", return_value={
-                 "enabled": True, "ttl_hours": 1.0, "url": "https://example/cat.json",
-                 "providers": {}}), \
-             patch.object(mc, "_read_disk_cache", return_value=(None, 0.0)), \
-             patch.object(mc, "_spawn_catalog_swr_refresh") as spawn, \
-             patch.object(mc, "_write_disk_cache"), \
-             patch.object(mc, "_fetch_manifest_with_fallback", return_value=manifest) as fetch:
-            out = mc.get_catalog()
-        assert out == manifest
-        fetch.assert_called_once()
-        spawn.assert_not_called()
+        monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+        with patch.object(models, "_credential_fingerprint", return_value="fp"), \
+             patch.object(models, "_spawn_swr_refresh") as spawn, \
+             patch.object(models, "provider_model_ids", return_value=["fresh"]) as fetch:
+            assert model_catalog.get_catalog(force_refresh=True) == {}
+            assert models.cached_provider_model_ids("nous", non_blocking=True) == []
+            fetch.assert_not_called()
+            assert models.cached_provider_model_ids("nous", force_refresh=True) == ["fresh"]
+            assert models.cached_provider_model_ids("nous", non_blocking=True) == ["fresh"]
+            fetch.assert_called_once_with("nous", force_refresh=True)
+            spawn.assert_not_called()
 
 
 class TestCorruptCacheRowDegradation:
@@ -291,3 +284,22 @@ class TestCorruptCacheRowDegradation:
             out = mod.cached_provider_model_ids("openrouter")
         assert out == ["live-model"]
         live.assert_called_once()
+
+
+def test_catalog_cache_admission_skips_password_kdf_and_preserves_identity(monkeypatch):
+    from hermes_cli import models
+
+    monkeypatch.setattr("agent.fingerprints.persistent_digest", lambda *a, **k: pytest.fail("password derivation"))
+    monkeypatch.setattr(models, "_provider_env", lambda name: "fixture-one")
+    first = models._credential_fingerprint("openrouter")
+    assert first == models._credential_fingerprint("openrouter")
+    monkeypatch.setattr(models, "_provider_env", lambda name: "fixture-two")
+    assert first != models._credential_fingerprint("openrouter")
+    assert models._catalog_fingerprint("custom", ["same"]) != models._catalog_fingerprint("provider", ["same"])
+
+    custom = models._custom_endpoint_fingerprint
+    expected = custom("demo", "chat", {"x": "1", "y": "2"})
+    assert expected == custom("demo", "chat", {"y": "2", "x": "1"})
+    assert expected != custom("other", "chat", {"x": "1", "y": "2"})
+    assert expected != custom("demo", "responses", {"x": "1", "y": "2"})
+    assert expected != custom("demo", "chat", {"x": "3", "y": "2"})

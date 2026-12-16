@@ -1,5 +1,7 @@
 """GitHubSource file downloads: which host serves a skill's files."""
 
+from tests.fixture_security import https_host
+
 from unittest.mock import MagicMock
 
 import httpx
@@ -40,7 +42,7 @@ def test_unreachable_raw_host_falls_back_to_the_api_and_is_tried_once(monkeypatc
 
     def fake_get(url, **_kw):
         hosts.append(url.split("/")[2])
-        if "raw.githubusercontent.com" in url:
+        if https_host(url, "raw.githubusercontent.com"):
             raise SSRFConnectionBlocked("DNS resolution failed for: raw.githubusercontent.com")
         return httpx.Response(200, content=b"body")
 

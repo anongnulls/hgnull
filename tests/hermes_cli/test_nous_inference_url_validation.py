@@ -21,6 +21,8 @@ These tests verify:
 
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import logging
 
 from hermes_cli.auth import (
@@ -36,7 +38,8 @@ class TestValidatorRules:
                 _validate_nous_inference_url_from_network("https://attacker.com/v1")
                 is None
             )
-        assert any("attacker.com" in rec.message for rec in caplog.records)
+        assert "different inference endpoint" in caplog.text
+        assert not mentions_host(caplog.text, "attacker.com")
 
     def test_default_inference_url_is_in_allowlist(self):
         """Sanity check: DEFAULT_NOUS_INFERENCE_URL must itself validate.

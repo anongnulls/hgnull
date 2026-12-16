@@ -385,8 +385,7 @@ class WebhookAdapter(BasePlatformAdapter):
     async def _deliver_to(self, delivery: dict[str, Any], chat_id: str, content: str) -> SendResult:
         deliver_type = delivery["deliver"]
         if deliver_type == "log":
-            logger.info("[webhook] Response for %s (%d chars)", chat_id, len(content))
-            logger.debug("[webhook] Response text for %s: %s", chat_id, content)
+            logger.info("[webhook] Response prepared (%d chars)", len(content or ""))
             return SendResult(success=True)
         if deliver_type == "github_comment":
             return await self._deliver_github_comment(content, delivery)
@@ -555,6 +554,9 @@ class WebhookAdapter(BasePlatformAdapter):
         profile = (request.match_info.get("profile") or "").strip()
         if not profile:
             return None
+        from hermes_constants import PROFILE_ID_RE
+        if not PROFILE_ID_RE.fullmatch(profile):
+            return _PROFILE_REJECTED
         cfg = getattr(self.gateway_runner, "config", None)
         if not getattr(cfg, "multiplex_profiles", False):
             # Only a self-referential prefix may fall through to the bare route; anything else fails
@@ -569,7 +571,7 @@ class WebhookAdapter(BasePlatformAdapter):
             served = {name for name, _ in profiles_to_serve(multiplex=True)}
         except Exception:
             return _PROFILE_REJECTED
-        return profile if profile in served else _PROFILE_REJECTED
+        return next((name for name in served if name == profile), _PROFILE_REJECTED)
 
     @staticmethod
     def _route_allows_profile(route_config: dict, request_profile: Optional[str]) -> bool:
@@ -987,8 +989,7 @@ class WebhookAdapter(BasePlatformAdapter):
         # accepts a captured V1 MAC relabelled as either; a pin is what closes that (#84265).
         allowed = _UNPINNED_SIGNATURE_FAMILIES if scheme is None else _SIGNATURE_SCHEMES.get(scheme, frozenset())
         if family not in allowed:
-            logger.warning("[webhook] Route '%s' is pinned to signature '%s'; rejecting a %s signature",
-                           route_name, scheme, family)
+            logger.warning("[webhook] Rejecting signature from a different family than the configured signature")
             return None
         if family == "standard":
             return family if _validate_svix_signature(body, secret, *svix) else None

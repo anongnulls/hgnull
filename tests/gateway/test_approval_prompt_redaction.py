@@ -16,6 +16,8 @@ the redactor regexes so the assertions stay meaningful, but contain no real
 or real-looking key, so secret scanners do not flag this file.
 """
 
+from tests.fixture_security import mentions_host
+
 from gateway.run import _redact_approval_command
 
 # Synthetic, scanner-safe credential fixtures. Each matches its redactor
@@ -35,7 +37,7 @@ class TestRedactApprovalCommand:
         assert _FAKE_GHP not in out
         # command structure preserved so the operator can still judge the action
         assert "curl" in out
-        assert "github.com" in out
+        assert mentions_host(out, "api.github.com")
 
     def test_redacts_openai_key(self):
         raw = "export OPENAI_API_KEY=" + _FAKE_OPENAI + " && python s.py"

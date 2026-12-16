@@ -759,7 +759,7 @@ class AIAgent(
             return False
         base = self._base_url_lower
         # Ollama Cloud (hosted service or :cloud proxy) forwards finish_reason faithfully — do not rewrite.
-        if "ollama.com" in base or ":cloud" in model_lower:
+        if base_url_host_matches(base, "ollama.com") or ":cloud" in model_lower:
             return False
         if "ollama" in base or ":11434" in base:
             return True
@@ -1530,7 +1530,8 @@ def _parse_toolset_arg(raw: Optional[str], label: str) -> Optional[list[str]]:
 
 def _save_sample_trajectory(agent: AIAgent, result: dict, user_query: str, model: str) -> None:
     """``--save_sample``: write one trajectory (same format as batch_runner) to a UUID-named JSON file."""
-    sample_filename = f"sample_{str(uuid.uuid4())[:8]}.json"
+    sample_filename = f"sample_{uuid.uuid4().hex}.json"
+    from utils.private_output import open_private_text
     from agent.trajectory import redact_trajectory_value
 
     entry = redact_trajectory_value({
@@ -1538,17 +1539,34 @@ def _save_sample_trajectory(agent: AIAgent, result: dict, user_query: str, model
         "timestamp": datetime.now().isoformat(), "model": model, "completed": result['completed'], "query": user_query,
     })
     try:
-        with open(sample_filename, "w", encoding="utf-8") as f:
+        with open_private_text(sample_filename, "x") as f:
             f.write(json.dumps(entry, ensure_ascii=False, indent=2))
         print(f"\n💾 Sample trajectory saved to: {sample_filename}")
     except Exception as e:
-        print(f"\n⚠️ Failed to save sample: {e}")
+        print(f"\n⚠️ Failed to save sample: {type(e).__name__}")
+
+
+def _display_response(answer: str, *, show_private_links: bool) -> str:
+    """Only an explicitly selected terminal may receive actionable private links."""
+    from agent.redact import redact_for_egress, redact_for_private_terminal
+
+    interactive = False
+    if show_private_links:
+        try:
+            interactive = sys.stdout.isatty()
+        except (AttributeError, OSError, ValueError):
+            pass
+    clean = redact_for_private_terminal(answer) if interactive else redact_for_egress(answer, urls=True)
+    # A standalone authorization line may contain a bearer value shorter
+    # than the prose redactor's minimum token length.
+    return re.sub(r"(?im)^(?:Authorization:[ \t]*)?Bearer[ \t]+[^\s]+", "Bearer [redacted]", clean)
 
 
 def main(
     query: str | None = None, model: str = "", api_key: str | None = None, base_url: str = "", max_turns: int = 10,
     enabled_toolsets: str | None = None, disabled_toolsets: str | None = None, list_tools: bool = False,
     save_trajectories: bool = False, save_sample: bool = False, verbose: bool = False, log_prefix_chars: int = 20,
+    show_private_links: bool = False,
 ):
     """
     Main function for running the agent directly.
@@ -1569,6 +1587,7 @@ def main(
         trajectory_samples.jsonl). Defaults to False.
         save_sample (bool): Save a single trajectory sample to a UUID-named JSONL file for inspection.
         Defaults to False.
+        show_private_links (bool): Preserve signed URLs on an interactive terminal only. Defaults to False.
         verbose (bool): Enable verbose logging for debugging. Defaults to False.
         log_prefix_chars (int): Number of characters to show in log previews for tool calls/responses.
         Defaults to 20.
@@ -1585,6 +1604,7 @@ def main(
     # requests/urllib included) resolves a CA bundle — see agent/ssl_verify.py.
     # The `hermes` CLI does this in hermes_cli.main; this console script
     # bypasses it. Never raises.
+    from agent.auxiliary_unavailable import ProviderCredentialsExhaustedError, ProviderNotConfiguredError
     from agent.ssl_verify import install_truststore
 
     install_truststore()
@@ -1602,13 +1622,20 @@ def main(
             enabled_toolsets=enabled_toolsets_list, disabled_toolsets=disabled_toolsets_list,
             save_trajectories=save_trajectories, verbose_logging=verbose, log_prefix_chars=log_prefix_chars,
         )
+    except ProviderNotConfiguredError:
+        print("❌ No usable provider credentials. Run hgnull model to select a provider or hgnull setup to configure credentials.")
+        return
+    except ProviderCredentialsExhaustedError:
+        print("❌ Provider credentials are exhausted or cooling down. Wait for the reset, check provider billing, "
+              "or run hgnull model to select another provider.")
+        return
     except RuntimeError as e:
-        print(f"❌ Failed to initialize agent: {e}")
+        print(f"❌ Failed to initialize agent ({type(e).__name__})")
         return
 
     user_query = query if query is not None else ("Tell me about the latest developments in Python 3.13 and what new features "
                                                   "developers should know about. Please search for current information and try it out.")
-    print(f"\n📝 User Query: {user_query}")
+    print("\n📝 Processing query")
     print("\n" + "=" * 50)
 
     result = agent.run_conversation(user_query)
@@ -1616,7 +1643,8 @@ def main(
     print("\n" + "=" * 50 + "\n📋 CONVERSATION SUMMARY\n" + "=" * 50)
     print(f"✅ Completed: {result['completed']}\n📞 API Calls: {result['api_calls']}\n💬 Messages: {len(result['messages'])}")
     if result['final_response']:
-        print("\n🎯 FINAL RESPONSE:\n" + "-" * 30 + "\n" + result['final_response'])
+        answer = _display_response(result["final_response"], show_private_links=show_private_links)
+        print("\n🎯 FINAL RESPONSE:\n" + "-" * 30 + "\n" + answer)
     if save_sample:
         _save_sample_trajectory(agent, result, user_query, model)
     print("\n👋 Agent execution completed!")

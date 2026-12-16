@@ -12,6 +12,7 @@ tool calls or reasoning.
 """
 
 import logging
+from contextlib import ExitStack
 import time
 import weakref
 from pathlib import Path
@@ -241,7 +242,7 @@ def _build_child_agent(
     import uuid as _uuid
     from run_agent import AIAgent
     from agent.delegation_context import delegated_child_context
-    from agent.subagents.resumable import endpoint_identity
+    from agent.subagents.resumable import endpoint_identity, endpoint_matches
     from agent.subagents.routes import delegated_profile_scope
     # Role is depth-derived: a child may delegate iff the kill switch is on and
     # depth budget remains below max_spawn_depth. The `role` arg is ignored.
@@ -285,7 +286,9 @@ def _build_child_agent(
         )
         # An inherited route re-resolves from the parent, which may have switched provider since: its transcript
         # must not continue on another backend (or send another provider's key to its endpoint).
-        if expect_endpoint is not None and endpoint_identity(rt["provider"], rt["base_url"]) != tuple(expect_endpoint):
+        if expect_endpoint is not None and not endpoint_matches(rt["provider"], rt["base_url"], tuple(expect_endpoint)):
+            if len(expect_endpoint) == 2 and isinstance(expect_endpoint[1], str) and len(expect_endpoint[1]) == 64:
+                raise ValueError("This task uses an older endpoint binding. Spawn a new task after the upgrade.")
             raise ValueError(
                 f"Subagent '{subagent_id}' ran on provider '{expect_endpoint[0]}', and its route now resolves to "
                 f"provider '{rt['provider']}' or a different endpoint (the parent switched since), so its "
@@ -576,14 +579,24 @@ def _routes_for(task_list: list[dict[str, Any]], cfg: dict[str, Any], credential
 
 
 def _settle_refused_transcripts(refused: list[dict[str, Any]], live_deleg_id: Optional[str], live_writers: list,
-                                live_home: Any) -> None:
+                                live_home: Any, *, completed: bool = False) -> None:
     from agent.subagents.live_log import update_manifest_statuses
     for entry in refused:
         _writer = live_writers[entry["task_index"]] if entry["task_index"] < len(live_writers) else None
         if _writer is not None:
             with _quiet("Live transcript finalize failed", exc_info=True):
                 _writer.finalize(entry)
-    update_manifest_statuses(live_deleg_id, refused, home=live_home, completed=False)
+    update_manifest_statuses(live_deleg_id, refused, home=live_home, completed=completed)
+
+
+def _fail_pending_transcripts(live_id, writers, home, refused=()) -> None:
+    """Close unfinished tasks if setup exits before batch dispatch takes ownership."""
+    settled = {entry["task_index"] for entry in refused}
+    pending = [
+        {"task_index": i, "status": "failed", "exit_reason": "setup_failed"}
+        for i in range(len(writers)) if i not in settled
+    ]
+    _settle_refused_transcripts(pending, live_id, writers, home, completed=True)
 
 
 def _oneshot_spawn_budget(parent_agent: Any, requested: int) -> Optional[str]:
@@ -713,18 +726,21 @@ def delegate_task(
     )
     if refused:  # settled before anything runs: transcripts and manifest show the refusal (async units skip them)
         _settle_refused_transcripts(refused, live_deleg_id, live_writers, _live_home)
-    _announce_batch(parent_agent, len(task_list), live_deleg_id)
-    origin = _capture_origin()
+    with ExitStack() as preparing:
+        preparing.callback(_fail_pending_transcripts, live_deleg_id, live_writers, _live_home, refused)
+        _announce_batch(parent_agent, len(task_list), live_deleg_id)
+        origin = _capture_origin()
 
-    children, err = _build_children(
-        task_list, task_schemas, routes, top_role=top_role, max_iterations=default_max_iter, parent_agent=parent_agent,
-        live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images,
-    )
-    if err:
-        return tool_error(err)
-    batch = _Batch(
-        task_list, children, parent_agent, creds, context, top_role, max_children,
-        live_deleg_id, live_writers, live_paths, *origin, overall_start,
-        live_home=_live_home, refused=refused,
-    )
+        children, err = _build_children(
+            task_list, task_schemas, routes, top_role=top_role, max_iterations=default_max_iter, parent_agent=parent_agent,
+            live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images,
+        )
+        if err:
+            return tool_error(err)
+        batch = _Batch(
+            task_list, children, parent_agent, creds, context, top_role, max_children,
+            live_deleg_id, live_writers, live_paths, *origin, overall_start,
+            live_home=_live_home, refused=refused,
+        )
+        preparing.pop_all()
     return _run_batch(batch, background)

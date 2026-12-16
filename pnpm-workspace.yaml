@@ -11,6 +11,8 @@ sideEffectsCache: false
 strictDepBuilds: true
 
 overrides:
+  "@nous-research/ui>gsap": "-"
+  "vitest>@opentelemetry/api": "-"
   lodash: 4.18.1
   minimatch@^10: 11.0.13
   protobufjs: '^8.7.1'

@@ -247,8 +247,7 @@ def rebind_editor_mcp(authority, sid, policy, servers):
         names = _server_names(scope, servers)
         with _borrowed(authority, scope, servers, names, policy.cwd, partial=True) as (schemas, connected):
             for i in sorted(set(names) - set(connected)):
-                logger.warning("Editor MCP server %r failed discovery; session %s continues without it",
-                               servers[i].get('name'), sid)
+                logger.warning("Editor MCP server failed discovery; session continues without it")
         names = {i: names[i] for i in connected}
         data = {'scope': scope, 'fingerprint': fingerprint(servers), 'schemas': schemas,
                 'names': {str(i): name for i, name in names.items()}}

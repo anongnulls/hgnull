@@ -27,6 +27,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
+from utils.safe_diagnostics import safe_detail
+
 from agent.auxiliary_client import AuxiliaryExplicitCancellation
 from agent.context_compressor_summary import accepts_keyword_argument
 from agent.context_engine import CompactionProgressText, automatic_compaction_status_message, sanitize_memory_context
@@ -787,8 +789,8 @@ def _record_stall_interrupted_backoff(
         logger.debug("stall-interrupted compression cooldown persist failed", exc_info=True)
         return False
     logger.info(
-        "Recorded stall-interrupted compression backoff (session=%s, %s)", getattr(agent, "session_id", None) or "none",
-        error,
+        "Recorded stall-interrupted compression backoff (session=%s, %s)", safe_detail(getattr(agent, "session_id", None) or "none"),
+        STALL_INTERRUPTED_FAILURE_CLASS,
     )
     return True
 
@@ -916,9 +918,7 @@ def _run_pinned_compression_retry(
     """One bounded re-run of ``worker`` with ``route`` pinned; ``None`` when it produced no compression."""
     deterministic = route.get("deterministic") is True
     if not deterministic and time.monotonic() >= precommit_deadline_monotonic:
-        logger.info(
-            "Skipping compression stall fallback on %s: the shared pre-commit ceiling is spent", route["label"],
-        )
+        logger.info("Skipping compression stall fallback because the shared pre-commit budget is exhausted")
         return None
     # The aborted fence refuses all commits; mint a fresh one via the host factory
     # so a /stop during the retry serializes against THIS attempt's commit boundary.
@@ -946,22 +946,16 @@ def _run_pinned_compression_retry(
         ceiling, deadline = precommit_deadline_monotonic - time.monotonic(), precommit_deadline_monotonic
         if ceiling <= 0:
             retry_fence.revoke_commit_admission()
-            logger.info(
-                "Skipping compression stall fallback on %s: its setup spent the shared pre-commit ceiling",
-                route["label"],
-            )
+            logger.info("Skipping compression stall fallback because setup exhausted the shared pre-commit budget")
             return None
         idle = min(idle, ceiling)
     if deterministic:
-        logger.warning(
-            "Context compression stalled on every summary route — committing the %s (no summary model) "
-            "before continuing without compression", route["label"],
-        )
+        logger.warning("Context compression stalled on every summary route. Committing the deterministic fallback.")
     else:
         logger.warning(
-            "Context compression stalled on the configured summary route — "
-            "retrying once on %s (%s) within %.1fs of the shared pre-commit budget before continuing "
-            "without compression", route["label"], route["model"], ceiling,
+            "Context compression stalled on the configured summary route. Retrying once within %.1fs of "
+            "the shared pre-commit budget.",
+            ceiling,
         )
     compressor = getattr(telemetry_agent, "context_compressor", None)
     streak_before = getattr(compressor, "_fallback_compression_streak", 0)
@@ -977,25 +971,22 @@ def _run_pinned_compression_retry(
     except Exception:
         # The primary already failed; a failing fallback must degrade, never
         # turn "continue without compression" into a raised turn.
-        logger.warning("Context compression fallback attempt on %s failed", route["label"], exc_info=True)
+        logger.warning("Context compression fallback attempt failed")
         return None
     if result_msgs is messages:
         # Aborted or no-op: the worker hands back the caller's own list.
-        logger.warning(
-            "Context compression fallback attempt on %s produced no compression; continuing without compression",
-            route["label"],
-        )
+        logger.warning("Context compression fallback produced no compression. Continuing without compression.")
         return None
     # A pinned summary call that failed still commits (static fallback summary under the default
     # abort_on_summary_failure=false); the streak bump is the post-commit tell. Never call that "recovered".
     streak_after = getattr(compressor, "_fallback_compression_streak", 0)
     if deterministic or (isinstance(streak_after, int) and isinstance(streak_before, int) and streak_after > streak_before):
         logger.warning(
-            "Context compression committed a deterministic fallback summary on %s after the primary summary route "
-            "stalled (no summary model produced output)", route["label"],
+            "Context compression committed a deterministic fallback summary after the primary summary "
+            "route stalled",
         )
     else:
-        logger.info("Context compression recovered on %s after the primary summary route stalled", route["label"])
+        logger.info("Context compression recovered after the primary summary route stalled")
     return result_msgs, result_prompt
 
 
@@ -1935,11 +1926,7 @@ def _lower_threshold_to_aux_context(
             f"{recomputed_threshold:,} tokens, still above the compression model's {aux_context:,}.)"
         )
     _emit_feasibility_notice(agent, msg)
-    logger.warning(
-        "Auxiliary compression model %s has %d token context, below the main model's compression threshold of %d "
-        "tokens — auto-lowered session threshold to %d to keep compression working.", aux_model, aux_context,
-        old_threshold, new_threshold,
-    )
+    logger.warning("Lowered the session compression threshold to fit the auxiliary model's context window")
 
 
 def _aux_inherits_main_route(agent: Any, aux_model: str, aux_base_url: str) -> bool:
@@ -3880,8 +3867,9 @@ def _announce_compression_start(
 ) -> _CompactionLifecycle:
     """Log the attempt, emit the (engine-customisable) compacting status, return the lifecycle."""
     logger.info(
-        "context compression started: session=%s messages=%d tokens=~%s model=%s focus=%r", agent.session_id or "none",
-        message_count, f"{approx_tokens:,}" if approx_tokens else "unknown", agent.model, focus_topic,
+        "Context compression started: messages=%d tokens=~%s focus=%s",
+        message_count, f"{approx_tokens:,}" if approx_tokens else "unknown",
+        bool(focus_topic),
     )
     status = COMPACTION_STATUS
     if not force:

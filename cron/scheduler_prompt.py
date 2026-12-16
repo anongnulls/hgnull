@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 from hermes_time import now as _hermes_now
 from typing import Optional
 
@@ -311,6 +312,23 @@ def _run_time_line(job: Optional[dict] = None) -> str:
     return f"[CURRENT RUN TIME: {safe_strftime(now, '%A, %Y-%m-%d %H:%M %Z').strip()}{zone}]\n\n"
 
 
+def _script_diagnostic(output: str) -> str:
+    """Map stderr to known failure categories without copying arbitrary script output."""
+    _, marker, body = output.partition("\nstderr:\n")
+    if not marker:
+        return "no stderr captured"
+    stderr = body.partition("\nstdout:\n")[0].casefold()
+    for reason in (
+        "connection refused", "connection reset", "permission denied", "timed out",
+        "no such file or directory", "command not found", "no space left on device",
+        "name or service not known", "certificate verify failed", "no module named",
+        "syntax error", "syntaxerror", "out of memory",
+    ):
+        if reason in stderr:
+            return reason
+    return "unrecognized stderr (details withheld)"
+
+
 def _build_job_prompt(
     job: dict, prerun_script: Optional[tuple] = None, extra_prompt: Optional[str] = None,
     runtime_data_prompt: Optional[str] = None,
@@ -350,14 +368,13 @@ def _build_job_prompt(
                 "Script Output", "The following data was collected by a pre-run script. "
                                  "Use it as context for your analysis.", script_output)
         else:
-            # The model is told to report this and its reply is delivered to chat, so the captured
-            # stderr (a traceback carrying the script's own command line, credentials included)
-            # stays on this host: the full text goes to the local log, the model gets one vetted
-            # line (#156227).
-            logger.warning("Cron job '%s': pre-run script failed: %s", job.get("id"), script_output)
+            # Neither logs nor the model should receive raw stderr. Use a
+            # short reference to distinguish concurrent failures in errors.log.
+            reference = uuid.uuid4().hex[:12]
+            logger.warning("Cron pre-run script failed [%s]: %s", reference, _script_diagnostic(script_output))
             heading, intro, body = (
-                "Script Error", "The data-collection script failed. Report this to the user; its "
-                                "full output is in the Hermes log on this machine (`hermes logs errors`).",
+                "Script Error", "The data-collection script failed. Report this to the user. "
+                                f"Find the local diagnostic [{reference}] with `hgnull logs errors`.",
                 script_failure_summary(script_output))
         prompt = _prepend_context_block(prompt, heading, intro, body)
         has_injected_data = True
@@ -427,9 +444,7 @@ def _scan_assembled_cron_prompt(
     else:
         scan_error = _scan_cron_prompt(assembled)
     if scan_error:
-        logger.warning(
-            "Cron job '%s': assembled prompt blocked by injection scanner — %s",
-            job.get("name") or job.get("id") or "<unknown>", scan_error)
+        logger.warning("Assembled cron prompt blocked by injection scanner")
         raise _sched.CronPromptInjectionBlocked(scan_error)
     return assembled
 
@@ -452,10 +467,7 @@ def _guard_job_credential_exfil(job: dict) -> None:
         ) if job.get("base_url") else None
     if err:
         job_id = job.get("id")
-        logger.error(
-            "Job '%s': refusing to run — unsafe provider/base_url pair could "
-            "exfiltrate a stored credential: %s",
-            job_id, err)
+        logger.error("Refusing to run cron job — unsafe provider/base_url pair could exfiltrate a stored credential")
         raise RuntimeError(f"Cron job '{job_id}' blocked for safety: {err}")
 
 

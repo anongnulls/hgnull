@@ -122,7 +122,7 @@ class StreamTransportMixin:
                     await asyncio.sleep(1.0)
                     await delete_fn(self.chat_id, stale_id)
             except Exception as e:
-                logger.debug("%s preview cleanup failed (%s): %s", label, stale_id, e)
+                logger.debug("Preview cleanup failed (%s)", type(e).__name__)
 
     def _resolve_draft_streaming(self) -> bool:
         """cfg.transport "draft"/"auto" → the adapter's supports_draft_streaming probe

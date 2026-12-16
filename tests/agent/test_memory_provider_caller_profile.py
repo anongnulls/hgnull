@@ -144,13 +144,13 @@ _REFUSAL_CODE = "memory_caller_profile_unresolved"
 
 def _assert_generic_refusal(result, caplog, *homes):
     """The model/chat sees a generic refusal pointing at a log every host writes (errors.log; gateway.log
-    too on a gateway); the log keeps the check's code and the homes."""
+    too on a gateway). The log keeps the refusal code and omits the homes."""
     error = result.get("error", "")
-    assert "refused" in error and "hermes logs errors" in error, result
+    assert "refused" in error and "hgnull logs errors" in error, result
     assert _REFUSAL_CODE not in error and not any(str(home) in error for home in homes), result
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "agent.memory_caller_scope")
     assert _REFUSAL_CODE in logged, logged
-    assert all(str(home) in logged for home in homes), logged
+    assert all(str(home) not in logged for home in homes), logged
 
 
 @pytest.fixture
@@ -168,6 +168,7 @@ def test_call_from_another_profiles_scope_is_refused(homes, caplog):
         with _Scope(beta_home):  # the turn's scope names a profile this manager never served
             result = json.loads(dispatch(alpha, "stray"))
         _assert_generic_refusal(result, caplog, alpha_home, beta_home)
+        assert "reason=profile_mismatch" in caplog.text
     assert _ProcessWideProvider.stores == {}
 
 
@@ -177,6 +178,7 @@ def test_multiplexed_call_with_no_known_profile_is_refused(homes, multiplexed, c
     with _Scope(alpha_home):
         result = json.loads(_sequential(agent, "orphan"))
     _assert_generic_refusal(result, caplog, alpha_home)
+    assert "reason=missing_binding" in caplog.text
     assert _ProcessWideProvider.stores == {}
 
 
@@ -194,6 +196,7 @@ def test_multiplexed_call_without_a_caller_scope_is_refused_even_for_the_process
         finally:
             reset_hermes_home_override(token)
         _assert_generic_refusal(result, caplog, alpha_home)
+        assert "reason=missing_caller" in caplog.text
     assert _ProcessWideProvider.stores == {}
 
 
@@ -327,7 +330,7 @@ def test_lifecycle_hooks_from_another_profiles_scope_are_refused(homes, caplog):
             hook(alpha)
     assert _InstanceScopedProvider.events == []
     assert _refused_hooks(caplog) == set(_HOOKS)
-    assert all(str(beta_home) in r.getMessage() for r in caplog.records if r.name == "agent.memory_caller_scope")
+    assert all(str(beta_home) not in r.getMessage() for r in caplog.records if r.name == "agent.memory_caller_scope")
 
 
 def test_multiplexed_lifecycle_hooks_without_a_caller_scope_are_refused(homes, multiplexed, monkeypatch, caplog):
@@ -360,7 +363,7 @@ def test_tool_calls_reuse_what_initialize_bound(homes, monkeypatch):
 def test_refused_checkpoint_compression_fails_closed(homes):
     alpha_home, beta_home = homes
     alpha = _manager(alpha_home)
-    with _Scope(beta_home), pytest.raises(RuntimeError, match="hermes logs errors"):
+    with _Scope(beta_home), pytest.raises(RuntimeError, match="hgnull logs errors"):
         alpha.on_pre_compress([{"role": "user", "content": "x"}], require_checkpoint=True)
 
 
@@ -442,7 +445,7 @@ def test_one_provider_instance_is_never_served_to_a_second_profile(homes, multip
         assert json.loads(alpha.handle_tool_call(_HOOK_TOOL, {})) == {"ok": True}
     assert [e[1] for e in _InstanceScopedProvider.events] == [str(alpha_home)]
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "agent.memory_caller_scope")
-    assert "memory_provider_instance_shared" in logged and str(beta_home) in logged, logged
+    assert "memory_provider_instance_shared" in logged and str(beta_home) not in logged and str(alpha_home) not in logged, logged
 
 
 def test_agent_whose_provider_instance_is_refused_is_told_and_runs_without_it(homes, multiplexed, monkeypatch, caplog):
@@ -536,7 +539,7 @@ def test_multiplexing_off_second_profile_cannot_rebind_a_live_instance(homes, ca
         assert json.loads(alpha.handle_tool_call(_HOOK_TOOL, {})) == {"ok": True}
     assert [e[1] for e in _InstanceScopedProvider.events] == [str(alpha_home)]
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "agent.memory_caller_scope")
-    assert "memory_provider_instance_shared" in logged and str(beta_home) in logged, logged
+    assert "memory_provider_instance_shared" in logged and str(beta_home) not in logged and str(alpha_home) not in logged, logged
 
 
 def test_multiplexing_off_rebind_refusal_leaves_the_first_agents_store_intact(homes):
@@ -600,7 +603,7 @@ def test_multiplexing_off_nonweakref_shared_provider_keeps_first_home(homes, cap
         assert json.loads(first.handle_tool_call(_HOOK_TOOL, {})) == {
             "store_home": str(alpha_home), "caller_home": str(alpha_home)}
     logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "agent.memory_caller_scope")
-    assert "memory_provider_instance_shared" in logged and str(beta_home) in logged, logged
+    assert "memory_provider_instance_shared" in logged and str(beta_home) not in logged and str(alpha_home) not in logged, logged
 
     # The claim is held by alpha's live managers, not by the provider: once they are gone, beta may bind it.
     import gc

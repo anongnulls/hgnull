@@ -109,9 +109,17 @@ def _build_subprocess_env(
 ) -> dict[str, str]:
     """Build a strictly bare isolated environment for an external ACP provider subprocess."""
     from agent.isolation import build_isolated_harness_env, sanitize_isolation_slug
+    from hermes_constants import get_hermes_home
 
-    slug = sanitize_isolation_slug(provider_slug, fallback="default")
-    driver = slug if slug.startswith("acp-") else f"acp-{slug}"
+    def driver_name(legacy: bool) -> str:
+        slug = sanitize_isolation_slug(provider_slug, fallback="default", legacy=legacy)
+        driver = slug if slug.startswith("acp-") else f"acp-{slug}"
+        return sanitize_isolation_slug(driver, legacy=legacy)
+
+    driver = driver_name(False)
+    parent = get_hermes_home() / "providers"
+    if not (parent / driver).exists() and (parent / (previous := driver_name(True))).is_dir():
+        driver = previous
     return build_isolated_harness_env(driver, extra_env=extra_env)
 
 

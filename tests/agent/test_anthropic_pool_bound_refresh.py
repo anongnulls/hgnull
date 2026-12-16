@@ -7,6 +7,8 @@ whatever that returned, reverting pool rotation while 429/401 attribution still
 pointed at the bound entry.
 """
 
+from tests.fixture_security import write_fixture
+
 import json
 import os
 import time
@@ -48,10 +50,10 @@ def pool(tmp_path, monkeypatch):
     }), encoding="utf-8")
     home = Path(os.environ["HGNULL_HOME"])
     (home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
-    (home / "auth.json").write_text(json.dumps({
+    write_fixture(home / "auth.json", json.dumps({
         "credential_pool": {"anthropic": [_entry("first", OTHER, 0).to_dict(), _entry("second", BOUND, 1).to_dict()]},
         "suppressed_sources": {"anthropic": ["claude_code"]},
-    }), encoding="utf-8")
+    }))
     return load_pool("anthropic")
 
 

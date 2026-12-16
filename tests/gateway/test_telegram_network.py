@@ -16,6 +16,8 @@ initialize — #87015), then fall through to the dual-stack hostname last,
 and "stick" to whichever path works.
 """
 
+from tests.fixture_security import mentions_host
+
 import contextlib
 import logging
 
@@ -216,7 +218,7 @@ class TestFallbackTransport:
         assert len(warnings) == 1
         assert "149.154.167.220" in warnings[0].getMessage()
         assert "149.154.167.221" in warnings[0].getMessage()
-        assert "api.telegram.org" in warnings[0].getMessage()
+        assert mentions_host(warnings[0].getMessage(), "api.telegram.org")
 
     @pytest.mark.asyncio
     async def test_non_retryable_error_after_a_failed_path_still_logs_the_warning(self, monkeypatch, caplog):

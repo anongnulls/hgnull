@@ -172,3 +172,12 @@ class TestValidEnvKeyStillWins:
         )
         assert key == "sk-or-v1-second-var-good"
         assert source == "OPENROUTER_KEY"
+
+
+def test_malformed_key_warning_omits_custom_source_and_value(caplog):
+    from hermes_cli.auth import _usable_declared_secret
+
+    assert _usable_declared_secret("openrouter", "fixture-wrong-key", "fixture-source") is None
+    assert "expected key prefix" in caplog.text
+    assert "fixture-wrong-key" not in caplog.text
+    assert "fixture-source" not in caplog.text

@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+
 from agent import empty_response_guard as _empty_guard
 from agent.message_metadata import append_message
 from agent.message_sanitization import _sanitize_surrogates
@@ -127,9 +128,9 @@ def _retry_empty(
     n = agent._empty_content_retries
     wait_time = jittered_backoff(n, base_delay=5.0, max_delay=60.0)
     logger.warning(
-        "Empty response (%s) — retry %d/%d in %.1fs (model=%s)",
+        "Empty response (%s) — retry %d/%d in %.1fs",
         "reasoning but no visible content" if observed_generation else "no content or reasoning",
-        n, budget, wait_time, agent.model,
+        n, budget, wait_time,
     )
     _budget_note = (
         " — high-cost request, reduced retry budget"
@@ -174,10 +175,8 @@ def _terminal_empty(agent: Any, assistant_message: Any, finish_reason: str, mess
 
     if not reasoning_text:
         logger.warning(
-            "Empty response (no content or reasoning) after %d retries. No fallback available. "
-            "model=%s provider=%s",
-            agent._empty_content_retries, agent.model,
-            agent.provider,
+            "Empty response (no content or reasoning) after %d retries. No fallback available.",
+            agent._empty_content_retries,
         )
         # The gateway's final reply explains this turn's empty result, so a chat drops this copy.
         from gateway.warning_notifications import TerminalFailureText
@@ -189,9 +188,8 @@ def _terminal_empty(agent: Any, assistant_message: Any, finish_reason: str, mess
         return "(empty)"
 
     logger.warning(
-        "Reasoning-only response after %d retries; keeping it out of the terminal result "
-        "(model=%s provider=%s)",
-        agent._empty_content_retries, agent.model, agent.provider,
+        "Reasoning-only response after %d retries. Keeping it out of the terminal result.",
+        agent._empty_content_retries,
     )
     from gateway.warning_notifications import TerminalFailureText
     agent._emit_diagnostic_status(TerminalFailureText(
@@ -367,11 +365,7 @@ def recover_empty_response(
         return _verdict(action, interrupt_result)
 
     if _truly_empty and _deterministic_empty:
-        logger.warning(
-            "Repeated empty response detected (model=%s provider=%s finish_reason=%s) — "
-            "skipping remaining retries",
-            agent.model, agent.provider, finish_reason,
-        )
+        logger.warning("Repeated empty response detected. Skipping remaining retries.")
         agent._buffer_diagnostic_status(
             "⚠️ Model is repeatedly returning empty content — skipping further retries "
             "to avoid repeat charges"
@@ -379,19 +373,13 @@ def recover_empty_response(
 
     # Exhausted retries — try the next provider in the chain before "(empty)".
     if _truly_empty and agent._fallback_chain:
-        logger.warning(
-            "Empty response after %d retries — attempting fallback (model=%s, provider=%s)",
-            agent._empty_content_retries, agent.model, agent.provider,
-        )
+        logger.warning("Empty response after %d retries. Attempting fallback.", agent._empty_content_retries)
         agent._buffer_diagnostic_status("⚠️ Model returning empty responses — " "switching to fallback provider...")
         if agent._try_activate_fallback():
             active_system_prompt = _sync_failover_system_message(agent, api_messages, active_system_prompt)
             agent._empty_content_retries = 0
             agent._buffer_diagnostic_status(f"↻ Switched to fallback: {agent.model} " f"({agent.provider})")
-            logger.info(
-                "Fallback activated after empty responses: now using %s on %s",
-                agent.model, agent.provider,
-            )
+            logger.info("Fallback activated after empty responses")
             # OUTER loop: `continue` re-runs preflight against the fallback's window;
             # `break` would end the turn without calling the fallback.
             _preflight_compression_blocked = False

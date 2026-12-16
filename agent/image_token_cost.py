@@ -18,6 +18,7 @@ import logging
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_IMAGE_TOKEN_COST = 1500
@@ -143,7 +144,8 @@ def calibrate_from_usage(agent: Any, messages: list[dict[str, Any]], prompt_toke
     except Exception:
         logger.debug("image token cost persist failed", exc_info=True)
     logger.info(
-        "Image token cost calibrated from provider usage: %s images priced %s tokens each (learned %s for %s)",
-        n_images, f"{per_image:,}", f"{learned:,}", key,
+        "Image token cost calibrated from provider usage: %d images priced %s tokens each (learned %s)",
+        n_images, f"{per_image:,}",
+        f"{learned:,}",
     )
     return learned

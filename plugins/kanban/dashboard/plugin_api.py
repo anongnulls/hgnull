@@ -13,6 +13,7 @@ import asyncio
 import importlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
 from fastapi import (
-    APIRouter, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, status as http_status)
+    APIRouter, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status as http_status)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -36,7 +37,8 @@ from hermes_cli import kanban_db_notify as kbn
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_diagnostics as kd
-from hermes_cli.kanban_db import KANBAN_ATTACHMENT_MAX_BYTES, _collision_free_path, _safe_attachment_name
+from hermes_cli.kanban_db import KANBAN_ATTACHMENT_MAX_BYTES, _safe_attachment_name
+from hermes_cli.kanban_task_files import new_attachment, read_log
 
 log = logging.getLogger(__name__)
 
@@ -460,8 +462,7 @@ def create_task(payload: CreateTaskBody, board: Optional[str] = Query(None)):
 
 
 # --- Attachments — upload / list / download / delete ------------------------
-# Size cap, filename sanitiser, and collision resolver live in ``kanban_db`` so the
-# dashboard, agent toolset, and CLI share one implementation.
+# Share filename validation, exclusive creation and rollback with the CLI.
 
 @router.get("/tasks/{task_id}/attachments")
 def list_task_attachments(task_id: str, board: Optional[str] = Query(None)):
@@ -479,27 +480,24 @@ async def upload_task_attachment(
     """Store an upload under ``attachments_root(board)/<task_id>/`` (sanitised,
     collision-resolved name; ``_safe_attachment_name`` ValueError → 400) and record it."""
     with _board_conn(board) as (board, conn), _value_error_400():
-        _require_task(conn, task_id)
+        task = _require_task(conn, task_id)
         safe_name = _safe_attachment_name(file.filename or "")
-        dest_dir = kanban_db.task_attachments_dir(task_id, board=board)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = _collision_free_path(dest_dir, safe_name)  # foo.pdf → foo (1).pdf …
-        total = 0  # stream in chunks with a hard size cap so one upload can't fill the disk
+        dest_dir = kanban_db.task_attachments_dir(task.id, board=board)
+        total = 0
         try:
-            with open(dest_path, "wb") as out:  # noqa: ASYNC230 -- chunked local write of the upload stream; open() is non-blocking in practice
+            with new_attachment(dest_dir, safe_name) as (dest_path, out):
                 while chunk := await file.read(1024 * 1024):
                     total += len(chunk)
                     if total > KANBAN_ATTACHMENT_MAX_BYTES:
-                        out.close()
-                        dest_path.unlink(missing_ok=True)
                         raise HTTPException(
                             status_code=413, detail=f"attachment exceeds {KANBAN_ATTACHMENT_MAX_BYTES // (1024 * 1024)} MB limit")
                     out.write(chunk)
+                out.close()
+                att_id = kanban_db.add_attachment(
+                    conn, task.id, filename=dest_path.name, stored_path=str(dest_path),
+                    content_type=file.content_type, size=total, uploaded_by=(uploaded_by or "dashboard"))
         except OSError as exc:
-            raise HTTPException(status_code=500, detail=f"failed to store attachment: {exc}")
-        att_id = kanban_db.add_attachment(
-            conn, task_id, filename=dest_path.name, stored_path=str(dest_path.resolve()),
-            content_type=file.content_type, size=total, uploaded_by=(uploaded_by or "dashboard"))
+            raise HTTPException(status_code=500, detail="failed to store attachment") from exc
         att = kanban_db.get_attachment(conn, att_id)
         return {"attachment": _attachment_dict(att) if att else None}
 
@@ -1260,10 +1258,13 @@ def get_task_log(task_id: str, tail: Optional[int] = Query(None, ge=1, le=2_000_
     """Worker stdout/stderr log. ``tail`` caps the response bytes; 404 if the
     task never spawned. On-disk log rotates at 2 MiB with one ``.log.1`` kept."""
     with _board_conn(board) as (board, conn):
-        _require_task(conn, task_id)
-    content = kanban_db.read_worker_log(task_id, tail_bytes=tail, board=board)
-    log_path = kanban_db.worker_log_path(task_id, board=board)
-    size = log_path.stat().st_size if log_path.exists() else 0
+        task = _require_task(conn, task_id)
+    try:
+        log_path = kanban_db.worker_log_path(task.id, board=board)
+        content, size = read_log(log_path, tail)
+    except ValueError:
+        # A redirected path is indistinguishable from a missing worker log.
+        log_path, content, size = "", None, 0
     return {
         "task_id": task_id, "path": str(log_path), "exists": content is not None,
         "size_bytes": size, "content": content or "", "truncated": bool(tail and size > tail)}
@@ -1386,6 +1387,12 @@ def _default_workspace_kind(board: dict[str, Any]) -> str:
     workdir = str(board.get("default_workdir") or "").strip()
     if not workdir:
         return "scratch"
+    from hermes_cli.managed_paths import check_saved_workspace
+
+    try:
+        check_saved_workspace(Path(workdir))
+    except ValueError:
+        return "scratch"
     try:
         return "worktree" if kbw._git_toplevel(Path(workdir)) else "dir"
     except (OSError, ValueError):
@@ -1430,24 +1437,46 @@ def list_boards(include_archived: bool = Query(False)):
     return {"boards": boards, "current": current}
 
 
-def _validate_workdir(raw: str) -> str:
+def _validate_workdir(raw: str, request: Request) -> str:
     """Board default_workdir must be an absolute, existing directory (400 otherwise)."""
-    requested = Path(raw).expanduser()
-    if not requested.is_absolute():
+    from hermes_cli.managed_paths import path_is_under
+    from hermes_cli.web_routers.files import _refuse_sensitive_write
+    from hermes_cli.web_paths import local_path
+    from hermes_cli.web_server_files import _managed_files_policy, _resolve_managed_path
+
+    supplied = local_path(raw.strip())
+    if not supplied.is_absolute():
         raise HTTPException(status_code=400, detail="Project directory must be an absolute path.")
-    if not requested.is_dir():
+    # Check the selection before following the final link. The managed resolver
+    # then checks the target too. Preserve platform aliases of parent directories
+    # such as macOS temporary folders when comparing with the canonical root.
+    policy = _managed_files_policy(request, create_root=False)
+    selected = os.path.abspath(os.path.join(os.path.realpath(supplied.parent), supplied.name))
+    # In unlocked mode a parent junction may legitimately lead to a
+    # different drive. Only a configured managed root limits the selection.
+    if policy.locked_root is not None and not path_is_under(policy.locked_root, Path(selected)):
+        raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
+    workdir = selected
+    try:
+        policy, directory, _ = _resolve_managed_path(workdir, request, create_root=False)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        raise HTTPException(status_code=400, detail="Project directory must be an existing directory.") from exc
+    _refuse_sensitive_write(directory, workdir, policy.locked_root)
+    if not directory.is_dir():
         raise HTTPException(status_code=400, detail="Project directory must be an existing directory.")
-    return str(requested.resolve())
+    return str(directory)
 
 
 @router.post("/boards")
-def create_board_endpoint(payload: CreateBoardBody):
+def create_board_endpoint(payload: CreateBoardBody, request: Request):
     """Create a board. Idempotent — ``slug`` collision returns the existing one."""
-    default_workdir = _validate_workdir(payload.default_workdir) if payload.default_workdir else None
+    default_workdir = _validate_workdir(payload.default_workdir, request) if payload.default_workdir else None
     # A chosen project's primary repo becomes the default workdir unless one was passed explicitly.
     project_id, _pname, primary_path = _resolve_project(payload.project_id)
     if primary_path and not default_workdir:
-        default_workdir = primary_path
+        default_workdir = _validate_workdir(primary_path, request)
     with _value_error_400():
         meta = kanban_db.create_board(
             payload.slug, default_workdir=default_workdir, project_id=project_id, **_board_display_kwargs(payload))
@@ -1458,21 +1487,21 @@ def create_board_endpoint(payload: CreateBoardBody):
 
 
 @router.patch("/boards/{slug}")
-def rename_board(slug: str, payload: RenameBoardBody):
+def rename_board(slug: str, payload: RenameBoardBody, request: Request):
     """Update display metadata / default workdir / project scope (slug is immutable)."""
     normed = _existing_board_slug(slug)
     # write_board_metadata treats a falsy value as "clear", so pass "" through.
     default_workdir: Optional[str] = None
     if payload.default_workdir is not None:
         raw = payload.default_workdir.strip()
-        default_workdir = _validate_workdir(raw) if raw else ""
+        default_workdir = _validate_workdir(raw, request) if raw else ""
     # A resolved project mirrors its repo into default_workdir unless the caller set it explicitly.
     project_id: Optional[str] = None
     if payload.project_id is not None:
         if payload.project_id.strip():
             project_id, _pname, primary_path = _resolve_project(payload.project_id)
             if primary_path and default_workdir is None:
-                default_workdir = primary_path
+                default_workdir = _validate_workdir(primary_path, request)
         else:
             project_id = ""  # clear the scope
     meta = kanban_db.write_board_metadata(
@@ -1567,20 +1596,38 @@ def list_profile_roster():
         for p in profiles]}
 
 
+def _installed_profile(name: str) -> Optional[tuple[str, Path]]:
+    """Select a live profile by directory entry, rejecting linked metadata."""
+    from hermes_cli import profiles as profiles_mod
+
+    with _value_error_400():
+        canon = profiles_mod.normalize_profile_name(name)
+    if canon == "default":
+        from hermes_constants import get_hermes_home
+        directory = get_hermes_home()
+        selected = "default"
+    else:
+        directory = next((p for p in profiles_mod._iter_named_profile_dirs() if p.name == canon), None)
+        if directory is None:
+            return None
+        selected = directory.name
+    if (not directory.is_dir()
+            or any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
+                   for p in (directory.parent, directory, directory / "profile.yaml"))):
+        return None
+    return selected, directory
+
+
 @router.patch("/profiles/{profile_name}")
 def update_profile_description(profile_name: str, payload: DescribeBody):
     """Set (``description_auto: false`` so the auto-describer won't overwrite it
     without ``--overwrite``) or clear (empty string) a profile's description."""
     with _errors_to_500("failed to update profile"):
         from hermes_cli import profiles as profiles_mod
-        canon = profiles_mod.normalize_profile_name(profile_name)
-        if canon == "default":
-            from hermes_constants import get_hermes_home  # type: ignore
-            profile_dir = Path(get_hermes_home())
-        else:
-            profile_dir = profiles_mod.get_profile_dir(canon)
-        if not profile_dir.is_dir():
-            raise HTTPException(status_code=404, detail=f"profile '{profile_name}' not found")
+        installed = _installed_profile(profile_name)
+        if installed is None:
+            raise HTTPException(status_code=404, detail="profile not found")
+        canon, profile_dir = installed
         text = (payload.description or "").strip()
         profiles_mod.write_profile_meta(profile_dir, description=text, description_auto=False)
     return {"ok": True, "profile": canon, "description": text}
@@ -1592,7 +1639,11 @@ def auto_describe_profile(profile_name: str, payload: DescribeAutoBody):
     Non-OK outcomes are NOT HTTP errors — the UI renders the reason inline."""
     with _errors_to_500("describer crashed"):
         from hermes_cli import profile_describer
-        outcome = profile_describer.describe_profile(profile_name, overwrite=bool(payload.overwrite))
+        installed = _installed_profile(profile_name)
+        if installed is None:
+            return {"ok": False, "profile": profile_name, "reason": "profile not found", "description": None}
+        selected, _ = installed
+        outcome = profile_describer.describe_profile(selected, overwrite=bool(payload.overwrite))
     return {"ok": bool(outcome.ok), "profile": outcome.profile_name, "reason": outcome.reason, "description": outcome.description}
 
 

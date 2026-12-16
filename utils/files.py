@@ -7,8 +7,10 @@ import json
 import logging
 import os
 import random
+import re
 import shutil
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -130,22 +132,41 @@ def _restore_file_metadata(path: Path, owner: tuple[int, int] | None, mode: int 
 
 
 def default_new_file_mode() -> int | None:
-    """The mode ``open(path, "w")`` gives a file it has to create (``0o666 & ~umask``); ``None``
-    when the umask cannot be read or on non-POSIX hosts (Windows mode bits are synthesized).
+    """Return the ordinary creation mode without changing the process-wide umask.
 
-    ``mkstemp`` always creates at 0600, so publishing a *new* non-secret file through a temp
-    file would tighten it to owner-only — the Docker/NAS volume-mount hazard
-    :func:`_restore_file_metadata` documents. The transient mask is 0o077: a thread that opens
-    a file in the read window gets a tighter file, never a looser one.
+    Atomic writes stage at 0600. A new non-secret file on a shared volume needs
+    the service's normal permissions when published. If the mode cannot be
+    determined, callers retain the private staging permissions.
     """
     if os.name != "posix":
         return None
-    try:
-        current = os.umask(0o077)
-        os.umask(current)
-    except OSError:
+
+    def mode_from_mask(raw: bytes) -> int | None:
+        digits = raw.strip()
+        if re.fullmatch(rb"0?[0-7]{3}", digits):
+            return 0o666 & ~int(digits, 8)
         return None
-    return 0o666 & ~current
+
+    # Linux exposes the mask read-only. Never infer it from a temporary
+    # file, whose permissions could instead reflect a default ACL.
+    try:
+        with open("/proc/self/status", "rb") as status:
+            for line in status:
+                if line.startswith(b"Umask:"):
+                    return mode_from_mask(line.partition(b":")[2])
+    except OSError:
+        pass
+    # A POSIX child inherits the mask. Ask the fixed system shell's builtin
+    # with no user arguments, environment, working directory or input.
+    try:
+        result = subprocess.run(
+            ["/bin/sh", "-c", "umask"], env={}, cwd="/", close_fds=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=2, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return mode_from_mask(result.stdout)
 
 
 def restore_file_owner(path: Path, owner: tuple[int, int] | None) -> None:
@@ -255,7 +276,7 @@ def atomic_replace(tmp_path: str | Path, target: str | Path) -> str:
                         break
                     if not _is_contended_windows_replace_error(retry_exc):
                         raise
-        logger.debug("atomic_replace: %s -> %s failed with %s; falling back to %s", tmp_str, real_path,
+        logger.debug("atomic_replace failed with %s; falling back to %s",
                      getattr(exc, "winerror", None) or errno.errorcode.get(exc.errno or 0, exc.errno),
                      "in-place rewrite" if contended else "copy")
         # The rewrite re-raises its own error, so an ACL denial is reported as such, not as contention.

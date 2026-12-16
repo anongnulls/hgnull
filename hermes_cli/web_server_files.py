@@ -13,9 +13,14 @@ from fastapi import HTTPException, Request
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
+from hermes_cli.managed_paths import (
+    MANAGED_FILES_ROOT_ENV as _MANAGED_FILES_ROOT_ENV,
+    path_is_under as _path_is_under,
+)
+from hermes_cli.web_paths import local_path, refuse_unc_path
+
 logger = logging.getLogger(__name__)
 
-_MANAGED_FILES_ROOT_ENV = "HGNULL_DASHBOARD_FILES_ROOT"
 _HOSTED_MANAGED_FILES_ROOT = Path("/opt/data")
 
 
@@ -27,12 +32,13 @@ class ManagedFilesPolicy:
 
 
 def _resolve_fs_candidate(raw: str, *, cwd: str | None = None) -> Path:
-    candidate = Path(raw).expanduser()
+    candidate = local_path(raw, session_base=cwd)
     if not candidate.is_absolute():
         base = Path(cwd).expanduser() if cwd is not None else Path.cwd()
         if not base.is_absolute():
             raise HTTPException(status_code=400, detail="Session working directory is unavailable")
         candidate = base / candidate
+    refuse_unc_path(str(candidate))
     return candidate.resolve(strict=False)
 
 
@@ -67,14 +73,17 @@ def _file_url_path(url: str) -> str:
     windows = os.name == "nt" or bool(host) or drive is not None
     if re.search(r"%2f", uri_path, re.IGNORECASE) or (windows and re.search(r"%5c", uri_path, re.IGNORECASE)):
         raise ValueError("file: URL encodes a path separator")
-    if host:
-        if os.name != "nt":
-            raise ValueError("file: URL names another host")
-        uri_path = f"//{host}{uri_path}"
-    return urllib.request.url2pathname(uri_path)
+    if host or uri_path.replace("\\", "/").startswith("//"):
+        raise ValueError("file: URL names a share")
+    native = urllib.request.url2pathname(uri_path)
+    if "\0" in native:
+        raise ValueError("file: URL contains a NUL")
+    return native
 
 
-def _fs_path(raw_path: str, *, cwd: str | None = None, decode_fallback: bool = True) -> Path:
+def _fs_path(
+    raw_path: str, *, cwd: str | None = None, decode_fallback: bool = True,
+) -> Path:
     raw = str(raw_path or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="Path is required")
@@ -127,6 +136,7 @@ def _session_workspace(session_id: str, cwd: str | None) -> tuple[str, str]:
     if not host or "\0" in host or _is_container_cwd(host):
         return "", ""
     expanded = os.path.expanduser(host)
+    refuse_unc_path(expanded)
     if not os.path.isdir(expanded):
         return "", ""
     return workspace_key_for(expanded), expanded
@@ -250,7 +260,7 @@ def _agent_container_path(
         )
         from agent.runtime_scope import bind_terminal_policy
 
-        candidate = Path(raw)
+        candidate = local_path(raw)
         with _agent_path_scope(profile_home):
             translated = _translate_agent_path(candidate, workspace_key, own_sandbox_only, workspace_cwd)
             if translated is not None or get_terminal_scope() is not None:
@@ -362,10 +372,6 @@ def _ensure_managed_root(raw_path: str | Path) -> Path:
     return resolved
 
 
-def _path_is_under(root: Path, target: Path) -> bool:
-    return target == root or root in target.parents
-
-
 def _path_text(raw_path: str | None) -> str:
     text = str(raw_path or "").strip()
     if "\x00" in text:
@@ -410,27 +416,30 @@ def _managed_files_policy(request: Optional[Request], *, create_root: bool = Tru
 
 def _resolve_managed_path(
     raw_path: str | None, request: Request, *, for_write: bool = False, create_root: bool = True,
-    for_agent_read: bool = False,
+    for_agent_read: bool = False, media_only: bool = False,
 ) -> tuple[ManagedFilesPolicy, Path, str]:
-    policy = _managed_files_policy(request, create_root=create_root)
     text = _path_text(raw_path)
+    supplied = local_path(text)
+    policy = _managed_files_policy(request, create_root=create_root)
     root = policy.locked_root
 
     if for_agent_read and text and not text.startswith("file:") and (
-            os.name == "nt" or not os.access(text, os.R_OK)):
+            os.name == "nt" or not supplied.is_absolute()
+            or (root is not None and not supplied.is_relative_to(root)) or not os.access(supplied, os.R_OK)):
         # Agent-emitted container paths (/workspace/...) resolve to their host
         # bind mount before the root checks, so the locked-root refusal below
         # still governs the translated target (#85238). A readable host path wins.
         translated = _agent_container_path(text)
         if translated is not None:
             text = str(translated)
+            supplied = translated
 
     if root is not None and (not text or text in {".", "/"}):
         candidate = root
     elif not text:
         candidate = policy.default_path
     else:
-        candidate = Path(text).expanduser()
+        candidate = supplied
         if root is not None and not candidate.is_absolute():
             if any(part == ".." for part in candidate.parts):
                 raise HTTPException(status_code=400, detail="Path cannot contain '..'")
@@ -441,6 +450,8 @@ def _resolve_managed_path(
     if ".." in candidate.parts:
         raise HTTPException(status_code=400, detail="Path cannot contain '..'")
 
+    if media_only:
+        refuse_unc_path(str(candidate))
     if for_write and not candidate.exists():
         parent = _canonical_path(candidate.parent)
         resolved = parent / candidate.name

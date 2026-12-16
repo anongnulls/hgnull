@@ -19,8 +19,11 @@ This skill guides you through systematic exploratory QA testing of web applicati
 
 ## Prerequisites
 
-- The `browser` toolset must be enabled (`browser_exec`). `browser_exec` runs Python with pre-imported helpers (`new_tab`, `goto_url`, `wait_for_load`, `page_info`, `js`, `fill_input`, `click_at_xy`, `capture_screenshot`, `cdp`); browser state persists across calls, Python variables do not.
-- A target URL and testing scope from the user
+- Enable the `browser` toolset and use `browser_exec` in an authorized test environment.
+- Confirm the target URL and scope with the user.
+- Use only the listed browser actions with literal arguments. The tab persists across calls. Replace the sample URLs and selectors below with values from the approved test.
+
+**Unavailable checks** include console-error collection, accessibility-tree inspection, scripted keyboard navigation and arbitrary page scripts. Mark these checks **unavailable** in the report. Record any results from a separately authorized diagnostic workflow with their source. A screenshot or a successful navigation cannot establish that a page is free of console errors or accessible.
 
 ## Inputs
 
@@ -51,49 +54,28 @@ Follow this 5-phase systematic workflow:
 
 ### Phase 2: Explore
 
-Batch each step's actions into one `browser_exec` call. For each page or feature in your plan:
+1. **Open the page.** Start in a new tab. Use `goto_url` for later navigation in the same tab.
 
-1. **Navigate with a console hook installed.** Register the hook on the tab before navigating so errors thrown during page load are captured too:
    ```python
-   # Open page with console-error capture
-   HOOK = """window.__qa_errors = [];
-   const _e = console.error;
-   console.error = (...a) => { window.__qa_errors.push(a.map(String).join(' ')); _e(...a); };
-   addEventListener('error', e => window.__qa_errors.push('uncaught: ' + e.message));
-   addEventListener('unhandledrejection', e => window.__qa_errors.push('rejection: ' + String(e.reason)));"""
-   new_tab('about:blank')  # first call only: the hook binds to the current tab
-   cdp('Page.addScriptToEvaluateOnNewDocument', source=HOOK)
-   goto_url("https://example.com/page")
+   new_tab("https://example.com/page")
    wait_for_load()
    print(page_info())
-   print(js('window.__qa_errors || []'))
+   capture_screenshot()
    ```
-   Re-register the hook at the start of any later call that navigates. Silent JS errors are high-value findings.
 
-2. **Read the page structure** — list visible interactive elements with their viewport centres (use `cdp('Accessibility.getFullAXTree')` and filter in Python when you need roles/names):
+2. **Inspect visible content.** Compare the screenshot and the text of known elements against the expected result. Record clipping, broken elements and visible error messages. If you cannot inspect the image, mark visual review unavailable.
+
+3. **Exercise one behavior at a time.** Use known selectors or coordinates from the screenshot. Test form validation with valid, invalid and empty input using disposable test data. Only submit forms within the approved scope.
+
    ```python
-   # List interactive elements
-   print(js("""(() => [...document.querySelectorAll('a,button,input,select,textarea,[role=button]')]
-     .filter(e => e.offsetParent).slice(0, 80).map((e, i) => { const r = e.getBoundingClientRect();
-       return {i, tag: e.tagName, text: (e.innerText || e.value || e.getAttribute('aria-label') || '').trim().slice(0, 60),
-               id: e.id, name: e.name, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)}; }))()"""))
+   wait_for_element("input[name=email]")
+   fill_input("input[name=email]", "invalid")
+   click("#submit")
+   print(text("main"))
+   capture_screenshot()
    ```
 
-3. **Visually assess the page:** call `capture_screenshot()` and inspect the attached image for layout issues, broken elements, or accessibility concerns. If your model cannot view images, pass the printed path to `vision_analyze`.
-
-4. **Test interactive elements** systematically:
-   - Click buttons and links: `js("document.querySelector('#submit').click()")`, or `click_at_xy(x, y)` with a centre from step 2
-   - Fill forms: `fill_input('input[name=email]', 'test input')`
-   - Test keyboard navigation: `cdp('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)` followed by the matching `keyUp`, then `js('document.activeElement.outerHTML.slice(0, 200)')` to see where focus landed; same pattern with `key='Enter'`, `code='Enter'`, `windowsVirtualKeyCode=13`
-   - Scroll through content: `js('window.scrollBy(0, 800)')`
-   - Go back: `js('history.back()')`, then `wait_for_load()`
-   - Test form validation with invalid inputs
-   - Test empty submissions
-
-5. **After each interaction**, in the same call, check for:
-   - Console errors: `print(js('window.__qa_errors || []'))`
-   - Visual changes: `capture_screenshot()` and compare with the previous one
-   - Expected vs actual behavior (`page_info()`, or `js()` reading the relevant element)
+4. **Compare the result with expectations.** Check the URL, page text and visual state after each action. Scroll to inspect content below the fold. Revisit a known URL to restart a flow. Leave checks that require browser history or keyboard commands marked unavailable.
 
 ### Phase 3: Collect Evidence
 
@@ -106,7 +88,7 @@ For every issue found:
    - Steps to reproduce
    - Expected behavior
    - Actual behavior
-   - Console errors (if any)
+   - Source of any separately collected diagnostic evidence
    - Screenshot path
 
 3. **Classify the issue** using the issue taxonomy (see `references/issue-taxonomy.md`):
@@ -135,7 +117,7 @@ The report must include:
    - Steps to reproduce
    - Expected vs actual behavior
    - Screenshot references (use `MEDIA:<screenshot_path>` for inline images)
-   - Console errors if relevant
+   - Diagnostic coverage and any evidence from an authorized external check
 3. **Summary table** of all issues
 4. **Testing notes** — what was tested, what was not, any blockers
 
@@ -143,26 +125,19 @@ Save the report to `{output_dir}/report.md`.
 
 ## Tools Reference
 
-All browser actions are `browser_exec` calls; these are the helpers and idioms used above.
-
-| Action | `browser_exec` idiom |
+| Action | `browser_exec` example |
 |------|---------|
-| Go to a URL | `new_tab(url)` once (or `new_tab('about:blank')` before registering the hook), then `goto_url(url)`; follow with `wait_for_load()` |
-| Page state | `page_info()` |
-| DOM / accessibility tree | `js(...)` extraction, or `cdp('Accessibility.getFullAXTree')` filtered in Python |
-| Click | `js("document.querySelector(sel).click()")` or `click_at_xy(x, y)` |
-| Type into an input | `fill_input(selector, text)` |
-| Scroll | `js('window.scrollBy(0, 800)')` |
-| Go back | `js('history.back()')` |
-| Press a key | `cdp('Input.dispatchKeyEvent', type='keyDown', key=..., code=..., windowsVirtualKeyCode=...)` + `keyUp` |
-| Screenshot | `capture_screenshot()` (image attached to the result; text-only models use `vision_analyze` on the path) |
-| JS console errors | hook via `cdp('Page.addScriptToEvaluateOnNewDocument', source=HOOK)`, read with `js('window.__qa_errors || []')` |
+| Navigate | `goto_url("https://example.com/page")` followed by `wait_for_load()` |
+| Page state | `print(page_info())` |
+| Read visible text | `print(text("main"))` |
+| Click | `click("#submit")` or `click_at_xy(160, 240)` |
+| Type | `fill_input("#search", "sample")` |
+| Scroll | `scroll(250, 300, 600)` |
+| Screenshot | `capture_screenshot()` |
 
 ## Tips
 
-- **Always read `window.__qa_errors` after navigating and after significant interactions.** Silent JS errors are among the most valuable findings.
-- **Batch each sub-procedure into one `browser_exec` call** (navigate, wait, extract, act, check errors) — fewer round-trips, and the hook stays in place.
-- **Take a `capture_screenshot()`** when you need to reason about element positions or when DOM extraction is ambiguous; `click_at_xy` takes the centres from the element listing.
+- Use one screenshot per batch so each result captures a distinct state.
 - **Test with both valid and invalid inputs** — form validation bugs are common.
 - **Scroll through long pages** — content below the fold may have rendering issues.
 - **Test navigation flows** — click through multi-step processes end-to-end.

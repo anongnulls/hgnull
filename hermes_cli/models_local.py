@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
+from hermes_cli.output_privacy import display_endpoint
 from agent.secret_scope import get_secret_str
 from hermes_cli.urllib_security import url_origin
 
@@ -404,15 +405,15 @@ def _lmstudio_fetch_raw_models(
                 provider="lmstudio",
                 code="auth_rejected",
             ) from exc
-        logger.debug("LM Studio probe at %s failed with HTTP %s", server_root, exc.code)
+        logger.debug("LM Studio probe at %s failed with HTTP %s", display_endpoint(server_root), exc.code)
         return None
     except Exception as exc:
-        logger.debug("LM Studio probe at %s failed: %s", server_root, exc)
+        logger.debug("LM Studio probe at %s failed: %s", display_endpoint(server_root), type(exc).__name__)
         return None
 
     raw_models = payload.get("models") if isinstance(payload, dict) else None
     if not isinstance(raw_models, list):
-        logger.debug("LM Studio probe at %s returned malformed payload (no `models` list)", server_root)
+        logger.debug("LM Studio probe at %s returned malformed payload (no `models` list)", display_endpoint(server_root))
         return None
     return raw_models
 

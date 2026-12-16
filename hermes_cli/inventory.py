@@ -10,6 +10,7 @@ from threading import Lock, Thread, current_thread
 from typing import Any, Optional
 from datetime import UTC
 
+
 _pricing_prewarm_lock = Lock()
 _pricing_prewarm_threads: dict[tuple[str, tuple[tuple[str, str], ...]], Thread] = {}
 
@@ -253,7 +254,7 @@ def _apply_limits(rows: list[dict]) -> None:
         try:
             state = load_pool(slug).limit_state(row.get("models") or [])
         except Exception:  # an unreadable pool must not fail the whole catalog
-            logging.getLogger(__name__).debug("Pool limit read failed for %s", slug, exc_info=True)
+            logging.getLogger(__name__).debug("Pool limit read failed")
             continue
         if state is None:
             continue
@@ -363,7 +364,7 @@ def _pool_usage_accounts(slug: str, wire_windows, account_resets_at,
         pool = load_pool(slug)
         entries = list(pool.entries())
     except Exception:  # an unreadable pool must not fail the whole catalog
-        logging.getLogger(__name__).debug("Pool usage read failed for %s", slug, exc_info=True)
+        logging.getLogger(__name__).debug("Pool usage read failed")
         return None
     if not entries:
         return None

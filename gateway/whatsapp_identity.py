@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 
+from gateway.private_state import read_metadata, state_path
 from hermes_constants import get_hermes_dir, get_hermes_home, get_routing_process_hermes_home
 
 logger = logging.getLogger(__name__)
@@ -109,31 +110,42 @@ def expand_whatsapp_aliases(identifier: str, bridge_home: Path | None = None) ->
         current = queue.pop(0)
         # _SAFE_IDENTIFIER_RE: defense-in-depth against path separators / traversal in the
         # ``lid-mapping-{current}`` filename (the fixed prefix already prevents escape).
-        if not current or current in resolved or not _SAFE_IDENTIFIER_RE.match(current):
+        if not current or current in resolved or not _SAFE_IDENTIFIER_RE.fullmatch(current):
             continue
         resolved.add(current)
-        for suffix in ("", "_reverse"):
-            mapped = _read_mapping(session_dir / f"lid-mapping-{current}{suffix}.json")
+        for reverse in (False, True):
+            mapped = _read_mapping(session_dir, current, reverse=reverse)
             if mapped and mapped not in resolved:
                 queue.append(mapped)
     return resolved
 
 
-def _read_mapping(mapping_path: Path) -> str:
+def _read_mapping(session_dir: Path, identifier: str, *, reverse: bool = False) -> str:
     """The normalized id one ``lid-mapping`` file points at; ``""`` when absent or unreadable."""
-    if not mapping_path.exists():
+    # Validate the identifier before constructing a single, bounded filename. A mapping
+    # value can itself become the next identifier, so treat every hop as untrusted.
+    suffix = "_reverse" if reverse else ""
+    if len(identifier) > 255 - len(f"lid-mapping-{suffix}.json") or not _SAFE_IDENTIFIER_RE.fullmatch(identifier):
         return ""
+    filename = f"lid-mapping-{identifier}{suffix}.json"
     try:
-        # utf-8-sig: our fix for BOM'd lid-mapping files written on Windows.
-        return normalize_whatsapp_identifier(json.loads(mapping_path.read_text(encoding="utf-8-sig")))
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.debug("whatsapp_identity: failed to read %s: %s", mapping_path, exc)
+        # Check and open the same absolute path, even if the configured root is relative.
+        # Keep the leaf unresolved so read_metadata can reject links.
+        root = os.path.abspath(state_path(session_dir))
+        mapping_path = os.path.abspath(os.path.join(root, filename))
+        if mapping_path.startswith(os.path.join(root, "")):
+            return normalize_whatsapp_identifier(json.loads(read_metadata(Path(mapping_path))))
+        return ""
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as exc:
+        logger.debug("WhatsApp identity mapping unreadable (%s)", type(exc).__name__)
         return ""
 
 
 # Baileys' LID mapping store: ``lid-mapping-<phone>.json`` holds that phone's LID and
-# ``lid-mapping-<lid>_reverse.json`` that LID's phone. Namespace -> (file suffix, namespace it maps to).
-_MAPPING_STEP = {"pn": ("", "lid"), "lid": ("_reverse", "pn")}
+# ``lid-mapping-<lid>_reverse.json`` that LID's phone. Namespace -> (reverse lookup, namespace it maps to).
+_MAPPING_STEP = {"pn": (False, "lid"), "lid": (True, "pn")}
 _PHONE_DOMAINS = frozenset({"", "s.whatsapp.net", "c.us"})
 
 
@@ -152,11 +164,11 @@ def whatsapp_principals(identifier: str, bridge_home: Path | None = None) -> fro
     queue = [(namespace, normalized)]
     while queue:
         node = queue.pop()
-        if node in resolved or not _SAFE_IDENTIFIER_RE.match(node[1]):
+        if node in resolved or not _SAFE_IDENTIFIER_RE.fullmatch(node[1]):
             continue
         resolved.add(node)
-        suffix, mapped_namespace = _MAPPING_STEP[node[0]]
-        if mapped := _read_mapping(session_dir / f"lid-mapping-{node[1]}{suffix}.json"):
+        reverse, mapped_namespace = _MAPPING_STEP[node[0]]
+        if mapped := _read_mapping(session_dir, node[1], reverse=reverse):
             queue.append((mapped_namespace, mapped))
     return frozenset(resolved)
 

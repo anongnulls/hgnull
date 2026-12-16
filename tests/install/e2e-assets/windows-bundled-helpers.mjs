@@ -102,19 +102,29 @@ async function main() {
     const shared = await loadMsixShared(msixShared)
     const feed = path.resolve(flags.feed)
     fs.mkdirSync(feed, { recursive: true })
-    const server = http.createServer((req, res) => {
+    // The update fixture publishes exactly these three files, never a directory tree.
+    const files = new Map([
+      ['/old.msixbundle', 'old.msixbundle'],
+      ['/new.msixbundle', 'new.msixbundle'],
+      ['/update.appinstaller', 'update.appinstaller'],
+    ])
+    const server = http.createServer(async (req, res) => {
       let urlPath
       try { urlPath = decodeURIComponent((req.url || '/').split('?')[0]) }
       catch { res.writeHead(400).end('bad path'); return }
-      const rel = urlPath.replace(/^\/+/, '')
-      const target = path.resolve(feed, rel)
-      if (!target.startsWith(feed + path.sep) && target !== feed) {
-        res.writeHead(403).end('forbidden')
+      const filename = files.get(urlPath)
+      if (!filename) {
+        res.writeHead(404).end('not found')
         return
       }
-      fs.stat(target, (err, stat) => {
-        if (err || !stat.isFile()) {
-          console.log(`[feed] 404 ${urlPath}`)
+      const target = path.join(feed, filename)
+      let file
+      try {
+        const before = await fs.promises.lstat(target)
+        if (!before.isFile()) return res.writeHead(404).end('not found')
+        file = await fs.promises.open(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
+        const stat = await file.stat()
+        if (!stat.isFile() || before.ino !== stat.ino || before.dev !== stat.dev) {
           res.writeHead(404).end('not found')
           return
         }
@@ -131,12 +141,18 @@ async function main() {
         res.writeHead(status, { ...headers, 'Content-Length': end - start + 1,
           ...(range ? { 'Content-Range': `bytes ${start}-${end}/${stat.size}` } : {}) })
         if (req.method === 'HEAD' || stat.size === 0) { res.end(); return }
-        const stream = fs.createReadStream(target, { start, end })
+        const stream = file.createReadStream({ start, end })
+        file = undefined // stream owns the handle until close
         stream.on('error', () => res.destroy())
         res.on('close', () => stream.destroy())
         stream.pipe(res)
         console.log(`[feed] ${status} ${urlPath} (${mime}${range ? ` bytes ${start}-${end}` : ''})`)
-      })
+      } catch {
+        if (!res.headersSent) res.writeHead(404).end('not found')
+        else res.destroy()
+      } finally {
+        if (file) await file.close()
+      }
     })
     server.listen(0, '127.0.0.1', () => {
       const url = `http://127.0.0.1:${server.address().port}`

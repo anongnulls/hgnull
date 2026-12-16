@@ -25,10 +25,12 @@ from hermes_cli.web_server_profiles import (
     _approval_mode_of, _broadcast_gateway_session_info, _is_other_profile, _parse_model_entries,
 )
 from fastapi import HTTPException, Request
-from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
+from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _deep_merge
 from hermes_cli.config_providers import (
     _CAMEL_ALIASES, ENDPOINT_ADDRESS_FIELDS, _canonical_api_mode, _custom_provider_entry_to_provider_config,
 )
+from hermes_cli.web_outbound import UnsavedLocalEndpoint, dashboard_transport, dashboard_url
+from utils.url_safety import SSRFConnectionBlocked
 from hermes_cli.web_models import ConfigUpdate, EnvVarUpdate, EnvVarDelete, EnvVarReveal, CustomEndpointUpdate
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -735,7 +737,9 @@ def _apply_endpoint_key(entry: dict[str, Any], body: CustomEndpointUpdate, endpo
     if submitted_key:
         # ``${KEY_ENV}`` is the GET display for key_env entries; the helper covers the
         # sentinel and legacy masks. Either one is display-only, current or stale.
-        if _ENV_REF_RE.fullmatch(submitted_key) or is_redacted_credential_preview(submitted_key):
+        env_ref = (submitted_key.startswith("${") and submitted_key.endswith("}")
+                   and len(submitted_key) > 3 and "}" not in submitted_key[2:-1])
+        if env_ref or is_redacted_credential_preview(submitted_key):
             raise HTTPException(status_code=400, detail=REDACTED_CREDENTIAL_WRITE_DETAIL)
         _store_endpoint_key(entry, env_var, submitted_key, base_url, stored_key)
     elif submitted_key is not None:
@@ -1073,8 +1077,13 @@ def delete_custom_endpoint(endpoint_id: str, profile: Optional[str] = None):
 
 
 @router.post("/api/providers/custom-endpoints/validate")
-async def validate_custom_endpoint(body: CustomEndpointUpdate):
-    """Probe a custom endpoint by calling its OpenAI-compatible /models URL."""
+async def validate_custom_endpoint(body: CustomEndpointUpdate, profile: Optional[str] = None):
+    """Use the same profile as save for both model discovery and the transport check."""
+    with _config_profile_scope(profile):
+        return await _validate_custom_endpoint(body)
+
+
+async def _validate_custom_endpoint(body: CustomEndpointUpdate):
     base_url = (body.base_url or "").strip().rstrip("/")
     if not base_url:
         return {"ok": False, "reachable": True, "message": "Enter an endpoint URL first.", "models": []}
@@ -1083,7 +1092,10 @@ async def validate_custom_endpoint(body: CustomEndpointUpdate):
     if body.api_key and body.api_key.strip():
         headers["Authorization"] = f"Bearer {body.api_key.strip()}"
 
-    resolved, resp = await _probe_openai_compatible_models(base_url, headers)
+    try:
+        resolved, resp = await _probe_openai_compatible_models(base_url, headers)
+    except UnsavedLocalEndpoint:
+        return _local_probe_warning()
     if resp is None:
         return {"ok": False, "reachable": False, "message": f"Could not reach {base_url}/models.", "models": []}
     if resp.status_code in (401, 403):
@@ -1109,8 +1121,13 @@ async def validate_custom_endpoint(body: CustomEndpointUpdate):
     mode = _canonical_api_mode(body.api_mode or "").lower() or _auto_api_mode(resolved)
     probe_model = (body.model or "").strip() or (ids[0] if ids else "")
     try:
+        # Recheck the base that actually served the model list before sending the key.
         async with _endpoint_probe_client(resolved, 8.0) as client:
             missing = await _probe_transport_route(client, resolved, mode, probe_model, headers)
+    except UnsavedLocalEndpoint:
+        return _local_probe_warning()
+    except SSRFConnectionBlocked:
+        return {"ok": False, "reachable": False, "message": "Transport destination is not permitted.", "models": []}
     except Exception:
         missing = ""  # inconclusive (see _probe_transport_route): never block on a transport error
 
@@ -1150,13 +1167,23 @@ async def _probe_openai_compatible_models(base_url: str, headers: Optional[dict]
     model list is what the caller must PERSIST: the runtime appends ``/chat/completions`` to the saved
     URL verbatim, so a bare host root that only "detected" via ``/v1/models`` would 404 every chat
     (#65488). ``response`` is None when no candidate could be reached at all."""
-    base = base_url.rstrip("/")
-    alternate = base[:-3].rstrip("/") if base.lower().endswith("/v1") else base + "/v1"
+    url = dashboard_url(base_url)
+    if url.query or "?" in base_url or "#" in base_url:
+        raise HTTPException(400, "Model endpoint must be a base URL")
+    base = str(url).rstrip("/")
+    has_v1 = url.raw_path.rstrip(b"/").lower().endswith(b"/v1")
+    alternate = base[:-3].rstrip("/") if has_v1 else base + "/v1"
     resolved, resp = base, None
-    async with _endpoint_probe_client(base, 8.0) as client:
-        for candidate in (base, alternate):
+    for candidate in (base, alternate):
+        # A pooled connection to the same origin would bypass the alternate path's
+        # private access check. Give each base its own guarded connection.
+        async with _endpoint_probe_client(candidate, 8.0) as client:
             try:
                 candidate_resp = await client.get(candidate + "/models", headers=headers)
+            except UnsavedLocalEndpoint:
+                if resp is not None and resp.status_code in (401, 403):
+                    break  # An unapproved alternate must not hide an explicit key rejection.
+                raise
             except Exception:
                 continue
             # Keep the most telling failure: a 401/403 from the /v1 alternate says "server is
@@ -1199,6 +1226,8 @@ async def _probe_transport_route(client, base_url: str, mode: str, model: str, h
         payload = {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}
     try:
         resp = await client.post(base_url + route, json=payload, headers=headers)
+    except SSRFConnectionBlocked:
+        raise
     except Exception:
         return ""
     if resp.status_code not in (404, 405, 501):
@@ -1207,18 +1236,24 @@ async def _probe_transport_route(client, base_url: str, mode: str, model: str, h
             f"does not serve the {_TRANSPORT_LABELS[mode]} API. Pick the API mode it does serve.")
 
 
+def _local_probe_warning() -> dict:
+    return {"ok": False, "reachable": False, "models": [],
+            "message": "Enter a model name and save this local endpoint in the current profile. "
+                       "For a trusted private hostname, also add the exact base URL to "
+                       "dashboard.private_model_endpoints in that profile's config.yaml. "
+                       "A fallback with /v1 added or removed needs separate approval."}
+
+
 def _endpoint_probe_client(url: str, timeout: float):
-    """httpx client for a user-entered endpoint probe. Local endpoints (loopback, LAN, Tailscale)
-    ignore ``HTTP(S)_PROXY``: httpx honours the env/system proxy but not its bypass list, so a
-    system proxy (Clash on Windows, corporate) answered the ``127.0.0.1`` probe with its own error
-    page and the GUI reported "advertised no models" while the CLI saw the model (#63472)."""
+    """Use direct connections so a proxy cannot re-resolve the validated host or intercept local traffic."""
     import httpx
     from agent.model_metadata import is_local_endpoint
-    return httpx.AsyncClient(timeout=httpx.Timeout(timeout), trust_env=not is_local_endpoint(url))
+    return httpx.AsyncClient(timeout=httpx.Timeout(timeout), trust_env=not is_local_endpoint(url),
+                             transport=dashboard_transport(url), follow_redirects=False)
 
 
 @router.post("/api/providers/validate")
-async def validate_provider_credential(body: EnvVarUpdate, request: Request):
+async def validate_provider_credential(body: EnvVarUpdate, request: Request, profile: Optional[str] = None):
     """Live-probe a provider credential before it's saved.
 
     Returns {ok, reachable, message}. ok=True means the provider accepted the
@@ -1242,7 +1277,11 @@ async def validate_provider_credential(body: EnvVarUpdate, request: Request):
     if key == "OPENAI_BASE_URL":
         api_key = (body.api_key or "").strip()
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
-        resolved, resp = await _probe_openai_compatible_models(value, headers)
+        try:
+            with _config_profile_scope(body.profile or profile):
+                resolved, resp = await _probe_openai_compatible_models(value, headers)
+        except UnsavedLocalEndpoint:
+            return _local_probe_warning()
         url = resolved + "/models"
         if resp is None:
             return {"ok": False, "reachable": False, "message": f"Could not reach {url}."}

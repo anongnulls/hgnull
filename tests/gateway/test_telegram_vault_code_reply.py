@@ -3,6 +3,8 @@
 Telegram has no private form a bot can open. The author's reply is taken off the inbound path before
 batching or the agent see it, deleted, and handed to the waiting browser tool; it never becomes a turn.
 """
+from tests.fixture_security import mentions_host
+
 import asyncio
 import json
 import logging
@@ -90,7 +92,7 @@ def test_author_replies_with_the_code_it_is_deleted_and_never_a_turn_or_a_log_li
     worker.start()
     wait_until(lambda: adapter._bot.send_message.await_count, what="vault code card")
     card = adapter._bot.send_message.call_args.kwargs
-    assert "login.example.com" in card["text"]
+    assert mentions_host(card["text"], "login.example.com")
     assert card["reply_markup"] is not None  # ForceReply aimed at the author
 
     # The bot's own debug log of the polled update would carry the code: filtered while a reply is pending.

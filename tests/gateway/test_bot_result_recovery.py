@@ -202,7 +202,7 @@ def _deny_mailbox_lock(monkeypatch, home):
 
 def test_gateway_startup_skips_bot_recovery_when_the_mailbox_dir_is_unusable(tmp_path, monkeypatch, caplog):
     """#139485/#138872: an unusable mailbox dir pauses Bot Chat recovery instead of aborting
-    ``start_gateway``; the log names the dir, its owner and the remedy."""
+    ``start_gateway``; the log explains the remedy without disclosing the profile."""
     import asyncio
     import logging
     from gateway import run_api, run_runtime_listener
@@ -222,8 +222,12 @@ def test_gateway_startup_skips_bot_recovery_when_the_mailbox_dir_is_unusable(tmp
         assert runner.session_runtime_descriptor['api_origin'] == 'http://127.0.0.1:1'
         warnings = [r.getMessage() for r in caplog.records
                     if r.levelno == logging.WARNING and 'not usable by this process' in r.getMessage()]
-        assert len(warnings) == 1 and str(root) in warnings[0] and '(owner ' in warnings[0]
-        assert 'To repair' in warnings[0]
+        assert len(warnings) == 1
+        assert 'hgnull config path' in warnings[0] and 'Replace <profile>' in warnings[0]
+        assert '<profile>/runtime/bot_live_delivery' in warnings[0]
+        recovery = [r.getMessage() for r in caplog.records if 'Bot Chat recovery skipped' in r.getMessage()]
+        assert recovery
+        assert all(str(root.parent.parent) not in line for line in warnings + recovery)
     finally:
         db.close()
 

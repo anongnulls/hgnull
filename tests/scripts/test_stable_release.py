@@ -351,6 +351,7 @@ def https_origin(tmp_path, monkeypatch):
     server.store = {'manifest': (b'{"schema":1}', '"e"')}
     server.requests = requests
     server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.minimum_version = ssl.TLSVersion.TLSv1_2
     server_context.load_cert_chain(cert_file, key_file)
     server.socket = server_context.wrap_socket(server.socket, server_side=True)
     client_context = ssl.create_default_context(cafile=str(cert_file))

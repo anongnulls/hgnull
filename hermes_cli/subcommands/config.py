@@ -22,7 +22,7 @@ def build_config_parser(subparsers, *, cmd_config: Callable) -> None:
     add_json_flag(config_get, "Print value as JSON")
     config_get.add_argument(
         "--raw", action="store_true",
-        help="Print credential values unmasked (default masks api_key/token/secret-shaped values)")
+        help="Skip display formatting. Credentials remain masked. Only public choices are shown for environment settings.")
 
     config_set = config_subparsers.add_parser("set", help="Set a configuration value")
     config_set.add_argument(

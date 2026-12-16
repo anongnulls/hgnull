@@ -12,6 +12,7 @@ from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from agent.fingerprints import cache_digest
 from agent.interrupt_compat import _accepts_keyword
 from gateway.config import Platform
 from gateway.session import SessionSource, build_session_context_prompt
@@ -117,14 +118,14 @@ class GatewayAgentCacheMixin:
         broke #27371's per-user-peer contract in multi-user gateways. Per-user agent rebuilds in shared
         threads trade prompt-cache warmth for correct memory attribution.
         """
-        import hashlib, json as _j
+        import json as _j
         # Fingerprint the FULL credential, not a short prefix: OAuth/JWT-style tokens often share a
         # common prefix (e.g. "eyJhbGci"), so a prefix would give false cache hits across auth switches.
         _api_key = str(runtime.get("api_key", "") or "")
         blob = _j.dumps(
             [
                 model,
-                hashlib.sha256(_api_key.encode()).hexdigest() if _api_key else "",
+                cache_digest("gateway-token", _api_key).hex() if _api_key else "",
                 runtime.get("base_url", ""), runtime.get("provider", ""),
                 runtime.get("requested_provider", ""), runtime.get("api_mode", ""),
                 sorted((runtime.get("capabilities") or {}).items()),
@@ -139,7 +140,7 @@ class GatewayAgentCacheMixin:
             ],
             sort_keys=True, default=str,
         )
-        return hashlib.sha256(blob.encode()).hexdigest()[:16]
+        return cache_digest("gateway-agent", blob).hex()[:32]
 
     def _session_model_override(self, session_key: str) -> Optional[dict]:
         """Current in-memory /model override for ``session_key`` (None when absent)."""

@@ -1,5 +1,7 @@
 """Tests for _send_mattermost, _send_matrix."""
 
+from tests.fixture_security import https_host
+
 import asyncio
 import os
 from types import SimpleNamespace
@@ -89,7 +91,8 @@ class TestSendMattermost:
         assert call_kwargs[1]["json"] == {"channel_id": "channel1", "message": "hello"}
 
 
-    def test_env_var_fallback(self):
+    def test_env_var_fallback(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         resp = _make_aiohttp_resp(200, json_data={"id": "p99"})
         session_ctx, session = _make_aiohttp_session(resp)
 
@@ -99,7 +102,7 @@ class TestSendMattermost:
 
         assert result["success"] is True
         call_kwargs = session.post.call_args
-        assert "https://mm.env.com" in call_kwargs[0][0]
+        assert https_host(call_kwargs[0][0], "mm.env.com")
         assert call_kwargs[1]["headers"]["Authorization"] == "Bearer env-tok"
 
 

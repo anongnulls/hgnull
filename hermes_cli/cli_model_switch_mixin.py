@@ -506,7 +506,7 @@ class CLIModelSwitchMixin:
         try:
             native_id = profile.normalize_model_id(current_model, api_key=self.api_key or "") if profile else None
         except Exception:  # a plugin hook failing must not block startup: generic repair continues
-            logger.debug("normalize_model_id(%s) failed", resolved_provider, exc_info=True)
+            logger.debug("Model switch: failed to normalize the model ID")
             native_id = None
         if native_id is not None:  # a profile-owned id space also re-derives the wire for the new id
             from hermes_cli.model_switch import model_derived_api_mode

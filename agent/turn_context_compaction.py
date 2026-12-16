@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+
 from agent.context_engine import automatic_compaction_status_message
 from agent.conversation_compression import (
     IDLE_COMPACTION_STATUS_TEMPLATE, PREFLIGHT_COMPRESSION_STATUS_TEMPLATE,
@@ -411,11 +412,7 @@ def _run_preflight_passes(
     # Compression is actually running — reset the dedup so a future blocked turn can
     # warn again.
     _clear_overflow_warn(agent)
-    logger.info(
-        "Preflight compression: ~%s tokens >= %s threshold (model %s, ctx %s)",
-        f"{_preflight_tokens:,}", f"{_compressor.threshold_tokens:,}", agent.model,
-        f"{_compressor.context_length:,}",
-    )
+    logger.info("Preflight compression started because the request reached the context threshold")
     _preflight_status = automatic_compaction_status_message(
         _compressor,
         phase="preflight",
@@ -446,9 +443,7 @@ def _run_preflight_passes(
                 # insufficient-progress blocker (the loop's error handlers must keep their provider-proven
                 # retry budget) and stop preflight passes for this turn; the lock winner is shrinking the
                 # same session concurrently. See #69870.
-                "Preflight compression deferred: compression lock "
-                "held by another path (session %s)",
-                agent.session_id or "none",
+                "Preflight compression deferred because another path holds the compression lock"
             )
             break
         # Re-estimate so size-only compression (same rows, fewer tokens) counts as

@@ -6,6 +6,8 @@ form argv takes, the spawn log line is masked.
 """
 from __future__ import annotations
 
+from tests.fixture_security import write_fixture
+
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -149,7 +151,7 @@ def test_spawn_uses_argv_when_key_file_bytes_differ_from_the_key(tmp_path, monke
 def test_spawn_uses_key_file_with_a_single_trailing_newline(tmp_path, monkeypatch):
     sup, commands = _make_supervisor(tmp_path, monkeypatch, "--api-key-file FNAME")
     try:
-        supervisor.api_key_path().write_text(sup.api_key + "\n", encoding="utf-8", newline="")
+        write_fixture(supervisor.api_key_path(), sup.api_key + "\n")
         sup._spawn()
         assert "--api-key-file" in commands[0]
     finally:

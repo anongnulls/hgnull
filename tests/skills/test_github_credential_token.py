@@ -1,84 +1,129 @@
-"""Regression tests for scanner-safe GitHub credential extraction (#22722)."""
+"""GitHub access detection uses only the existing CLI or process environment."""
 
 from pathlib import Path
+import shutil
 import subprocess
-import sys
 
 import pytest
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-HELPER = REPO_ROOT / "skills/software-development/github/scripts/git-credential-token.py"
+SKILL = Path(__file__).resolve().parents[2] / "skills/software-development/github"
+HELPER = SKILL / "scripts/gh-env.sh"
+BASH = shutil.which("bash")
+pytestmark = pytest.mark.skipif(BASH is None, reason="Bash required for the GitHub helper")
 
 
-def _extract(path: Path) -> subprocess.CompletedProcess[str]:
+def _detect(tmp_path: Path, **settings):
+    # Replace every external service with a shell fixture. No inherited auth.
+    script = r"""
+set -eu
+gh() {
+    case "$1" in
+        auth) echo private-status; [[ $METHOD == gh ]] ;;
+        api) echo example-user ;;
+        *) exit 2 ;;
+    esac
+}
+git() { echo "$REMOTE"; }
+curl() {
+    if [[ $* == *fixture-value* || $* != *'--variable %GITHUB_TOKEN'* ||
+          $* != *'--expand-header Authorization: Bearer {{GITHUB_TOKEN}}'* ]]; then
+        exit 2
+    fi
+    case "$METHOD:${!#}" in
+        curl:https://api.github.com/user) echo '{"login":"api-user"}' ;;
+        installation:https://api.github.com/installation/repositories\?per_page=1)
+            echo '{"total_count":1,"repositories":[{"full_name":"org/project"}]}' ;;
+        partial:*) echo '{"login":"api-user","repositories":[{"full_name":"org/project"}]}'; return 1 ;;
+        malformed:*) echo '{"message":"Requires authentication"}' ;;
+        *) return 1 ;;
+    esac
+}
+source "$1"
+echo "selected=$GH_AUTH_METHOD"
+"""
     return subprocess.run(
-        [sys.executable, str(HELPER), str(path)],
+        [BASH, "--noprofile", "--norc", "-c", script, "test", str(HELPER)],
+        env={
+            "HOME": str(tmp_path),
+            "HGNULL_HOME": str(tmp_path),
+            "METHOD": "none",
+            "REMOTE": "git@github.com:org/project.git",
+            **settings,
+        },
+        cwd=tmp_path,
         capture_output=True,
         text=True,
-        check=False,
+        timeout=10,
     )
 
 
-def _credential_file(tmp_path: Path, value: str) -> Path:
-    credentials = tmp_path / "credentials"
-    credentials.write_text(value, encoding="utf-8", newline="")
-    return credentials
-
-
-@pytest.mark.parametrize(
-    ("credential", "token"),
-    [
-        ("https://octocat:password-form-token@github.com\n", "password-form-token"),
-        ("https://oauth-token:x-oauth-basic@github.com\n", "oauth-token"),
-        ("https://ghp_token_only@github.com\n", "ghp_token_only"),
-        ("https://github_pat_token_only@github.com\n", "github_pat_token_only"),
-    ],
-)
-def test_extracts_supported_git_credential_url_forms(tmp_path, credential, token):
-    result = _extract(_credential_file(tmp_path, credential))
-
-    assert result.returncode == 0
-    assert result.stdout == f"{token}\n"
+def test_authentication_ignores_plaintext_sources(tmp_path):
+    (tmp_path / ".env").write_text("GITHUB_TOKEN=fixture-value\n")
+    (tmp_path / ".git-credentials").write_text("https://example:fixture-value@github.com\n")
+    result = _detect(tmp_path, METHOD="curl")
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
     assert result.stderr == ""
 
 
-def test_extracts_password_from_exact_github_https_credential(tmp_path):
-    credentials = _credential_file(
-        tmp_path,
-        "https://ignored:wrong@example.com\n"
-        "https://octocat:secret%2Ftoken@github.com\n",
+def test_prefer_authenticated_cli(tmp_path):
+    result = _detect(tmp_path, METHOD="gh", GITHUB_TOKEN="fixture-value")
+    assert result.returncode == 0
+    assert result.stdout == "GitHub Auth: gh\nUser: example-user\nRepo: org/project\nselected=gh\n"
+    assert result.stderr == ""
+
+
+def test_environment_fallback_omits_authentication_data(tmp_path):
+    result = _detect(
+        tmp_path, METHOD="curl", GITHUB_TOKEN="fixture-value",
+        REMOTE="https://example:fixture-value@github.com/org/project.git",
     )
-
-    result = _extract(credentials)
-
     assert result.returncode == 0
-    assert result.stdout == "secret/token\n"
+    assert result.stdout == "GitHub Auth: curl\nUser: api-user\nselected=curl\n"
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    "credential",
-    [
-        "https://octocat:stolen@github.com.attacker.example\n",
-        "https://octocat@github.com\n",
-        "https://%6fctocat@github.com\n",
-        "https://octocat:token@github.com%2eattacker.example\n",
-        "https://octocat:token%0D%0AX-Injected%3Ayes@github.com\n",
-        "https://ghp_token%0Ainjected@github.com\n",
-        "https://octocat:token%00suffix@github.com\n",
-        "https://octocat:token%09suffix@github.com\n",
-        "https://octocat:token%C2%85suffix@github.com\n",
-        "https://ghp_token%1Fsuffix@github.com\n",
-        "https://ghp_token%C2%9Fsuffix@github.com\n",
-        "https://octocat:bad%ZZtoken@github.com\n",
-        "https://octocat:token@github.com:bogus\n",
-        "http://octocat:token@github.com\n",
-    ],
-)
-def test_rejects_ambiguous_lookalike_or_malformed_credentials(tmp_path, credential):
-    result = _extract(_credential_file(tmp_path, credential))
+@pytest.mark.parametrize("value", ["", "invalid\nheader", "bad\rvalue", "bad value"])
+def test_missing_or_malformed_environment_fails_closed(tmp_path, value):
+    result = _detect(tmp_path, METHOD="curl", GITHUB_TOKEN=value)
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
+    assert result.stderr == ""
 
-    assert result.returncode == 1
-    assert result.stdout == ""
+
+def test_rejected_authentication_fails_closed(tmp_path):
+    result = _detect(tmp_path, GITHUB_TOKEN="fixture-value")
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
+    assert result.stderr == ""
+
+
+def test_installation_access_without_a_user_login(tmp_path):
+    result = _detect(tmp_path, METHOD="installation", GITHUB_TOKEN="fixture-value")
+    assert result.returncode == 0
+    assert result.stdout == "GitHub Auth: curl\nRepo: org/project\nselected=curl\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("method", ["curl", "installation"])
+def test_cli_only_workflow_rejects_rest_only_access(tmp_path, method):
+    result = _detect(tmp_path, METHOD=method, GITHUB_TOKEN="fixture-value", GH_REQUIRE_CLI="1")
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
+    assert result.stderr == ""
+
+
+def test_cli_only_workflow_accepts_authenticated_cli(tmp_path):
+    result = _detect(tmp_path, METHOD="gh", GH_REQUIRE_CLI="1")
+    assert result.returncode == 0
+    assert "selected=gh" in result.stdout
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("method", ["malformed", "partial"])
+def test_failed_responses_are_rejected(tmp_path, method):
+    result = _detect(tmp_path, METHOD=method, GITHUB_TOKEN="fixture-value")
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
     assert result.stderr == ""

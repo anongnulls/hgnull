@@ -1791,6 +1791,6 @@ def _resolve_inference_profile_model_id(profile_arn: str, region: str = "") -> s
         models = client.get_inference_profile(inferenceProfileIdentifier=profile_arn).get("models") or []
         resolved = next((m["modelArn"] for m in models if m.get("modelArn")), profile_arn)
     except Exception as exc:  # no boto3 / credentials / GetInferenceProfile not granted
-        logger.debug("Inference profile resolution skipped for %s: %s", profile_arn, exc)
+        logger.debug("Inference profile resolution skipped (%s)", type(exc).__name__)
     _inference_profile_model_cache[profile_arn] = resolved
     return resolved

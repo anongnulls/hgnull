@@ -15,6 +15,7 @@ import logging
 import threading
 from typing import Any, Callable, Optional
 
+
 logger = logging.getLogger(__name__)
 
 _DECLARED_CREDENTIAL_KEYS = ("api_key", "key_env", "api_key_env", "key_cmd")
@@ -83,9 +84,8 @@ def _warn_withheld_builtin_key(pool_key: str, entry: dict[str, Any], rows: list[
     """Log once per profile home per entry when a key-less entry goes keyless because the
     same-named built-in's keys are bound to another host: before #130410 the entry sent them, so the
     change must not surface only as the endpoint's 401. Keyed by home so one process serving several
-    profiles warns each of them. Names the variables and the remedy, never a secret."""
+    profiles warns each of them. Suggest a remedy without naming entries, variables, or hosts."""
     from hermes_constants import hermes_home_key
-    from utils import base_url_hostname, same_base_url_origin
     builtin = builtin_pool_address(pool_key)
     if builtin is None or entry_declares_credential(entry) or not rows or not target:
         return
@@ -95,17 +95,11 @@ def _warn_withheld_builtin_key(pool_key: str, entry: dict[str, Any], rows: list[
         if seen in _WARNED_WITHHELD:
             return
         _WARNED_WITHHELD.add(seen)
-    env_vars = sorted({src[4:] for src in (str(getattr(r, "source", "") or "") for r in rows) if src.startswith("env:")})
-    remedy = (f"set `key_env: {env_vars[0]}` on providers.{name}" if env_vars else
-              f"add the endpoint's key with `hgnull auth add {pool_key}` while providers.{name} is configured")
-    where = (f"the built-in {pool_key} provider's own host, but its stored credentials were recorded for another host"
-             if builtin and same_base_url_origin(builtin, target)
-             else f"a host other than the built-in {pool_key} provider's own")
     logger.warning(
-        "providers.%s points at %s (%s) and declares no key: the built-in's credentials%s are only sent to "
-        "the host they were recorded for, so this endpoint gets no key. To send one here, %s.",
-        name, base_url_hostname(target) or target, where,
-        f" ({', '.join(env_vars)})" if env_vars else "", remedy)
+        "A custom provider declares no key. Built-in credentials are only sent to their recorded host, so "
+        "this endpoint gets no key. Configure key_env on the provider or add an endpoint key with hgnull "
+        "auth add <provider>.",
+    )
 
 
 def _own_seeded_sources(entry: dict[str, Any]) -> set[str]:

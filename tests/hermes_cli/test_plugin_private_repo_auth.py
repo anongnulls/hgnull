@@ -7,6 +7,8 @@ injecting ``Authorization: basic`` against a public GitHub URL breaks the anonym
 that ``GIT_TERMINAL_PROMPT=0`` blocks with "could not read Username ... terminal prompts disabled").
 """
 
+from tests.fixture_security import https_host
+
 import base64
 import shlex
 import subprocess
@@ -106,7 +108,7 @@ def test_public_clone_attempts_anonymously_when_credential_resolves(tmp_path, mo
     # Simulate exactly the failing user state from #114526: ``gh auth login`` has populated the
     # credential resolver, so for any https://github.com URL it returns a non-None basic auth pair.
     monkeypatch.setattr(git_credentials, "resolve_git_basic_auth",
-                        lambda url: ("x-access-token", "ghp_fake") if "github.com" in url else None)
+                        lambda url: ("x-access-token", "ghp_fake") if https_host(url, "github.com") else None)
 
     dest = tmp_path / "clone"
     plugins_cmd._clone_plugin_repo(dest, target_url, None)

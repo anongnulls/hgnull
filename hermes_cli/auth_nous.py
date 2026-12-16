@@ -7,7 +7,6 @@ so ``hermes_cli.auth.<name>`` patches still intercept (and no import cycle).
 from __future__ import annotations
 
 import logging
-import hashlib
 import json
 import os
 import threading
@@ -54,7 +53,9 @@ def _unusable_invoke_jwt_error(reason: str, *, no_refresh_token: bool = False) -
 def _token_fingerprint(token: Any) -> Optional[str]:
     """Return a short hash fingerprint for telemetry without leaking token bytes."""
     cleaned = token.strip() if isinstance(token, str) else ""
-    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:12] if cleaned else None
+    from agent.fingerprints import cache_digest
+
+    return cache_digest("oauth-trace", cleaned).hex()[:12] if cleaned else None
 
 
 def _oauth_trace(event: str, *, sequence_id: Optional[str] = None, **fields: Any) -> None:
@@ -1619,11 +1620,10 @@ def _nous_device_code_login(
     if _is_remote_session():
         open_browser = False
     print(f"Starting login via {pconfig.name}...")
-    print(f"Portal: {portal_base_url}")
     if insecure:
         print("TLS verification: disabled (--insecure)")
     elif ca_bundle:
-        print(f"TLS verification: custom CA bundle ({ca_bundle})")
+        print("TLS verification: custom CA bundle")
     with _nous_http_client(timeout_seconds, verify) as client:
         device_data = _request_device_code(
             client=client, portal_base_url=portal_base_url, client_id=client_id, scope=scope)
@@ -1631,13 +1631,16 @@ def _nous_device_code_login(
         user_code = str(device_data["user_code"])
         expires_in = int(device_data["expires_in"])
         interval = int(device_data["interval"])
-        _print_device_code_instructions(
+        delivered = _print_device_code_instructions(
             verification_url, user_code, open_browser=open_browser, failure_dash="—")
         # Out-of-band consumer (e.g. the TUI gateway, whose stdout is a JSON-RPC pipe): fired AFTER
         # the print/browser block and BEFORE polling so it can render the link while we wait.
         if on_verification is not None:
             with suppress(Exception):
                 on_verification(verification_url, user_code)
+                delivered = True
+        if not delivered:
+            raise _nous_err("Retry sign-in from your client or an interactive terminal.", "device_prompt_unavailable")
         effective_interval = max(1, min(interval, DEVICE_AUTH_POLL_INTERVAL_CAP_SECONDS))
         print(f"Waiting for approval (polling every {effective_interval}s)...")
         token_data = _poll_for_token(
@@ -1650,7 +1653,7 @@ def _nous_device_code_login(
         _validate_nous_inference_url_from_network(_optional_base_url(token_data.get("inference_base_url")))
         or requested_inference_url)
     if resolved_inference_url != requested_inference_url:
-        print(f"Using portal-provided inference URL: {resolved_inference_url}")
+        print("Using the inference endpoint supplied by the portal.")
     auth_state = {
         "portal_base_url": portal_base_url, "inference_base_url": resolved_inference_url,
         "client_id": client_id, "scope": token_data.get("scope") or scope,
@@ -1670,10 +1673,9 @@ def _nous_device_code_login(
             auth_state, timeout_seconds=timeout_seconds, force_refresh=False)
     except AuthError as exc:
         if exc.code == "subscription_required":
-            portal_url = auth_state.get("portal_base_url", DEFAULT_NOUS_PORTAL_URL).rstrip("/")
             print()
             print(format_auth_error(exc))
-            print(f"  Subscribe here: {portal_url}/billing")
+            print("  Open Billing in the portal to subscribe.")
             print()
             print("After subscribing, run `hgnull model` again to finish setup.")
             raise SystemExit(1)
@@ -1758,7 +1760,6 @@ def _pick_nous_model_after_login(
     _portal = auth_state.get("portal_base_url", "")
     print()
     unavailable_models: list = []
-    unavailable_message = ""
     _policy_narrowed = False
     if model_ids:
         pricing = get_pricing_for_provider("nous")
@@ -1766,9 +1767,6 @@ def _pick_nous_model_after_login(
         free_tier = check_nous_free_tier(force_fresh=True)
         # Narrow before the tier split, so a rescued id still has to pass the free/paid predicate.
         _policy_allowed = nous_policy_allowed_ids()
-        if free_tier:
-            with suppress(Exception):
-                unavailable_message = _portal_entitlement_message("paid Nous models")
         # The Portal's free/paidRecommendedModels endpoint is the source of truth for what's
         # available *right now*: newly-launched models show without a CLI release.
         union = (
@@ -1798,14 +1796,13 @@ def _pick_nous_model_after_login(
             f"Showing {len(model_ids)} curated models — "
             "use \"Enter custom model name\" for others.")
         return _prompt_model_selection(
-            model_ids, pricing=pricing, unavailable_models=unavailable_models, portal_url=_portal,
-            unavailable_message=unavailable_message, confirm_provider="nous",
+            model_ids, pricing=pricing, unavailable_models=unavailable_models,
+            confirm_provider="nous",
             confirm_base_url=inference_base_url, confirm_api_key=runtime_key,
             usage=_usage)
     if unavailable_models:
-        _url = (_portal or DEFAULT_NOUS_PORTAL_URL).rstrip("/")
         print("No free models currently available.")
-        print(unavailable_message or f"Upgrade at {_url} to access paid models.")
+        print("Check your subscription in the portal to access paid models.")
     else:
         print("No curated models available for Custom Portal.")
     return None

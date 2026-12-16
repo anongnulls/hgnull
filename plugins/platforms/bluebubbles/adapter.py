@@ -60,8 +60,6 @@ DEFAULT_MENTION_PATTERNS = [r"(?<![\w@])@?hermes\s+agent\b[,:\-]?", r"(?<![\w@])
 _TAPBACK_CODES = {*range(2000, 2006), *range(3000, 3006)}
 _MESSAGE_EVENTS = {"new-message", "message", "updated-message"}  # webhook event types carrying user messages
 
-_PHONE_RE = re.compile(r"\+?\d{7,15}")
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 _PAGINATION_SUFFIX_RE = re.compile(r"\s*\(\d+/\d+\)$")
 _ADDRESS_RE = re.compile(r"^\+\d+")
 
@@ -69,9 +67,17 @@ _GUID_CACHE_SIZE = 500  # LRU cap for resolved chat-GUID lookups
 _LOCAL_HOSTS = {"0.0.0.0", "127.0.0.1", "localhost", "::"}
 
 
-def _redact(text: str) -> str:
-    """Redact phone numbers and emails from log output."""
-    return _EMAIL_RE.sub("[REDACTED]", _PHONE_RE.sub("[REDACTED]", text))
+def _rest_failure(exc: BaseException) -> str:
+    """Preserve the HTTP status, never the server-supplied reason or request URL."""
+    from http import HTTPStatus
+
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if type(status) is int:
+        try:
+            return f"{status} {HTTPStatus(status).phrase}"
+        except ValueError:
+            pass
+    return type(exc).__name__
 
 
 def _safe_error(exc: BaseException, server_url: Optional[str]) -> str:
@@ -229,10 +235,10 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             server_data = (info or {}).get("data", {})
             self._private_api_enabled = bool(server_data.get("private_api"))
             self._helper_connected = bool(server_data.get("helper_connected"))
-            logger.info("[bluebubbles] connected to %s (private_api=%s, helper=%s)",
-                        self.server_url, self._private_api_enabled, self._helper_connected)
+            logger.info(
+                "[bluebubbles] connected (private_api=%s, helper=%s)", self._private_api_enabled, self._helper_connected)
         except Exception as exc:
-            logger.error("[bluebubbles] cannot reach server at %s: %s", self.server_url, _safe_error(exc, self.server_url))
+            logger.error("[bluebubbles] cannot reach server: %s", _rest_failure(exc))
             await self._close_client()
             return False
         # client_max_size makes aiohttp enforce the cap on every read path, incl. chunked requests
@@ -251,8 +257,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             self, app, self.webhook_host, self.webhook_port, self.webhook_path, access_log=None)
         self._mark_connected()
         if self._runner is not None:
-            logger.info("[bluebubbles] webhook listening on http://%s:%s%s", self.webhook_host, self.webhook_port,
-                        self.webhook_path)
+            logger.info("[bluebubbles] webhook listening")
         await self._register_webhook()  # the server only sends events to webhooks registered via its API
         # Plugin-registered native handlers (ctx.register_platform_handler).
         self._wire_plugin_handlers(None)
@@ -322,7 +327,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             logger.warning("[bluebubbles] webhook registration returned status %s: %s", status, res.get("message"))
             return False
         except Exception as exc:
-            logger.warning("[bluebubbles] failed to register webhook with server: %s", _safe_error(exc, self.server_url))
+            logger.warning("[bluebubbles] failed to register webhook with server: %s", _rest_failure(exc))
             return False
 
     async def _unregister_webhook(self) -> bool:
@@ -338,7 +343,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             if removed:
                 logger.info("[bluebubbles] webhook unregistered: %s", self._webhook_register_url_for_log)
         except Exception as exc:
-            logger.debug("[bluebubbles] failed to unregister webhook (non-critical): %s", _safe_error(exc, self.server_url))
+            logger.debug("[bluebubbles] failed to unregister webhook (non-critical): %s", _rest_failure(exc))
         return removed
 
     # --- Chat GUID resolution ---
@@ -512,7 +517,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             # Videos, documents, and everything else
             return await cache_document_from_bytes_async(data, att_meta.get("transferName", "") or f"file_{uuid.uuid4().hex[:8]}")
         except Exception as exc:
-            logger.warning("[bluebubbles] failed to download attachment %s: %s", _redact(att_guid), _safe_error(exc, self.server_url))
+            logger.warning("[bluebubbles] failed to download attachment: %s", _rest_failure(exc))
             return None
 
     # --- Webhook handling ---

@@ -88,6 +88,31 @@ def test_notifier_activates_only_the_requested_profile(backend, monkeypatch, gat
     assert not (other / "activation-marker").exists()
 
 
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("backend_uses_alias", [False, True])
+def test_notifier_normalizes_default_home_alias_before_activation(backend, tmp_path, monkeypatch, backend_uses_alias):
+    client, root, secondary, token = backend
+    alias = tmp_path / "default-alias"
+    alias.symlink_to(root, target_is_directory=True)
+    if backend_uses_alias:
+        backend_alias = tmp_path / "backend-alias"
+        backend_alias.symlink_to(root, target_is_directory=True)
+        monkeypatch.setenv("HGNULL_HOME", str(backend_alias))
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+
+    # The backend must not follow a link selected by the request.
+    response = client.post(ACTIVATE, json={"name": "activation-probe", "home": str(alias)},
+                           headers={"X-Hgnull-Session-Token": token})
+    assert response.status_code == 400
+    assert not (root / "activation-marker").exists()
+
+    result = plugins_activation.notify_serve_backend("activation-probe", alias)
+    assert result is not None and result.get("ok") is True
+    assert (root / "activation-marker").read_text(encoding="utf-8-sig") == "loaded"
+    assert not (secondary / "activation-marker").exists()
+
+
 def test_process_credential_is_activation_only_and_dashboard_login_still_works(backend, tmp_path):
     client, root, secondary, token = backend
     body = {"name": "activation-probe", "home": str(root)}
@@ -96,8 +121,11 @@ def test_process_credential_is_activation_only_and_dashboard_login_still_works(b
         {}, {"X-Hgnull-Session-Token": "stale-token"},
         {"Authorization": f"Bearer {token}"},
         [("X-Hgnull-Session-Token", token), ("X-Hgnull-Session-Token", token)],
-        {**valid, "Origin": "https://example.test"}, {**valid, "Origin": ""},
+        {**valid, "Origin": "http://127.0.0.1:9231"},
     ]
+    # Foreign and malformed origins fail before the activation credential check.
+    for origin in ("https://example.test", ""):
+        assert client.post(ACTIVATE, json=body, headers={**valid, "Origin": origin}).status_code == 403
     for headers in rejected_headers:
         assert client.post(ACTIVATE, json=body, headers=headers).status_code == 401
     assert client.post(ACTIVATE, json=body, params={"token": token}).status_code == 401
@@ -196,5 +224,153 @@ def test_backend_failure_is_visible_independently_of_gateway_reload(
     assert "backend" in hint and expected in hint
     assert "nothing of this plugin needs" not in hint
     if not gateway_reloaded:
-        assert "hermes gateway restart" in hint
+        assert "hgnull gateway restart" in hint
     assert token not in str(result) + hint + caplog.text
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("role", [host_rendezvous.ROLE_SERVE, host_rendezvous.ROLE_DESKTOP_SERVE])
+def test_external_named_link_is_cli_only_and_reports_backend_restart(backend, tmp_path, monkeypatch, role):
+    from hermes_cli.profiles import resolve_profile_env
+
+    _client, root, secondary, token = backend
+    external = tmp_path / "external"
+    secondary.rename(external)
+    secondary.symlink_to(external, target_is_directory=True)
+    # An owner-created link still works as the CLI's launch spelling.
+    assert Path(resolve_profile_env("secondary")) == secondary
+    monkeypatch.setenv("HGNULL_HOME", str(secondary))
+    assert host_rendezvous.publish_record(role, host="127.0.0.1", port=9231, token=token)
+    monkeypatch.setattr("gateway.control_socket.reload_gateway_plugins",
+                        lambda *args, **kwargs: {"reloaded": True, "activations": []})
+
+    result = plugins_activation.activate_plugin_now("activation-probe", in_process=False)
+    hint = plugins_activation.activation_hint(result)
+
+    assert result["gateway_reloaded"] is True and not result["restart_required"]
+    assert "HTTP 404" in result["backend_error"]
+    assert not (external / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()
+    assert "CLI" in hint and "profiles directory" in hint
+    assert "Restart" in hint and "Desktop" in hint
+    assert "Gateway reloaded" in hint and "gateway restart" not in hint
+    assert str(tmp_path) not in hint and token not in hint
+
+
+@pytest.mark.require_symlinks
+def test_registered_alias_to_live_sibling_still_activates(backend):
+    _client, root, secondary, token = backend
+    alias = root / "profiles" / "alias"
+    alias.symlink_to(secondary, target_is_directory=True)
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    result = plugins_activation.notify_serve_backend("activation-probe", alias)
+    assert result and result["ok"] is True
+    assert (secondary / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("leaf_alias", [False, True])
+def test_named_profile_from_default_launch_alias(backend, monkeypatch, tmp_path, leaf_alias):
+    import json
+    from hermes_cli.profiles import resolve_profile_env
+
+    client, root, secondary, token = backend
+    launch = tmp_path / "launch-root"
+    launch.symlink_to(root, target_is_directory=True)
+    monkeypatch.setattr("hermes_constants._get_platform_default_hermes_home", lambda: root)
+    monkeypatch.setenv("HGNULL_HOME", str(launch))
+    selected = secondary
+    if leaf_alias:
+        selected = root / "profiles" / "work"
+        selected.symlink_to(secondary, target_is_directory=True)
+    cli_home = Path(resolve_profile_env(selected.name))
+    assert cli_home == launch / "profiles" / selected.name
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    response = client.post(ACTIVATE, json={"name": "activation-probe", "home": str(cli_home)},
+                           headers={"X-Hgnull-Session-Token": token})
+    assert response.status_code == 400
+    assert not (secondary / "activation-marker").exists()
+
+    sent = []
+    transport = urllib.request.urlopen
+
+    def send(request, **kwargs):
+        sent.append(json.loads(request.data)["home"])
+        return transport(request, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", send)
+    result = plugins_activation.notify_serve_backend("activation-probe", cli_home)
+    assert sent == [str(selected)]
+    assert result and result["ok"] is True
+    assert (secondary / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()
+
+
+def test_notifier_never_rebinds_a_same_named_foreign_profile(backend, tmp_path):
+    _client, root, secondary, token = backend
+    foreign = tmp_path / "other-root" / "profiles" / secondary.name
+    foreign.mkdir(parents=True)
+    (foreign / "config.yaml").write_text("{}", encoding="utf-8")
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    result = plugins_activation.notify_serve_backend("activation-probe", foreign)
+    assert result == {"ok": False, "error": "HTTP 400"}
+    assert not any((path / "activation-marker").exists() for path in (root, secondary, foreign))
+
+
+@pytest.mark.platforms("linux", "macos")
+@pytest.mark.require_symlinks
+def test_launch_parent_cannot_redirect_activation_to_another_named_profile(backend, monkeypatch, tmp_path):
+    from hermes_constants import get_default_hermes_root, profile_layout_name
+
+    _client, original, secondary, token = backend
+    parent = tmp_path / "profiles"
+    parent.mkdir()
+    root = original.rename(parent / "install")
+    target = root / "target"
+    target.mkdir()
+    (target / "config.yaml").write_text("{}", encoding="utf-8")
+    (parent / secondary.name).symlink_to(target, target_is_directory=True)
+    launch = tmp_path / "launch"
+    launch.symlink_to(root, target_is_directory=True)
+    selected = launch / ".." / secondary.name
+    monkeypatch.setattr("hermes_constants._get_platform_default_hermes_home", lambda: root)
+    monkeypatch.setenv("HGNULL_HOME", str(selected))
+    registered = root / "profiles" / secondary.name
+    assert selected.samefile(target) and not selected.samefile(registered)
+    assert profile_layout_name(selected) == secondary.name
+    assert get_default_hermes_root() == root
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    monkeypatch.setattr(plugins_activation, "reload_running_gateway", lambda: {"reloaded": True})
+
+    result = plugins_activation.activate_plugin_now("activation-probe", in_process=False)
+    assert not any((path / "activation-marker").exists() for path in (root, target, registered))
+    assert result.get("backend_error") == "HTTP 400"
+
+
+def test_named_profile_with_parent_step_still_activates_selected_home(backend):
+    _client, root, secondary, token = backend
+    sibling = secondary.parent / "sibling"
+    sibling.mkdir()
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    result = plugins_activation.notify_serve_backend("activation-probe", sibling / ".." / secondary.name)
+    assert result and result["ok"] is True
+    assert (secondary / "activation-marker").exists()
+    assert not any((path / "activation-marker").exists() for path in (root, sibling))
+
+
+@pytest.mark.platforms("linux", "macos")
+def test_parent_step_cannot_skip_a_missing_directory(backend):
+    _client, root, secondary, token = backend
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    selected = secondary.parent / "missing" / ".." / secondary.name
+    result = plugins_activation.notify_serve_backend("activation-probe", selected)
+    assert result and result["ok"] is False
+    assert not (secondary / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()

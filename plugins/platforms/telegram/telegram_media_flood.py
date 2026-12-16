@@ -64,7 +64,7 @@ def _keep_private_copy(path: str) -> Optional[str]:
         shutil.copy2(path, kept)
         return kept
     except OSError as exc:
-        logger.warning("Could not keep a copy of %s for the deferred upload: %s", os.path.basename(path), exc)
+        logger.warning("Could not keep a copy for deferred upload: %s", type(exc).__name__)
         if tmp_dir:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         return None
@@ -163,7 +163,7 @@ class TelegramMediaFloodMixin:
         if isinstance(error, _KnownFloodWindow):  # refused locally: the window is already armed
             return await self._defer_media_upload(redo, source, wait, _flood_cap_result(wait), what, (chat_id, metadata))
         if stage == 0 and wait <= _FLOOD_INLINE_WAIT_CAP_SECS:
-            logger.warning("[%s] Telegram flood control on %s, retrying in %.1fs", self.name, what, wait)
+            logger.warning("[%s] Telegram flood control on media, retrying in %.1fs", self.name, wait)
             if wait > 0:  # siblings queued on the chat lock must not fire into the window this one waits out
                 self._record_send_flood_cooldown(chat_id, wait)
             await asyncio.sleep(wait)
@@ -206,7 +206,7 @@ class TelegramMediaFloodMixin:
         task owns that notice on every path: ``redo``'s own failure handling posts it, and where ``redo``
         cannot run (the copy failed and the caller deleted its file, or it raised) the task posts it to
         ``target`` (``(chat_id, metadata)``) itself."""
-        logger.warning("[%s] Telegram flood control on %s; re-uploading natively in %.0fs", self.name, what, wait)
+        logger.warning("[%s] Telegram flood control on media, re-uploading natively in %.0fs", self.name, wait)
         kept = await _owned_private_copy(source) if source else None
 
         async def _later() -> None:
@@ -215,11 +215,11 @@ class TelegramMediaFloodMixin:
             upload = kept or source
             try:
                 result = await redo(upload)
-            except Exception:
-                logger.exception("[%s] Deferred upload of %s failed", self.name, what)
+            except Exception as exc:
+                logger.error("[%s] Deferred media upload raised: %s", self.name, type(exc).__name__)
                 result = None
             if result is not None and result.success:
-                logger.info("[%s] Deferred upload of %s: delivered", self.name, what)
+                logger.info("[%s] Deferred media upload delivered", self.name)
                 return
             # redo's own failure handling posts the notice once it reached the upload; a file that is
             # gone (no private copy, and the caller deleted its own), a raise, or a notice a sibling's
@@ -227,8 +227,7 @@ class TelegramMediaFloodMixin:
             if (result is None or result.retry_after is not None
                     or (upload and not await asyncio.to_thread(os.path.exists, upload))):
                 chat_id, metadata = target
-                logger.error("[%s] Deferred upload of %s lost: %s", self.name, what,
-                             result.error if result is not None else "raised")
+                logger.error("[%s] Deferred media upload lost, scheduling failure notice", self.name)
                 for waits in range(_MAX_WINDOW_WAITS + 2):  # check and send under the chat lock: no sibling re-arms between
                     async with self._chat_send_lock(chat_id):
                         if (still := self._send_flood_cooldown_remaining(chat_id)) is None:
@@ -238,9 +237,9 @@ class TelegramMediaFloodMixin:
                     if waits > _MAX_WINDOW_WAITS:  # the last wait is followed by a check, never by giving up blind
                         break
                     await asyncio.sleep(still)
-                logger.error("[%s] Failure notice for %s not sent: flood window kept re-arming", self.name, what)
+                logger.error("[%s] Media failure notice not sent: flood window kept re-arming", self.name)
             else:
-                logger.error("[%s] Deferred upload of %s: %s", self.name, what, result.error)
+                logger.error("[%s] Deferred media upload failed", self.name)
 
         task = asyncio.get_running_loop().create_task(_later())
         if kept:  # a done callback also runs when shutdown cancels the task before it started

@@ -12,12 +12,14 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
 from pathlib import Path
 from typing import Optional
 
+from gateway.private_state import open_metadata, state_path
 from gateway.whatsapp_identity import expand_whatsapp_aliases, normalize_whatsapp_identifier
 from hermes_constants import get_hermes_dir, get_hermes_home
 from utils import atomic_json_write, file_cache_version
@@ -121,7 +123,7 @@ def _read_allowlist_env(env_var: str) -> str:
     Under multiplexing the process env may hold ANOTHER profile's allowlist, so a
     scoped miss must return empty rather than borrow it. The shared reader owns the
     contract: a bound-scope failure propagates (never silently borrows the env),
-    while the unscoped default-profile path keeps the legacy ``os.getenv`` read.
+    while the default profile reads ambient variables only when opted in.
     Writes (``save_env_value``/``remove_env_value``) target the active profile's
     ``.env`` / installed scope, not ``os.environ``.
 
@@ -246,10 +248,9 @@ def _load_json_file(path: Path) -> dict:
     ``docker exec`` as root wrote it, the gosu-dropped gateway can't read it)
     would otherwise silently leave the user unauthorized.
     """
-    if not path.exists():
-        return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        with open_metadata(path) as stream:
+            data = json.loads(stream.read().decode("utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except PermissionError as e:
         try:
@@ -257,7 +258,7 @@ def _load_json_file(path: Path) -> dict:
             # exec` runs as root and writes the file, then the gateway process — running as `hermes` after
             # gosu drop — can't read it) would otherwise be swallowed by the generic OSError branch below,
             # silently leaving the user marked unauthorized. See issue #10270.
-            st = path.stat()
+            st = state_path(path).lstat()
             owner_info = f"owner_uid={st.st_uid} mode={oct(st.st_mode)[-4:]}"
         except OSError:
             owner_info = "<stat failed>"
@@ -266,19 +267,20 @@ def _load_json_file(path: Path) -> dict:
             "Pairing file %s exists but is not readable as uid=%s (%s; %s). "
             "If you ran `docker exec <container> hgnull pairing approve ...` as root, "
             "re-run with `docker exec -u hgnull <container> ...` and "
-            "chown the existing file to the hermes user, or restart the "
+            "chown the existing file to the gateway user, or restart the "
             "container so the entrypoint can fix ownership.",
             path, euid, owner_info, e,
         )
         return {}
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):
         return {}
 
 
 def _read_pending_strict(path: Path) -> tuple[dict, bool]:
     """(pending, readable): readable is False when the file exists but can't be read as an object."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        with open_metadata(path) as stream:
+            data = json.loads(stream.read().decode("utf-8-sig"))
     except FileNotFoundError:
         return {}, True
     except (OSError, ValueError):
@@ -287,6 +289,8 @@ def _read_pending_strict(path: Path) -> tuple[dict, bool]:
 
 
 def _save_json_file(path: Path, data: dict) -> None:
+    if state_path(path).is_symlink():
+        raise PermissionError("Pairing state cannot be a symbolic link")
     atomic_json_write(path, data, mode=0o600)
 
 
@@ -297,14 +301,14 @@ def _migrate_split_pairing_dirs(*, home: Optional[Path] = None, active: Optional
     ignored (they would be asked for a fresh code). Active data wins on key conflict.
     """
     home = home or get_hermes_home()
-    old_dir = home / "pairing"
+    old_dir = state_path(home) / "pairing"
     active = active if active is not None else _default_pairing_dir()
-    alternate = home / "platforms" / "pairing" if active.resolve() == old_dir.resolve() else old_dir
-    if not alternate.exists() or active.resolve() == alternate.resolve():
+    alternate = home / "platforms" / "pairing" if active == old_dir else old_dir
+    if (alternate.is_symlink() or (alternate.parent.name == "platforms" and alternate.parent.is_symlink())
+            or not alternate.is_dir() or active.samefile(alternate)):
         return
-    active.mkdir(parents=True, exist_ok=True)
     for src in alternate.glob("*.json"):
-        merged = _load_json_file(src) if src.is_file() else {}
+        merged = _load_json_file(src)
         if not merged:
             continue
         current = _load_json_file(active / src.name)
@@ -349,7 +353,9 @@ class PairingStore:
             from hermes_cli.profiles import get_profile_dir
             profile_home = get_profile_dir(profile)
         self._dir = get_hermes_dir("platforms/pairing", "pairing", home=profile_home) if profile else _default_pairing_dir()
-        self._dir.mkdir(parents=True, exist_ok=True)
+        if state_path(self._dir).is_symlink() or (self._dir.parent.name == "platforms" and self._dir.parent.is_symlink()):
+            raise PermissionError("Pairing state cannot be a symbolic link")
+        self._dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Merge the alternate old/new layout so upgrades cannot split approvals.
         _migrate_split_pairing_dirs(home=profile_home, active=self._dir)
         self._lock = threading.RLock()  # adapters run concurrently in threads sharing one store
@@ -361,11 +367,17 @@ class PairingStore:
         """Profile name this store is scoped to, or None for the global store."""
         return self._profile
 
+    @staticmethod
+    def _platform_name(platform: str) -> str:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", platform):
+            raise ValueError("Invalid platform name")
+        return os.path.basename(platform)
+
     def _pending_path(self, platform: str) -> Path:
-        return self._dir / f"{platform}-pending.json"
+        return self._dir / f"{self._platform_name(platform)}-pending.json"
 
     def _approved_path(self, platform: str) -> Path:
-        return self._dir / f"{platform}-approved.json"
+        return self._dir / f"{self._platform_name(platform)}-approved.json"
 
     def _rate_limit_path(self) -> Path:
         return self._dir / "_rate_limits.json"
@@ -412,7 +424,7 @@ class PairingStore:
         try:
             # Opening first preserves fail-closed authorization if permissions change.
             # fstat identifies the actual opened file even during atomic replacement.
-            with path.open("rb") as stream:
+            with open_metadata(path) as stream:
                 st = os.fstat(stream.fileno())
                 # Keyed before the parse: a write in between costs one re-parse, never a stale hit.
                 key = (st.st_dev, *file_cache_version(path, st))
@@ -689,4 +701,4 @@ class PairingStore:
         """Platforms that have a ``-<suffix>.json`` data file (``_``-prefixed files are shared state)."""
         tail = f"-{suffix}.json"
         platforms = (f.name.replace(tail, "") for f in self._dir.iterdir() if f.name.endswith(tail))
-        return [p for p in platforms if not p.startswith("_")]
+        return [p for p in platforms if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", p)]

@@ -2,13 +2,18 @@
 platform home channel ("telegram"), origin (back to where the job was created), or local (files)."""
 
 import logging
+import os
 import re
+import secrets
+import stat
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from datetime import datetime
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 
 from hermes_cli.config import get_hermes_home
+from utils.files import atomic_write_text
 
 from .config import Platform, GatewayConfig, PlatformConfig
 from .session import SessionSource
@@ -201,6 +206,75 @@ async def _ensure_named_dm_topic(adapter: Any, chat_id: str, name: str, *, refre
     return str(thread_id)
 
 
+class _DeliveryPathChanged(OSError):
+    """The published output is no longer reachable through its intended pathname."""
+
+
+def _save_delivery(home: Path, path: Path, content: str) -> None:
+    from cron.scheduler_delivery import _redact_cron_payload
+    from hermes_constants import mkdir_under_hermes_home
+
+    # A linked profile root is supported. Check every descendant before creating
+    # anything, including a dangling link at the destination itself.
+    parts = path.relative_to(home).parts
+    current = home
+    for part in parts:
+        if part == "..":
+            raise PermissionError("Invalid local delivery destination")
+        current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise PermissionError("Invalid local delivery destination")
+    payload = _redact_cron_payload(content, "local output")
+    if os.name != "posix":
+        atomic_write_text(path, payload, mode=0o600)
+        return
+
+    # Pin each directory while descending. A concurrent swap must neither redirect
+    # mkdir nor cause the symlink-preserving atomic writer to follow a new link.
+    mkdir_under_hermes_home(home)
+    with ExitStack() as stack:
+        parent = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, parent)
+        for part in parts[:-1]:
+            with suppress(FileExistsError):
+                os.mkdir(part, mode=0o700, dir_fd=parent)
+            parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            stack.callback(os.close, parent)
+        temp = f".delivery-{secrets.token_hex(16)}.tmp"
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(temp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+                # The pinned directory can move during publication. A receipt must
+                # identify the file we wrote, even if a replacement has the same name.
+                try:
+                    visible = (os.path.samestat(path.parent.lstat(), os.fstat(parent))
+                               and os.path.samestat(path.lstat(), os.fstat(stream.fileno())))
+                except OSError:
+                    visible = False
+                if not visible:
+                    raise _DeliveryPathChanged("Local delivery destination changed during publication")
+        except _DeliveryPathChanged:
+            raise
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(temp, dir_fd=parent)
+            raise
+
+
+def _output_id(job_id: str) -> str:
+    if job_id in (".", "..") or re.search(r"[/\\:\x00]", job_id):
+        raise ValueError("Invalid job id")
+    return job_id
+
+
 class DeliveryRouter:
     """Resolves delivery targets and dispatches messages to platform adapters."""
 
@@ -208,7 +282,8 @@ class DeliveryRouter:
                  dead_targets: Optional[DeadTargetRegistry] = None):  # profile-local registry when omitted
         self.config = config
         self.adapters = adapters or {}
-        self.output_dir = get_hermes_home() / "cron" / "output"
+        self._output_home = get_hermes_home()
+        self.output_dir = self._output_home / "cron" / "output"
         self.dead_targets = dead_targets or DeadTargetRegistry()
 
     async def deliver(self, content: str, targets: list[DeliveryTarget], job_id: Optional[str] = None,
@@ -251,21 +326,20 @@ class DeliveryRouter:
                        metadata: Optional[dict[str, Any]]) -> dict[str, Any]:
         """Save content to local files."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = self.output_dir / (job_id or "misc") / f"{timestamp}.md"
-        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path = self.output_dir / _output_id(job_id or "misc") / f"{timestamp}.md"
         lines = [f"# {job_name}" if job_name else "# Delivery Output", "",
                  f"**Timestamp:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"]
         lines += [f"**Job ID:** {job_id}"] if job_id else []
         lines += [f"**{key}:** {value}" for key, value in (metadata or {}).items()] + ["", "---", "", content]
-        output_path.write_text("\n".join(lines), encoding="utf-8")
+        _save_delivery(self._output_home, output_path, "\n".join(lines))
         return {"path": str(output_path), "timestamp": timestamp}
 
     def _save_full_output(self, content: str, job_id: str) -> Path:
         """Save full cron output to disk and return the file path."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = get_hermes_home() / "cron" / "output" / f"{job_id}_{timestamp}.txt"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        home = get_hermes_home()
+        path = home / "cron" / "output" / f"{_output_id(job_id)}_{timestamp}.txt"
+        _save_delivery(home, path, content)
         return path
 
     def _filter_silence_narration_enabled(self) -> bool:
@@ -283,6 +357,10 @@ class DeliveryRouter:
         try:
             saved_path = self._save_full_output(content, job_id)
         except OSError as exc:
+            # Never retry through a replaced directory. Chunking adapters still
+            # deliver the whole message and do not need a recovery link.
+            if isinstance(exc, _DeliveryPathChanged) and not getattr(adapter, "splits_long_messages", False):
+                raise
             logger.warning("Audit save failed for cron output (%d chars, job=%s): %s — "
                            "delivery proceeds without audit copy", len(content), job_id, exc)
         if getattr(adapter, "splits_long_messages", False):

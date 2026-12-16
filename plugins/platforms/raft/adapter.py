@@ -387,7 +387,7 @@ class RaftAdapter(BasePlatformAdapter):
             # Owned: the bridge dies with this gateway however it dies (a SIGKILLed or OOM-killed
             # gateway used to leave `raft agent bridge` polling Raft for a channel nobody serves).
             self._bridge_process = spawn_owned(cmd, purpose="raft-bridge", env=env, stdin=subprocess.DEVNULL)
-            logger.info("[raft] Spawned bridge pid=%d profile=%s endpoint=%s", self._bridge_process.pid, profile, endpoint)
+            logger.info("[raft] Spawned bridge pid=%d", self._bridge_process.pid)
         except Exception:
             logger.exception("[raft] Failed to spawn bridge")
 
@@ -542,13 +542,14 @@ def interactive_setup() -> None:
     print_header("Raft")
     existing_profile = get_env_value("RAFT_PROFILE")
     if declines_reconfigure("Raft", "Reconfigure Raft?", "RAFT_PROFILE"):
-        print_info(f"Keeping RAFT_PROFILE={existing_profile}.")
+        print_info("Keeping the current Raft profile.")
         return
     for line in ("Connect the assistant to Raft as an external agent.", "Create the External Agent in Raft first, then run:",
                  "  raft agent login --server <server-url> --agent <agent-id> --profile-slug <slug>"):
         print_info(line)
     print()
-    profile = prompt("Raft profile slug", default=existing_profile or "")
+    question = "Raft profile slug (Enter to keep current)" if existing_profile else "Raft profile slug"
+    profile = prompt(question) or existing_profile
     if not profile:
         print_warning("Raft profile slug is required; skipping Raft setup")
         return

@@ -23,8 +23,10 @@ def test_platform_env_key_round_trips_without_a_config_yaml_copy(tmp_path, monke
         "FEISHU_HOME_CHANNEL=oc_ROUTING_TEST\n"
     )
 
+    capsys.readouterr()
+    assert cfg.get_env_value("FEISHU_HOME_CHANNEL") == "oc_ROUTING_TEST"
     cfg.get_config_value("FEISHU_HOME_CHANNEL")
-    assert capsys.readouterr().out.strip().endswith("oc_ROUTING_TEST")
+    assert capsys.readouterr().out.strip() == "[redacted]"
 
     cfg.unset_config_value("FEISHU_HOME_CHANNEL")
     assert "FEISHU_HOME_CHANNEL" not in (tmp_path / ".env").read_text(encoding="utf-8")
@@ -83,8 +85,9 @@ def test_unregistered_upper_snake_name_routes_to_env_by_shape(tmp_path, monkeypa
     assert yaml.safe_load(config_path.read_text(encoding="utf-8")) == {
         "model": {"default": "test/model"}, "my_custom_flag": "hello"}
 
+    assert cfg.get_env_value("TELEGRAM_GROUP_ALLOWED_USERS") == "222,333"
     cfg.get_config_value("TELEGRAM_GROUP_ALLOWED_USERS")
-    assert capsys.readouterr().out.strip() == "222,333"
+    assert capsys.readouterr().out.strip() == "[redacted]"
 
 
 def test_env_writer_denylist_guards_upper_snake_names_and_unknown_names_get_a_note(

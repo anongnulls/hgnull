@@ -157,7 +157,7 @@ def test_restart_refuses_on_the_published_active_agents_of_an_older_gateway(monk
     assert "1 active agent run(s)" in capsys.readouterr().out
 
 
-def test_stop_all_leaves_another_homes_gateway_process_alone(monkeypatch, recorded, tmp_path):
+def test_stop_all_leaves_another_homes_gateway_process_alone(monkeypatch, recorded, tmp_path, capsys):
     """``kill_gateway_processes(all_profiles=True)`` scans every gateway of this account; a scratch-home
     ``stop --all`` must not SIGTERM a gateway running on another Hermes home."""
     from hermes_cli import dashboard_procs
@@ -167,6 +167,8 @@ def test_stop_all_leaves_another_homes_gateway_process_alone(monkeypatch, record
 
     assert gw.kill_gateway_processes(all_profiles=True) == 1
     assert recorded == [("kill", 111)]
+    out = capsys.readouterr().out
+    assert "PID 222: gateway of another hgnull home" in out and other not in out
 
 
 def test_dashboard_stop_refuses_while_sessions_are_live(monkeypatch):

@@ -151,7 +151,10 @@ export function normalizeBasePath(basePath: string | undefined): string {
 
   const withLead = basePath.startsWith('/') ? basePath : `/${basePath}`
 
-  return withLead.replace(/\/+$/, '')
+  let end = withLead.length
+  while (end && withLead[end - 1] === '/') end--
+
+  return withLead.slice(0, end)
 }
 
 function normalizeEndpointPath(path: string): string {

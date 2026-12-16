@@ -2,7 +2,7 @@
 
 Native Desktop's local connection is the gateway's listener, and Electron's main process mints one
 ``native-http`` grant per request over the gateway's private control socket and sends it as
-``X-Hermes-Gateway-Ticket`` from a loopback peer, with no Origin
+``X-Hgnull-Gateway-Ticket`` from a loopback peer, with no Origin
 (``apps/desktop/electron/local-gateway.ts``, ``nativeGatewayHttpHeaders``). Here the grant comes from
 the same ``TicketStore`` the control socket mints from, bound to a runner serving the test's home,
 and the peer is recorded as ``GatewayRuntimeAPI`` records it, so the real
@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 from fastapi.testclient import TestClient
+
+from hermes_cli.dashboard_headers import GATEWAY_TICKET_HEADER
 
 
 def native_desktop_client(monkeypatch, profiles: dict[str, Path] | None = None) -> TestClient:
@@ -43,7 +45,7 @@ def native_desktop_client(monkeypatch, profiles: dict[str, Path] | None = None) 
         if scope["type"] == "http":
             named = parse_qs(scope.get("query_string", b"").decode()).get("profile", [""])[0]
             ticket = store.mint(profile_id=str(homes.get(named, home)), subject="desktop", purpose="native-http")
-            scope = {**scope, "headers": [*scope["headers"], (b"x-hermes-gateway-ticket", ticket.encode())],
+            scope = {**scope, "headers": [*scope["headers"], (GATEWAY_TICKET_HEADER.lower().encode("ascii"), ticket.encode())],
                      "hermes.gateway_socket_peer": ("127.0.0.1", 50000)}
         await web_server.app(scope, receive, send)
 

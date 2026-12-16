@@ -314,7 +314,7 @@ def config_path_api_key_env(parts: list[str], user_config: dict) -> Optional[str
 
 def config_set_secret_value(key: str, value: Any, user_config: dict) -> Any:
     """``hgnull config set``'s credential routing: the value to write at ``key``. A literal secret
-    for a path in :func:`config_path_api_key_env` is saved to ``.env`` (a note names the variable)
+    for a path in :func:`config_path_api_key_env` is saved to ``.env``
     and its ``${VAR}`` reference returned; a refused ``.env`` write exits without writing."""
     from hermes_cli.config import _exit_invalid, _split_key_path
     parts = _literal_path(_split_key_path(key), user_config)
@@ -326,20 +326,5 @@ def config_set_secret_value(key: str, value: Any, user_config: dict) -> Any:
     except ValueError as exc:
         _exit_invalid(f"✗ {exc}")
     if stored != value:
-        print(f"  (secret saved to .env as {env_name}; config.yaml stores the reference {stored})")
+        print("  (secret saved to .env, config.yaml stores the reference)")
     return stored
-
-
-def masked_display_value(key: str, value: Any) -> Any:
-    """The value ``hgnull config set`` echoes: masked when the (possibly nested) key is
-    credential-shaped, e.g. ``model.api_key`` (lowercase, so it misses the .env routing). A
-    ``${VAR}`` reference is not a secret and is shown as is. A mapping or list value gets its nested
-    credential keys masked, as ``config get`` does."""
-    from hermes_cli.config import _is_secret_config_key
-    from hermes_cli.config_secret_display import _maskable_secret_text, redact_config_value
-    if not (text := _maskable_secret_text(value)):
-        return redact_config_value(value)
-    if _is_secret_config_key(key) and not is_env_reference(text):
-        from agent.redact import mask_secret
-        return mask_secret(text)
-    return value

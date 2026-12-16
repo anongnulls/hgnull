@@ -87,7 +87,7 @@ def _publish(runtime: Path, stem: str, pid: int, json_record: bool = True) -> No
 def test_the_driven_daemon_is_handed_to_the_supervisor_once(fake_daemon, registered, json_record):
     proc, runtime = fake_daemon
     _publish(runtime, "bu", proc.pid, json_record)  # BH_RUNTIME_DIR isolates one daemon: stem "bu"
-    env = {"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
+    env = {"HGNULL_HOME": str(runtime.parent), "BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
 
     browser_use_cli._own_harness_daemon(env)
     browser_use_cli._own_harness_daemon(env)  # every browser_exec call re-checks; register once
@@ -99,7 +99,7 @@ def test_an_owned_harness_daemon_is_not_re_verified_and_a_replacement_releases_t
         fake_daemon, registered, monkeypatch):
     proc, runtime = fake_daemon
     _publish(runtime, "bu", proc.pid)
-    env = {"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
+    env = {"HGNULL_HOME": str(runtime.parent), "BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
     browser_use_cli._own_harness_daemon(env)
 
     def _never(*_a):
@@ -124,8 +124,8 @@ def test_a_pid_file_naming_something_else_is_never_registered(tmp_path, register
     stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL)
     try:
         _publish(runtime, "bu-default", stranger.pid)
-        browser_use_cli._own_harness_daemon({"XDG_CONFIG_HOME": str(tmp_path / "x"), "BH_HOME": str(runtime.parent)})
-        browser_use_cli._own_harness_daemon({"BH_RUNTIME_DIR": str(runtime), "BH_RUNTIME_DIR_SHARED": "1"})
+        browser_use_cli._own_harness_daemon({"HGNULL_HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / "x"), "BH_RUNTIME_DIR": str(runtime)})
+        browser_use_cli._own_harness_daemon({"HGNULL_HOME": str(runtime.parent), "BH_RUNTIME_DIR": str(runtime), "BH_RUNTIME_DIR_SHARED": "1"})
     finally:
         stranger.kill()
         stranger.wait(timeout=10)
@@ -151,7 +151,7 @@ def _shared_runtime(tmp_path) -> tuple[Path, dict]:
     identity built from that env carries the dir."""
     runtime = tmp_path / "runtime"
     runtime.mkdir()
-    return runtime, {"BH_RUNTIME_DIR": str(runtime), "BH_RUNTIME_DIR_SHARED": "1"}
+    return runtime, {"HGNULL_HOME": str(runtime.parent), "BH_RUNTIME_DIR": str(runtime), "BH_RUNTIME_DIR_SHARED": "1"}
 
 
 _PUBLISHING_DAEMON = (  # publishes its own pid file from inside the running module, as the real harness does
@@ -180,11 +180,11 @@ def _start_owner(tmp_path: Path, daemon_body: str, ready_s: float) -> tuple[subp
         "from tools import browser_use_cli\n"
         f"d = subprocess.Popen([sys.executable, '-m', 'browser_harness.daemon', {str(runtime / 'bu.pid')!r}],"
         f" cwd={str(tmp_path / 'pkgroot')!r}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
-        " start_new_session=True, env=browser_use_cli._base_subprocess_env())\n"
+        f" start_new_session=True, env=dict(browser_use_cli._base_subprocess_env(), PYTHONPATH={str(tmp_path / 'pkgroot')!r}))\n"
         "print(d.pid, flush=True)\n"
         "try:\n"
         f"    deadline = time.monotonic() + {ready_s!r}\n"
-        f"    while browser_use_cli._own_harness_daemon({{'BH_RUNTIME_DIR': {str(runtime)!r}}}) is not True:\n"
+        f"    while browser_use_cli._own_harness_daemon({{'HGNULL_HOME': {str(tmp_path)!r}, 'BH_RUNTIME_DIR': {str(runtime)!r}}}) is not True:\n"
         "        if d.poll() is not None or time.monotonic() > deadline:\n"
         "            raise SystemExit('the harness daemon never became ownable')\n"
         "        time.sleep(0.01)\n"
@@ -263,7 +263,7 @@ def test_a_daemon_another_live_hermes_started_on_the_same_name_is_never_register
         daemon = _spawn_daemon(tmp_path, tag)
         _publish(runtime, "bu-default", daemon.pid)
         # The in-call check stops too, instead of re-checking a daemon that is never ours every tick.
-        assert browser_use_cli._own_harness_daemon_until_owned({"BH_HOME": str(runtime.parent)}) is False
+        assert browser_use_cli._own_harness_daemon_until_owned({"HGNULL_HOME": str(tmp_path), "BH_RUNTIME_DIR": str(runtime), "BH_RUNTIME_DIR_SHARED": "1"}) is False
         assert registered == []
     finally:
         if daemon is not None:
@@ -308,7 +308,7 @@ def test_a_managed_worker_never_owns_its_harness_daemon(fake_daemon, registered,
     _publish(runtime, "bu", proc.pid)
     monkeypatch.setattr(runtime_session_store, "_worker_process", True)
 
-    env = {"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
+    env = {"HGNULL_HOME": str(runtime.parent), "BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
     assert browser_use_cli._own_harness_daemon_until_owned(env) is False  # and the in-call check stops
 
     assert registered == []

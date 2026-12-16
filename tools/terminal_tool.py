@@ -1105,7 +1105,7 @@ def _command_requires_pipe_stdin(command: str) -> bool:
 
 
 from tools.terminal_tool_guards import (
-    _foreground_background_guidance, _safe_command_preview, _validate_workdir,
+    _foreground_background_guidance, _validate_workdir,
     gateway_lifecycle_block, locked_skill_block, self_repo_block, trailing_amp_background_command,
 )
 from tools.terminal_tool_background import _YIELDED_NOTE, spawn_background_process, yield_to_background_handler
@@ -1242,7 +1242,7 @@ def _error_json(error: str, *, exit_code: int = -1, status: Optional[str] = None
 
 
 def _fatal_error_json(e: BaseException) -> str:
-    """Log the traceback and return the redacted error+traceback envelope (no traceback in a hosted scope).
+    """Log the failure class and return the redacted error+traceback envelope (no traceback in a hosted scope).
 
     Exception text can embed the failing command line (and any secrets inline
     in it), so both fields are force-redacted before reaching the model.
@@ -1250,7 +1250,7 @@ def _fatal_error_json(e: BaseException) -> str:
     import traceback
     from terminal_backends.hosted_scope import hosted_scope
     tb_str = traceback.format_exc()
-    logger.error("terminal_tool exception:\n%s", tb_str)
+    logger.error("terminal_tool exception: %s", type(e).__name__)
     body = {
         "output": "",
         "exit_code": -1,
@@ -1570,12 +1570,11 @@ def _run_foreground(
             # Retry on transient errors
             if retry_count < max_retries:
                 wait_time = 2 ** (retry_count + 1)
-                logger.warning("Execution error, retrying in %ds (attempt %d/%d) - Command: %s - Error: %s: %s - Task: %s, Backend: %s",
-                               wait_time, retry_count + 1, max_retries, _safe_command_preview(command), type(e).__name__, e, eff, env_type)
+                logger.warning("Execution error, retrying in %ds (attempt %d/%d): %s",
+                               wait_time, retry_count + 1, max_retries, type(e).__name__)
                 time.sleep(wait_time)
                 continue
-            logger.error("Execution failed after %d retries - Command: %s - Error: %s: %s - Task: %s, Backend: %s",
-                         max_retries, _safe_command_preview(command), type(e).__name__, e, eff, env_type)
+            logger.error("Execution failed after %d retries: %s", max_retries, type(e).__name__)
             return _error_json(_redact_terminal_error_text(f"Command execution failed: {type(e).__name__}: {e}"))
 
     if result.get("yielded_session_id"):  # handed to the background: no exit status yet
@@ -1633,8 +1632,7 @@ def _pre_exec_block(
     if workdir:
         workdir_error = _validate_workdir(workdir)
         if workdir_error:
-            logger.warning("Blocked dangerous workdir: %s (command: %s)",
-                           workdir[:200], _safe_command_preview(command))
+            logger.warning("Blocked dangerous workdir")
             raise _Rejected(_error_json(workdir_error, status="blocked"))
         _refuse_missing_local_workdir(workdir, env)
     if env_type == "local":

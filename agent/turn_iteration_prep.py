@@ -16,6 +16,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
+
 from agent.display import KawaiiSpinner
 from agent.interrupt_control import interrupt_issuer, interrupted_during_api_call_reason
 from agent.turn_context_compaction import _reanchor
@@ -333,7 +334,7 @@ def announce_api_call(
 
     # Log request details if verbose
     if agent.verbose_logging:
-        logging.debug(f"API Request - Model: {agent.model}, Messages: {len(messages)}, Tools: {len(agent.tools) if agent.tools else 0}")
+        logging.debug("API request: messages=%d tools=%d", len(messages), len(agent.tools or []))
         logging.debug(f"Last message role: {messages[-1]['role'] if messages else 'none'}")
         logging.debug(f"Total message size: ~{approx_tokens:,} tokens")
     return ApiCallAnnouncement(action="fallthrough", thinking_spinner=thinking_spinner)

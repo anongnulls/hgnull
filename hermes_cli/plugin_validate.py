@@ -191,15 +191,26 @@ def _check_requires_env(report: ValidationReport, manifest: dict) -> None:
 def _check_oauth(report: ValidationReport, manifest: dict, plugin_dir: Path) -> None:
     """``oauth:`` clients (hermes_cli.plugin_oauth): shape, https and declared variables fail admission; a
     host outside the IdP's domains and plugin code that names a token URL are reviewer warnings."""
-    from hermes_cli.plugin_oauth import oauth_admission_problems, oauth_admission_warnings
+    from hermes_cli.plugin_oauth import OAuthClient, oauth_admission_problems, review_oauth_clients
 
     if manifest.get("oauth") in (None, []):
         report.add("oauth", True, "not declared")
         return
     problems = oauth_admission_problems(manifest, plugin_dir)
-    report.add("oauth", not problems, "; ".join(problems) or "clients valid")
-    for warning in oauth_admission_warnings(manifest, plugin_dir):
-        report.warn(warning)
+    # CLI JSON and terminal reports may end up in CI logs. Include only known
+    # schema fields and instructions, never values or provider-supplied text.
+    if problems:
+        fields = [key for key in OAuthClient.__dataclass_fields__ if any(f".{key}:" in p for p in problems)]
+        detail = "Invalid OAuth configuration" + (" for " + ", ".join(fields) if fields else "")
+        for hint in ("must be a list", "must be a mapping", "must use https", "duplicate id",
+                     "reserved sign-in provider", "reserved variable", "must be declared under requires_env or optional_env",
+                     "must be an UPPER_SNAKE environment variable name", "a plugin named 'custom' cannot declare oauth"):
+            if any(hint in p for p in problems):
+                detail += ". " + hint
+        report.add("oauth", False, detail)
+    else:
+        report.add("oauth", True, "clients valid")
+    review_oauth_clients(manifest, plugin_dir).emit_warnings(report.warn)
 
 
 # ─── Capability probe (subprocess-isolated) ──────────────────────────────────
@@ -699,9 +710,11 @@ def _check_trusted_inbound(report: ValidationReport, recorded: Optional[dict]) -
     from gateway.platform_registry import core_ships_platform
     for name in (recorded or {}).get("trusted_inbound") or []:
         if core_ships_platform(name):
-            report.add("trusted inbound", False, f"platform '{name}' ships with core; trusted_inbound is refused for it")
+            report.add("trusted inbound", False,
+                       "Remove trusted_inbound from the registration of a platform shipped with core.")
         else:
-            report.add("trusted inbound", True, f"platform '{name}' is trusted_inbound: its events skip user allowlists and pairing")
+            report.add("trusted inbound", True,
+                       "A platform has trusted_inbound enabled. Its events skip user allowlists and pairing.")
 
 
 _LOADABLE_ENTRYPOINTS = ("__init__.py", "desktop/plugin.js", "plugin.json")

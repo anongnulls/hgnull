@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent.diagnostics import log_identifier
 import agent.conversation_compression as cc
 from agent.conversation_compression import (
     CompressionCommitFence,
@@ -364,7 +365,7 @@ class TestF6ExecutorSaturation:
                 "telemetry with failure_class='pool_saturated'"
             )
             assert saturated[0]["commit_status"] == "aborted"
-            assert saturated[0]["session_id"] == "SATURATED_SESSION"
+            assert saturated[0]["session_id"] == log_identifier("session_id", "SATURATED_SESSION")
         finally:
             release.set()
 

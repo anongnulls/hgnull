@@ -185,11 +185,14 @@ def mcp_prefixed_tool_name(server_name: str, tool_name: str) -> str:
     full_name = f"{MCP_TOOL_NAME_PREFIX}{sanitize_mcp_name_component(server_name)}__{sanitize_mcp_name_component(tool_name)}"
     if len(full_name) <= _MCP_TOOL_NAME_MAX_LENGTH:
         return full_name
-    suffix = "_" + hashlib.sha256(full_name.encode("utf-8")).hexdigest()[:_MCP_TOOL_NAME_HASH_LENGTH]
+    # Public wire identifier only. Keep the existing suffix so saved tool
+    # selections continue to resolve across restarts and upgrades.
+    digest = hashlib.sha256(full_name.encode("ascii"), usedforsecurity=False)
+    suffix = "_" + digest.hexdigest()[:_MCP_TOOL_NAME_HASH_LENGTH]
     if full_name not in _clamped_names_warned:
         _clamped_names_warned.add(full_name)
-        logger.warning("MCP tool name %r (%d chars) exceeds the %d-char provider limit; shortened to a "
-                       "deterministic hash-suffixed name", full_name, len(full_name), _MCP_TOOL_NAME_MAX_LENGTH)
+        logger.warning("MCP tool name (%d chars) exceeds the %d-char provider limit; "
+                       "shortened to a deterministic hash-suffixed name", len(full_name), _MCP_TOOL_NAME_MAX_LENGTH)
     return full_name[:_MCP_TOOL_NAME_MAX_LENGTH - len(suffix)] + suffix
 
 

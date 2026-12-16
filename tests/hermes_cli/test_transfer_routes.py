@@ -99,3 +99,134 @@ def test_a_late_duplicate_chunk_never_cuts_off_the_chunks_after_it(client):
     assert differing.status_code == 409
     restored = http.post("/api/ops/transfer/restore", json={"upload_id": first["upload_id"], "size": len(archive)})
     assert restored.status_code == 200
+
+
+@pytest.fixture(params=[
+    pytest.param(False, id="ordinary"),
+    pytest.param(True, id="symlink", marks=pytest.mark.require_symlinks),
+])
+def use_symlinks(request):
+    return request.param
+
+
+def test_backup_reads_do_not_follow_links_replaced_after_selection(client, use_symlinks):
+    from fastapi import HTTPException
+    from hermes_cli.web_routers import ops, transfer
+
+    http, _ = client
+    backups = transfer._backups(None)
+    backups.mkdir()
+    original = backups / "selected.zip"
+    original.write_bytes(b"selected")
+    other = backups.parent / "other.zip"
+    other.write_bytes(b"other")
+    response = http.get("/api/ops/backup/chunk", params={"archive": str(original), "offset": 1, "length": 3})
+    assert response.status_code == 200 and base64.b64decode(response.json()["data"]) == b"ele"
+    if use_symlinks:
+        target = ops._dashboard_backup_path(str(original), None)
+        original.unlink()
+        original.symlink_to(other)
+        with pytest.raises(HTTPException):
+            transfer._read_chunk(target, 0, 4)
+    assert http.get("/api/ops/backup/chunk", params={"archive": str(other)}).status_code == 403
+
+
+def test_backup_download_supports_ranges_and_refuses_a_redirected_directory(client, use_symlinks):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hermes_cli.web_routers import ops, transfer
+
+    app = FastAPI()
+    app.include_router(ops.router)
+    http = TestClient(app)
+    backups = transfer._backups(None)
+    backups.mkdir()
+    original = backups / "safe.zip"
+    original.write_bytes(b"selected")
+    params = {"archive": str(original)}
+    response = http.get("/api/ops/backup/download", params=params, headers={"Range": "bytes=1-3"})
+    assert response.status_code == 206 and response.content == b"ele"
+    if use_symlinks:
+        moved = backups.rename(backups.with_name("elsewhere"))
+        backups.symlink_to(moved, target_is_directory=True)
+        assert http.get("/api/ops/backup/download", params=params).status_code == 403
+
+
+@pytest.mark.require_symlinks
+def test_transfer_refuses_replaced_upload(client):
+    from hermes_cli.web_routers import transfer
+
+    http, spawned = client
+    first = _send(http, None, 0, b"PK").json()
+    path = transfer._upload_path(None, first["upload_id"])
+    replaced = path.rename(path.with_name("private.zip"))
+    path.symlink_to(replaced)
+    assert _send(http, first["upload_id"], 2, b"extra").status_code == 404
+    assert http.post("/api/ops/transfer/restore", json={**first, "size": 2}).status_code == 404
+    assert not spawned and replaced.read_bytes() == b"PK"
+
+
+def test_import_respects_both_requested_and_resolved_managed_root(client, use_symlinks, monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hermes_cli.web_routers import ops
+
+    _, spawned = client
+    app = FastAPI()
+    app.include_router(ops.router)
+    http = TestClient(app)
+    root = tmp_path / "managed"
+    sibling = tmp_path / "managed-other"
+    root.mkdir()
+    sibling.mkdir()
+    monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
+    good = root / "safe.zip"
+    gone = sibling / "elsewhere.zip"
+    good.write_bytes(_zip())
+    gone.write_bytes(_zip())
+    rejected = [gone, root / ".." / sibling.name / gone.name]
+    if use_symlinks:
+        (root / "link").symlink_to(sibling, target_is_directory=True)
+        (root / "alias.zip").symlink_to(good)
+        rejected.extend((root / "link" / gone.name, root / "alias.zip"))
+    for path in rejected:
+        response = http.post("/api/ops/import", json={"archive": str(path)})
+        assert response.status_code in {400, 403}
+    assert not spawned
+    assert http.post("/api/ops/import", json={"archive": str(good)}).status_code == 200
+    assert spawned == [["import", str(good.resolve())]]
+
+
+def test_local_restore_checks_the_selected_file_before_dispatch(client, use_symlinks, tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hermes_cli.web_routers import ops
+
+    monkeypatch.delenv("HGNULL_DASHBOARD_FILES_ROOT", raising=False)
+    _, spawned = client
+    app = FastAPI()
+    app.include_router(ops.router)
+    http = TestClient(app)
+    folder = tmp_path / "chosen"
+    folder.mkdir()
+    original = folder / "backup.ZIP"
+    original.write_bytes(_zip())
+    impostor = folder / "invalid.zip"
+    impostor.write_bytes(b"not an archive")
+    rejected = [impostor]
+    if use_symlinks:
+        local_link = folder / "alias.zip"
+        local_link.symlink_to(original)
+        outside = tmp_path / "chosen-other"
+        outside.mkdir()
+        other = outside / "backup.zip"
+        other.write_bytes(_zip())
+        external_link = folder / "external.zip"
+        external_link.symlink_to(other)
+        rejected.extend((local_link, external_link))
+    for path in rejected:
+        response = http.post("/api/ops/import", json={"archive": str(path)})
+        assert response.status_code in {400, 403}
+    assert not spawned
+    assert http.post("/api/ops/import", json={"archive": str(original)}).status_code == 200
+    assert spawned == [["import", str(original.resolve())]]

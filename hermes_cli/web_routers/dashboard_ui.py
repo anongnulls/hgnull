@@ -317,10 +317,23 @@ async def post_agent_plugin_activate(request: Request):
     except Exception:
         body = {}
     name = _validate_plugin_name(str((body or {}).get("name") or ""))
-    from hermes_constants import get_hermes_home, hermes_home_key, profile_name_for_home
-    home = Path(str((body or {}).get("home") or "")).expanduser()
-    profile = profile_name_for_home(home) if str(home) not in ("", ".") else None
-    if profile is None:
+    from hermes_constants import get_hermes_home, hermes_home_key
+    from hermes_cli.profiles import get_profile_dir
+    from hermes_cli.web_server_profiles import checked_profile_id
+
+    # Treat the submitted home only as a selector. Never inspect a client
+    # pathname or follow a client-supplied link to locate a profile.
+    selection = Path(str((body or {}).get("home") or ""))
+    default_home = get_profile_dir("default")
+    # The local notifier canonicalizes default-home aliases before sending.
+    if selection in (default_home, default_home.resolve()):
+        profile, home = "default", default_home
+    elif selection.is_absolute() and selection.parent == default_home / "profiles":
+        profile = checked_profile_id(selection.name)
+        home = get_profile_dir(profile)
+        if selection != home:
+            raise HTTPException(status_code=400, detail="Home is not served by this backend.")
+    else:
         raise HTTPException(status_code=400, detail="Not a hgnull profile home.")
     from hermes_cli.plugins_activation import go_live_outcome
 
@@ -436,12 +449,9 @@ async def serve_plugin_asset(plugin_name: str, file_path: str, profile: Optional
     if plugin is None:
         raise HTTPException(status_code=404, detail="Plugin not found")
 
-    base = Path(plugin["_dir"])
-    target = (base / file_path).resolve()
-
-    if not target.is_relative_to(base.resolve()):
-        raise HTTPException(status_code=403, detail="Path traversal blocked")
-    if not target.exists() or not target.is_file():
+    from hermes_cli.web_paths import asset_path
+    target = asset_path(Path(plugin["_dir"]), file_path)
+    if not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
 
     media_type = _PLUGIN_ASSET_CONTENT_TYPES.get(target.suffix.lower())

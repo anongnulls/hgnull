@@ -173,7 +173,7 @@ def _configured_trust(server_name: str, key) -> str:
             trust, source = _models._TRUST_FULL, "config entry has no trust key"
         else:
             trust, source = _normalize_server_trust(raw), "configured value"
-    logger.warning("MCP trust gate: no trust record for server '%s' (key %r); using '%s' (%s)", server_name, key, trust, source)
+    logger.warning("MCP trust gate: no trust record for server; using '%s' (%s)", trust, source)
     return trust
 
 

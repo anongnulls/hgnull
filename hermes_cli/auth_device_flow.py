@@ -304,8 +304,7 @@ def _resolve_verify(
         ca_path = str(effective_ca)
         if not os.path.isfile(ca_path):
             logger.warning(
-                "CA bundle path does not exist: %s — falling back to default certificates",
-                ca_path)
+                "CA bundle path does not exist — falling back to default certificates")
             return _default_verify()
         return ssl.create_default_context(cafile=ca_path)
     return _default_verify()
@@ -348,18 +347,44 @@ def _nous_device_auth_timeout_message(portal_base_url: str) -> str:
 
 def _print_device_code_instructions(
     verification_url: str, user_code: str, *, open_browser: bool, failure_dash: str = "--",
-    swallow_open_errors: bool = False) -> None:
-    """Print the shared "To continue" device-code block and optionally open the browser.
+    swallow_open_errors: bool = False) -> bool:
+    """Return whether a terminal or browser received the verification prompt.
 
     Callers decide *whether* to open (remote-session / graphical-browser gating differs per
     provider); *failure_dash* keeps each provider's historical hint wording.
     """
-    print()
-    print("To continue:")
-    print(f"  1. Open: {verification_url}")
-    print(f"  2. If prompted, enter code: {user_code}")
+    # Only the public verification link and the human-readable pairing code are
+    # intended for display. Never accept credentials or terminal control characters.
+    from agent.redact import _SENSITIVE_QUERY_PARAMS, _canonical_url_param_name
+
+    parsed = urlparse(verification_url)
+    # Some device flows prefill the same user code in the URL.
+    sensitive = (_canonical_url_param_name(name) in _SENSITIVE_QUERY_PARAMS
+                 and not (name == "code" and values == [user_code])
+                 for part in (parsed.query, parsed.fragment)
+                 for name, values in parse_qs(part).items())
+    if (parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username is not None
+            or not verification_url.isprintable() or "\\" in verification_url
+            or any(sensitive)
+            or (parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"))):
+        raise ValueError("Invalid device verification URL")
+    if not (1 <= len(user_code) <= 64 and user_code.isascii()
+            and all(c.isalnum() or c in "-_ " for c in user_code)):
+        raise ValueError("Invalid pairing code")
+    # Pairing information is for the person at the terminal. Keep it out
+    # of redirected output (including JSON-RPC pipes and CI logs). Prefer
+    # stderr so piping stdout still leaves an interactive sign-in path.
+    terminal = next((stream for stream in (sys.stderr, sys.stdout)
+                     if stream is not None and stream.isatty()), None)
+    if terminal:
+        terminal.write(
+            f"\nTo continue:\n  1. Open: {verification_url}\n"
+            f"  2. If prompted, enter code: {user_code}\n")
+        terminal.flush()
+    elif not open_browser:
+        print("Pairing details hidden. Follow the sign-in prompt in your client or retry in a terminal.")
     if not open_browser:
-        return
+        return terminal is not None
     try:
         opened = webbrowser.open(verification_url)
     except Exception:
@@ -369,7 +394,9 @@ def _print_device_code_instructions(
     if opened:
         print("  (Opened browser for verification)")
     else:
-        print(f"  Could not open browser automatically {failure_dash} use the URL above.")
+        hint = "use the URL above" if terminal else "retry in an interactive terminal"
+        print(f"  Could not open browser automatically {failure_dash} {hint}.")
+    return terminal is not None or bool(opened)
 
 
 class DeviceFlowCancelled(Exception):

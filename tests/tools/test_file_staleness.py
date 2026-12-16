@@ -9,6 +9,8 @@ warning-only for stale reads.
 Run with:  python -m pytest tests/tools/test_file_staleness.py -v
 """
 
+from tests.fixture_security import write_fixture
+
 import json
 import os
 import tempfile
@@ -143,8 +145,7 @@ class TestStalenessCheck(unittest.TestCase):
         self.assertTrue(json.loads(write_file_tool(self._tmpfile, "x\n", task_id="t2")).get("stale_write_blocked"))
 
         secret = "ghp_" + "A" * 40
-        with open(self._tmpfile, "w") as f:
-            f.write(f"token={secret}\n")
+        write_fixture(self._tmpfile, f"token={secret}\n")
         with patch("agent.redact._REDACT_ENABLED", True):
             read = json.loads(read_file_tool(self._tmpfile, task_id="t2"))
             self.assertNotIn(secret, read["content"])

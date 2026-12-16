@@ -20,6 +20,8 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
+import string
 import subprocess
 import sys
 import logging
@@ -372,20 +374,20 @@ def scoped_current_board(slug: str):
 
 # Slug = directory name: strict enough to stop traversal / separators, loose
 # enough for kebab-case. Display names (spaces, emoji) live in board.json.
-_BOARD_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9\-_]{0,63}$")
+_BOARD_SLUG_CHARS = {c: c.lower() for c in string.ascii_letters + string.digits + "-_"}
 
 
 def _normalize_board_slug(slug: Optional[str]) -> Optional[str]:
-    """Lowercase + strip a slug; validate; return ``None`` for empty."""
-    s = str(slug).strip().lower() if slug is not None else ""
+    """Build the directory name only from the board alphabet, before Unicode case folding."""
+    s = str(slug).strip() if slug is not None else ""
     if not s:
         return None
-    if not _BOARD_SLUG_RE.match(s):
-        raise ValueError(
-            f"invalid board slug {slug!r}: must be 1-64 chars, lowercase "
-            f"alphanumerics / hyphens / underscores, not starting with '-' or '_'"
-        )
-    return s
+    if len(s) <= 64 and s[0] not in "-_" and all(c in _BOARD_SLUG_CHARS for c in s):
+        return "".join(_BOARD_SLUG_CHARS[c] for c in s)
+    raise ValueError(
+        f"invalid board slug {slug!r}: must be 1-64 chars, ASCII "
+        f"alphanumerics / hyphens / underscores, not starting with '-' or '_'"
+    )
 
 
 def _slug_or_default(board: Optional[str]) -> str:
@@ -405,20 +407,45 @@ def kanban_home() -> Path:
     fork the board per profile and break the dispatcher/worker handoff."""
     override = os.environ.get("HGNULL_KANBAN_HOME", "").strip()
     if override:
-        return Path(override).expanduser()
+        # Give configured scratch boards a stable absolute identity before the
+        # delegation fence checks the resolved root and the pinned database.
+        return Path(override).expanduser().absolute()
     from hermes_constants import get_default_hermes_root
     return get_default_hermes_root()
+
+
+def _board_child(root: Path, *parts: str) -> Path:
+    """Only descend through ordinary entries under a configured Kanban root.
+
+    The root or an explicit environment pin is owner-selected. A board,
+    metadata file or task artifact must not redirect to another location.
+    """
+    child = root
+    for part in parts:
+        if (not part or part in (".", "..") or any(c in part for c in "/\\:\0")
+                or (hasattr(os.path, "isreserved") and os.path.isreserved(part))):
+            raise ValueError("invalid board path component")
+        child = child / os.path.basename(part)
+        try:
+            info = child.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("linked board paths are not supported")
+        if not stat.S_ISDIR(info.st_mode) and (not stat.S_ISREG(info.st_mode) or info.st_nlink > 1):
+            raise ValueError("expected an ordinary board file")
+    return child
 
 
 def boards_root() -> Path:
     """``<root>/kanban/boards`` — parent of the *additional* named boards.
     ``default`` is deliberately not here (its DB stays at ``<root>/kanban.db``)."""
-    return kanban_home() / "kanban" / "boards"
+    return _board_child(kanban_home(), "kanban", "boards")
 
 
 def current_board_path() -> Path:
     """``<root>/kanban/current`` — one-line slug written by ``boards switch``; absent = ``default``."""
-    return kanban_home() / "kanban" / "current"
+    return _board_child(kanban_home(), "kanban", "current")
 
 
 def get_current_board() -> str:
@@ -454,13 +481,11 @@ def get_current_board() -> str:
             # utf-8-sig read fix (ours): tolerate BOM-persisted current-board files.
             val = f.read_text(encoding="utf-8-sig").strip()
             if val:
-                try:
-                    normed = _normalize_board_slug(val)
-                    if normed and board_exists(normed):
-                        return normed
-                except ValueError:
-                    pass
-    except OSError:
+                normed = _normalize_board_slug(val)
+                if normed and board_exists(normed):
+                    return normed
+    except (OSError, ValueError):
+        # A rejected selection path is as unusable as a malformed slug.
         pass
     return DEFAULT_BOARD
 
@@ -488,7 +513,7 @@ def board_dir(board: Optional[str] = None) -> Path:
     only (board.json, workspaces/, logs/) — its DB stays at ``<root>/kanban.db``
     for back-compat (:func:`kanban_db_path`).
     """
-    return boards_root() / _slug_or_default(board)
+    return _board_child(boards_root(), _slug_or_default(board))
 
 
 def board_exists(board: Optional[str] = None) -> bool:
@@ -557,8 +582,8 @@ def _board_path(
     if slug is None:
         slug = get_current_board()
     if slug == DEFAULT_BOARD:
-        return kanban_home().joinpath(*default_parts)
-    return board_dir(slug) / leaf
+        return _board_child(kanban_home(), *default_parts)
+    return _board_child(board_dir(slug), leaf)
 
 
 def kanban_db_path(board: Optional[str] = None) -> Path:
@@ -579,9 +604,15 @@ def attachments_root(board: Optional[str] = None) -> Path:
     return _board_path("HGNULL_KANBAN_ATTACHMENTS_ROOT", board, ("kanban", "attachments"), "attachments")
 
 
+def _task_component(task_id: str) -> str:
+    if not isinstance(task_id, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}", task_id):
+        raise ValueError("invalid task id")
+    return os.path.basename(task_id)
+
+
 def task_attachments_dir(task_id: str, board: Optional[str] = None) -> Path:
     """Return the per-task attachment directory ``<root>/<task_id>/``."""
-    return attachments_root(board=board) / task_id
+    return _board_child(attachments_root(board=board), _task_component(task_id))
 
 
 def worker_logs_dir(board: Optional[str] = None) -> Path:
@@ -1206,6 +1237,11 @@ def create_task(
         if board_default:
             workspace_path = str(board_default)
 
+    if workspace_path or project_repo:
+        from hermes_cli.managed_paths import check_saved_workspace
+
+        check_saved_workspace(Path(workspace_path or project_repo))
+
     # Retry once on the extremely unlikely id collision.
     for attempt in range(2):
         task_id = _new_task_id()
@@ -1691,20 +1727,10 @@ def _safe_attachment_name(raw: str) -> str:
     name = (raw or "").replace("\\", "/").split("/")[-1].strip()
     name = "".join(ch for ch in name if ch.isprintable() and ch not in "\x00").strip()
     name = name.lstrip(".").strip()
-    if not name:
+    name = name[:200]
+    if not name or ":" in name or (hasattr(os.path, "isreserved") and os.path.isreserved(name)):
         raise ValueError("invalid attachment filename")
-    return name[:200]
-
-
-def _collision_free_path(dest_dir: Path, safe_name: str) -> Path:
-    """``foo.pdf`` -> ``foo.pdf``, ``foo (1).pdf``, ... first one that doesn't exist."""
-    stem, dot, ext = safe_name.partition(".")
-    candidate = safe_name
-    n = 1
-    while (dest_dir / candidate).exists():
-        candidate = f"{stem} ({n}){dot}{ext}"
-        n += 1
-    return dest_dir / candidate
+    return os.path.basename(name)
 
 
 def store_attachment_bytes(
@@ -1720,22 +1746,17 @@ def store_attachment_bytes(
         max_bytes = KANBAN_ATTACHMENT_MAX_BYTES
     if len(data) > max_bytes:
         raise AttachmentTooLarge(f"attachment exceeds {max_bytes // (1024 * 1024)} MB limit")
+    from hermes_cli.kanban_task_files import new_attachment
+
     safe_name = _safe_attachment_name(filename)
     dest_dir = task_attachments_dir(task_id, board=board)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = _collision_free_path(dest_dir, safe_name)
-    dest_path.write_bytes(data)
-    try:
+    with new_attachment(dest_dir, safe_name) as (dest_path, out):
+        with out:
+            out.write(data)
         return add_attachment(
-            conn, task_id, filename=dest_path.name, stored_path=str(dest_path.resolve()),
+            conn, task_id, filename=dest_path.name, stored_path=str(dest_path),
             content_type=content_type, size=len(data), uploaded_by=uploaded_by,
         )
-    except Exception:
-        # Don't leave an orphan blob if the metadata insert fails (most
-        # commonly: the task id doesn't exist).
-        with contextlib.suppress(OSError):
-            dest_path.unlink(missing_ok=True)
-        raise
 
 
 def add_attachment(
@@ -2198,6 +2219,39 @@ def claim_review_task(
         if run_id is None:
             return None
         return get_task(conn, task_id)
+
+
+def _owns_open_claim(conn: sqlite3.Connection, task: Task) -> bool:
+    """Check both ownership fields under the caller's write transaction.
+
+    A new run can reuse the same host and PID. A reassignment can change
+    the lock on the same run. Neither belongs to the original claimant.
+    """
+    return conn.execute(
+        "SELECT 1 FROM tasks t JOIN task_runs r ON r.id = t.current_run_id AND r.task_id = t.id "
+        "WHERE t.id = ? AND t.status = 'running' AND t.current_run_id = ? AND t.claim_lock = ? "
+        "AND r.claim_lock = t.claim_lock AND r.ended_at IS NULL",
+        (task.id, task.current_run_id, task.claim_lock),
+    ).fetchone() is not None
+
+
+def release_workspace_claim(conn: sqlite3.Connection, task: Task) -> bool:
+    """Undo an unstarted manual claim without changing the retry budget."""
+    with write_txn(conn):
+        if not _owns_open_claim(conn, task):
+            return False
+        retry = _retry_status_for_run(conn, task.id, task.current_run_id)
+        released = conn.execute(
+            "UPDATE tasks SET status = ?, claim_lock = NULL, claim_expires = NULL, worker_started_at = NULL "
+            "WHERE id = ? AND worker_pid IS NULL", (retry, task.id),
+        )
+        if released.rowcount != 1:
+            return False
+        _record_reclaim(
+            conn, task.id, {}, error="Manual claim could not prepare the workspace",
+            payload={"manual": True, "reason": "workspace_failed", "retry_status": retry},
+        )
+        return True
 
 
 def _retry_status_for_run(
@@ -3981,31 +4035,20 @@ def gc_worker_logs(*, older_than_seconds: int = 30 * 24 * 3600, board: Optional[
 def worker_log_path(task_id: str, *, board: Optional[str] = None) -> Path:
     """Worker log path (may not exist). The dispatcher always passes ``board``
     explicitly to avoid resolution ambiguity."""
-    return worker_logs_dir(board=board) / f"{task_id}.log"
+    return _board_child(worker_logs_dir(board=board), f"{_task_component(task_id)}.log")
 
 
 def read_worker_log(
     task_id: str, *, tail_bytes: Optional[int] = None, board: Optional[str] = None,
 ) -> Optional[str]:
     """Worker log text (last ``tail_bytes`` when set); None when the file is missing."""
-    path = worker_log_path(task_id, board=board)
-    if not path.exists():
-        return None
+    from hermes_cli.kanban_task_files import read_log
+
     try:
-        if tail_bytes is None:
-            return path.read_text(encoding="utf-8-sig", errors="replace")
-        size = path.stat().st_size
-        with open(path, "rb") as f:
-            if size > tail_bytes:
-                f.seek(size - tail_bytes)
-                # Skip the partial first line unless the window has no newline
-                # at all (readline() would eat everything).
-                probe = f.tell()
-                if not f.readline().endswith(b"\n") and f.tell() >= size:
-                    f.seek(probe)
-            return f.read().decode("utf-8", errors="replace")
-    except OSError:
+        path = worker_log_path(task_id, board=board)
+    except ValueError:
         return None
+    return read_log(path, tail_bytes)[0]
 
 
 # --- Assignee enumeration (known profiles + per-profile board stats) ---

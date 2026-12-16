@@ -4,29 +4,20 @@ Perform code reviews on local changes before pushing, or review open PRs on GitH
 
 ## Prerequisites
 
-- Authenticated with GitHub (see `github-auth` skill)
+- Authenticated with GitHub (see `auth.md`)
 - Inside a git repository
 
 ### Setup (for PR interactions)
 
-```bash
-if command -v gh &>/dev/null && gh auth status &>/dev/null; then
-  AUTH="gh"
-else
-  AUTH="git"
-  if [ -z "$GITHUB_TOKEN" ]; then
-    if _hermes_env="${HGNULL_HOME:-$HOME/.hgnull}/.env"; [ -f "$_hermes_env" ] && grep -q "^GITHUB_TOKEN=" "$_hermes_env"; then
-      GITHUB_TOKEN=$(grep "^GITHUB_TOKEN=" "$_hermes_env" | head -1 | cut -d= -f2 | tr -d '\n\r')
-    elif grep -q "github.com" ~/.git-credentials 2>/dev/null; then
-      GITHUB_TOKEN=$(uv run python "${HGNULL_HOME:-$HOME/.hgnull}/skills/github/github-auth/scripts/git-credential-token.py")
-    fi
-  fi
-fi
+Set `GITHUB_SKILL_DIR` to the trusted skill directory. Stop if setup fails. Use the
+examples for the detected method. When working outside a repository, supply
+the intended owner and repository explicitly.
 
-REMOTE_URL=$(git remote get-url origin)
-OWNER_REPO=$(echo "$REMOTE_URL" | sed -E 's|.*github\.com[:/]||; s|\.git$||')
-OWNER=$(echo "$OWNER_REPO" | cut -d/ -f1)
-REPO=$(echo "$OWNER_REPO" | cut -d/ -f2)
+```bash
+source "${GITHUB_SKILL_DIR:?Set the trusted GitHub skill directory}/scripts/gh-env.sh" || exit 1
+OWNER=$GH_OWNER
+REPO=$GH_REPO
+OWNER_REPO=$GH_OWNER_REPO
 ```
 
 ---
@@ -129,7 +120,7 @@ PR_NUMBER=123
 
 # Get PR details
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "
 import sys, json
@@ -142,7 +133,7 @@ print(f\"Body:\n{pr['body']}\")"
 
 # List changed files
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/files \
   | python -c "
 import sys, json
@@ -183,7 +174,7 @@ gh pr comment 123 --body "Overall looks good, a few suggestions below."
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/issues/$PR_NUMBER/comments \
   -d '{"body": "Overall looks good, a few suggestions below."}'
 ```
@@ -209,12 +200,12 @@ gh api repos/$OWNER/$REPO/pulls/123/comments \
 ```bash
 # Get the head commit SHA
 HEAD_SHA=$(curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['head']['sha'])")
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/comments \
   -d "{
     \"body\": \"This could be simplified with a list comprehension.\",
@@ -239,12 +230,12 @@ gh pr review 123 --comment --body "Some suggestions, nothing blocking."
 
 ```bash
 HEAD_SHA=$(curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['head']['sha'])")
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews \
   -d "{
     \"commit_id\": \"$HEAD_SHA\",
@@ -322,8 +313,7 @@ When the user asks you to "review PR #N", "look at this PR", or gives you a PR U
 ### Step 1: Set up environment
 
 ```bash
-source "${HGNULL_HOME:-$HOME/.hgnull}/skills/github/github-auth/scripts/gh-env.sh"
-# Or run the inline setup block from the top of this skill
+source "${GITHUB_SKILL_DIR:?Set the trusted GitHub skill directory}/scripts/gh-env.sh" || exit 1
 ```
 
 ### Step 2: Gather PR context
@@ -342,11 +332,11 @@ gh pr checks 123
 PR_NUMBER=123
 
 # PR details (title, author, description, branch)
-curl -s -H "Authorization: token $GITHUB_TOKEN" \
+curl -s --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER
 
 # Changed files with line counts
-curl -s -H "Authorization: token $GITHUB_TOKEN" \
+curl -s --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER/files
 ```
 
@@ -404,13 +394,13 @@ gh pr review $PR_NUMBER --request-changes --body "Found a few issues — see inl
 
 **With curl — atomic review with multiple inline comments:**
 ```bash
-HEAD_SHA=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
+HEAD_SHA=$(curl -s --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['head']['sha'])")
 
 # Build the review JSON — event is APPROVE, REQUEST_CHANGES, or COMMENT
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER/reviews \
   -d "{
     \"commit_id\": \"$HEAD_SHA\",

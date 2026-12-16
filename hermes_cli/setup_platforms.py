@@ -54,14 +54,14 @@ def save_prompted(env_var: str, question: str, *, password: bool = False, succes
                    skip_msg: str | None = None, transform=None) -> str:
     """Prompt, persist the (optionally transformed) answer when non-empty, and report either way.
 
-    ``success_msg`` may reference ``{value}``. Returns the raw answer ("" when skipped).
+    Legacy {value} placeholders show a fixed marker. Only the caller gets the raw answer.
     """
     from hermes_cli.setup import print_success, print_warning, prompt, save_env_value
     value = prompt(question, password=password)
     if value:
         save_env_value(env_var, transform(value) if transform else value)
         if success_msg:
-            print_success(success_msg.format(value=value))
+            print_success(success_msg.format(value="[hidden]"))
     elif skip_msg:
         print_warning(skip_msg)
     return value
@@ -76,8 +76,8 @@ def _save_allowlist(env_var: str, users: str, success_msg: str) -> None:
 
 def _prompt_allowlist(env_var: str, question: str, success_msg: str, open_msg: str, preset: str | None = None) -> str:
     """Persist ``preset`` (or the prompted answer) as an allowlist, warning when it stays open."""
-    from hermes_cli.setup import print_info, prompt
-    users = prompt(question) if preset is None else preset
+    from hermes_cli.setup import print_info, prompt_text
+    users = prompt_text(question) if preset is None else preset
     if users:
         _save_allowlist(env_var, users, success_msg)
     else:
@@ -91,8 +91,9 @@ def _save_port(env_var: str, value: str, default: str) -> None:
     if not value:
         return
     try:
-        save_env_value(env_var, str(int(value)))
-        print_success(f"Webhook port set to {value}")
+        port = int(value)
+        save_env_value(env_var, str(port))
+        print_success("Webhook port saved")
     except ValueError:
         print_warning(f"Invalid port number, using default {default}")
 
@@ -110,13 +111,13 @@ def _prompt_telegram_bot_token() -> str | None:
 
 def _telegram_allowlist_nudge() -> None:
     """Existing config kept as-is: warn when it has no user allowlist."""
-    from hermes_cli.setup import get_env_value, print_info, prompt, prompt_yes_no
+    from hermes_cli.setup import get_env_value, print_info, prompt_text, prompt_yes_no
     if get_env_value("TELEGRAM_ALLOWED_USERS"):
         return
     print_info("⚠️  Telegram has no user allowlist - anyone can use your bot!")
     if prompt_yes_no("Add allowed users now?", True):
         print_info("   To find your Telegram user ID: message @userinfobot")
-        allowed_users = prompt("Allowed user IDs (comma-separated)")
+        allowed_users = prompt_text("Allowed user IDs (comma-separated)")
         if allowed_users:
             _save_allowlist("TELEGRAM_ALLOWED_USERS", allowed_users, "Telegram allowlist configured")
 
@@ -147,7 +148,7 @@ def _obtain_telegram_token():
 
 def _setup_telegram():
     """Configure Telegram bot credentials and allowlist."""
-    from hermes_cli.setup import _info, print_info, print_header, print_success, prompt, prompt_yes_no, save_env_value
+    from hermes_cli.setup import _info, print_info, print_header, print_success, prompt_text, prompt_yes_no, save_env_value
     print_header("Telegram")
     if declines_reconfigure("Telegram", "Reconfigure Telegram?", "TELEGRAM_BOT_TOKEN"):
         _telegram_allowlist_nudge()
@@ -164,9 +165,9 @@ def _setup_telegram():
     allowed_users = None
     detected_id = str(getattr(setup_result, "owner_user_id", None) or "")
     if detected_id:
-        print_success(f"Detected your Telegram user ID: {detected_id}")
+        print_success("Detected the Telegram account that created the bot")
         if prompt_yes_no("Allow this Telegram account to use the bot?", True):
-            extra = prompt("Additional allowed user IDs (comma-separated, optional)")
+            extra = prompt_text("Additional allowed user IDs (comma-separated, optional)")
             allowed_users = ",".join(dict.fromkeys([detected_id, *filter(None, extra.replace(" ", "").split(","))]))
     allowed_users = _prompt_allowlist(
         "TELEGRAM_ALLOWED_USERS", "Allowed user IDs (comma-separated, leave empty for open access)",
@@ -179,9 +180,9 @@ def _setup_telegram():
     if not first_user_id:
         print_info("   You can also set this later by typing /sethome in your Telegram chat.")
         save_prompted("TELEGRAM_HOME_CHANNEL", "Home channel ID (leave empty to set later)")
-    elif prompt_yes_no(f"Use your user ID ({first_user_id}) as the home channel?", True):
+    elif prompt_yes_no("Use the first allowed Telegram user as the home channel?", True):
         save_env_value("TELEGRAM_HOME_CHANNEL", first_user_id)
-        print_success(f"Telegram home channel set to {first_user_id}")
+        print_success("Telegram home channel set to the first allowed user")
     else:
         save_prompted("TELEGRAM_HOME_CHANNEL", "Home channel ID (or leave empty to set later with /sethome in Telegram)")
 
@@ -194,7 +195,7 @@ def _setup_telegram():
 
 def _setup_webhooks():
     """Configure webhook integration."""
-    from hermes_cli.setup import _info, print_header, print_success, print_warning, prompt, save_env_value
+    from hermes_cli.setup import _info, print_header, print_success, print_warning, prompt_text, save_env_value
     print_header("Webhooks")
     if declines_reconfigure("Webhooks", "Reconfigure webhooks?", "WEBHOOK_ENABLED"):
         return
@@ -204,7 +205,7 @@ def _setup_webhooks():
     print_warning("   (Docker, VM, etc.) to limit blast radius from prompt injection.")
     print()
     _info("   Full guide: https://github.com/tenignull/hgnull", None)
-    _save_port("WEBHOOK_PORT", prompt("Webhook port (default 8644)"), "8644")
+    _save_port("WEBHOOK_PORT", prompt_text("Webhook port (default 8644)"), "8644")
     save_prompted("WEBHOOK_SECRET", "Global HMAC secret (shared across all routes)", password=True,
                    success_msg="Webhook secret saved",
                    skip_msg="No secret set — you must configure per-route secrets in config.yaml")

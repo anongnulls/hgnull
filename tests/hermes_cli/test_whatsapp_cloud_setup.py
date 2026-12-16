@@ -94,7 +94,7 @@ class TestWabaIdValidator:
 def isolated_home(tmp_path, monkeypatch):
     """Redirect HGNULL_HOME so save_env_value writes into a temp .env."""
     home = tmp_path / "home"
-    hermes = home / ".hermes"
+    hermes = home / ".hgnull"
     hermes.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setenv("HGNULL_HOME", str(hermes))
@@ -168,10 +168,24 @@ class TestWizardFlow:
         assert verify_token is not None
         # secrets.token_urlsafe(32) produces ~43 chars (base64-of-32-bytes)
         assert len(verify_token) >= 32
-        # Should also be echoed to user output so they can paste into Meta
-        assert verify_token in buf.getvalue()
+        output = buf.getvalue()
+        assert "WHATSAPP_CLOUD_VERIFY_TOKEN" in output
+        # A second run with empty answers keeps the credentials. Neither the
+        # default prompts nor the summary may reveal any existing values.
+        prompts = []
 
+        def accept_default(prompt):
+            prompts.append(prompt)
+            return ""
 
+        monkeypatch.setattr("builtins.input", accept_default)
+        with redirect_stdout(buf):
+            assert run_whatsapp_cloud_setup() == 0
+        assert _env_value(isolated_home, "WHATSAPP_CLOUD_VERIFY_TOKEN") == verify_token
+        transcript = buf.getvalue() + "".join(prompts)
+        assert transcript.count("WHATSAPP_CLOUD_VERIFY_TOKEN from the active profile’s .env") == 4
+        for field in (verify_token[:8], "EAA" + "x" * 10, "01234567", "15551234567"):
+            assert field not in transcript
 
 
 # =========================================================================
@@ -186,11 +200,10 @@ class TestProfilePolishGuidance:
     place rather than leaving them to figure it out on their own."""
 
 
-    def test_polish_block_deeplinks_when_waba_id_known(
+    def test_polish_block_keeps_account_id_out_of_output(
         self, isolated_home, monkeypatch
     ):
-        """If the user gave us the WABA ID earlier in the wizard, the
-        Business Manager URL should pre-select their account."""
+        """Point to Business Manager without publishing the saved account ID."""
         waba = "987654321098765"
         inputs = iter([
             "",
@@ -206,7 +219,28 @@ class TestProfilePolishGuidance:
         with redirect_stdout(buf):
             run_whatsapp_cloud_setup()
         out = buf.getvalue()
-        # Deep-linked URL with the user's WABA pre-selected
-        assert f"waba_id={waba}" in out
-        # Without WABA, we tell the user they'll need to pick their account
-        assert "select your WhatsApp Business Account" not in out
+        assert _env_value(isolated_home, "WHATSAPP_CLOUD_WABA_ID") == waba
+        assert waba not in out
+        assert "business.facebook.com/wa/manage/phone-numbers/" in out
+        assert "select your WhatsApp Business Account" in out
+
+
+@pytest.mark.parametrize("reply", ["", "n"])
+def test_verify_token_kept_in_environment(isolated_home, monkeypatch, capsys, reply):
+    from plugins.platforms.whatsapp_cloud import setup_wizard as wizard
+
+    key = "WHATSAPP_CLOUD_VERIFY_TOKEN"
+    marker = "fixture-" + reply + "-only"
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+    monkeypatch.setenv(key, marker)
+    monkeypatch.setattr(wizard, "_CREDENTIAL_STEPS", ())
+    monkeypatch.setattr(wizard, "_step_optional_ids", lambda: None)
+    monkeypatch.setattr(wizard, "_step_allowlist", lambda: None)
+    monkeypatch.setattr("builtins.input", lambda *args: reply)
+    assert run_whatsapp_cloud_setup() == 0
+    output = capsys.readouterr().out
+    assert "Keeping existing verify token" in output
+    assert marker not in output
+    assert output.count(f"{key} from the process environment") == 2
+    assert f"{key} from the active profile" not in output
+    assert _env_value(isolated_home, key) is None

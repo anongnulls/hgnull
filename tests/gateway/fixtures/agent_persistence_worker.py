@@ -1,4 +1,6 @@
 """Real AIAgent in a separate interpreter, using only the worker transport."""
+from tests.fixture_security import write_fixture
+
 import json
 import os
 from pathlib import Path
@@ -77,7 +79,7 @@ def main():
         finished = store.finish()
         receipt = {'result': result['final_response'], 'failed': result.get('failed'),
                    'context': context, 'finished': finished, 'opens': opens, 'fds': writable_fds(), 'refusals': refusals}
-        Path(command['receipt']).write_text(json.dumps(receipt, default=str))
+        write_fixture(Path(command['receipt']), json.dumps(receipt, default=str))
     finally:
         agent._end_session_on_close = False  # session lifecycle belongs to the authority
         agent.close()

@@ -34,6 +34,7 @@ def test_token_in_the_profile_env_only_turns_auth_on(tmp_path, monkeypatch):
 
 def test_peer_tokens_without_a_name_fail_closed(monkeypatch):
     # A bare token (no ``name:``) is a request for auth that parses to zero pairs.
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_PEER_TOKENS", "vibe_abc123")
     monkeypatch.delenv("A2A_BEARER_TOKEN", raising=False)
     ctx = security.A2ASecurityContext.capture()
@@ -52,6 +53,7 @@ def test_unusable_peer_tokens_preserve_shared_bearer_and_warn(monkeypatch, caplo
 
     from tests.plugins.test_a2a_plugin import _make_live_adapter, _post_json, _send_body
 
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     monkeypatch.setenv("A2A_PEER_TOKENS", "vibe_abc123")
     monkeypatch.setenv("A2A_BEARER_TOKEN", "shared-secret-123")
     monkeypatch.setenv("A2A_HOST", "127.0.0.1")

@@ -41,10 +41,9 @@ async def send_media_retrying(
             if attempt >= kinds.SAME_REQUEST_ATTEMPTS - 1 or kinds.send_error_kind(exc) not in _RETRYABLE:
                 setattr(exc, _REQUEST_ERROR_ATTR, True)
                 raise
-            from plugins.platforms.telegram.adapter import _redact_telegram_error_text
             delay = kinds.same_request_backoff(attempt)
-            logger.warning("[Telegram] %s not sent (attempt %d/%d), retrying in %.0fs: %s", what, attempt + 1,
-                           kinds.SAME_REQUEST_ATTEMPTS, delay, _redact_telegram_error_text(exc))
+            logger.warning("[Telegram] Media not sent (attempt %d/%d), retrying in %.0fs: %s",
+                           attempt + 1, kinds.SAME_REQUEST_ATTEMPTS, delay, type(exc).__name__)
             await asyncio.sleep(delay)
             if reset_media is not None:
                 reset_media()
@@ -66,7 +65,7 @@ def unconfirmed_media_result(error: Exception, what: str, *, as_failure: bool = 
         return None
     from plugins.platforms.telegram.adapter import _redact_telegram_error_text
     safe_error = _redact_telegram_error_text(error)
-    logger.warning("[Telegram] %s unconfirmed (it may already be in the chat, not resending): %s", what, safe_error)
+    logger.warning("[Telegram] Media unconfirmed (it may already be in the chat, not resending): %s", type(error).__name__)
     if as_failure:
         return SendResult(success=False, error=safe_error, retryable=False,
                           raw_response={"delivery_uncertain": True, "failure_notice_sent": True})

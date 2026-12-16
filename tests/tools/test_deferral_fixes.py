@@ -20,6 +20,8 @@ The bugs, as reproduced before the fix:
    that cannot occur with the Lucene IDF variant.
 """
 
+from tests.fixture_security import mentions_host
+
 from tools.mcp.models import get_runtime_store as _get_mcp_runtime_store
 _mcp_store = _get_mcp_runtime_store()
 import json
@@ -197,7 +199,7 @@ class TestShortDescSentenceBoundary:
 
     def test_hostname_does_not_truncate(self):
         s = _short_desc("Fetch a page from api.github.com and return the JSON body.")
-        assert "api.github.com" in s
+        assert mentions_host(s, "api.github.com")
 
     def test_version_string_does_not_truncate(self):
         s = _short_desc("Upgrade to v1.2 of the schema and migrate all rows.")

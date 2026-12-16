@@ -98,7 +98,7 @@ it("signs a tab in once through an HttpOnly cookie and stores only a readiness m
 
     // The launch page's own script, as the browser runs it.
     const html = await (await fetch(`${origin}${url.pathname}`)).text();
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+    const script = html.match(/<script>([\s\S]*?)<\/script>/i)![1];
     const saved: Record<string, string> = {};
     let response: Response | undefined;
     let navigated = "";

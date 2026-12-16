@@ -95,6 +95,16 @@ class TestRegistration:
     def test_rejects_non_secretsource_instance(self):
         assert reg.register_source(object()) is False
 
+    @pytest.mark.parametrize("declaration,reason", [
+        ({"api_version": "private-version"}, "api_version_mismatch"),
+        ({"shape": "private-shape"}, "invalid_shape"),
+        ({"name": "private-name"}, "invalid_name"),
+    ])
+    def test_validation_reports_only_fixed_reason_codes(self, declaration, reason, caplog):
+        assert not reg.register_source(_make_source(**declaration))
+        assert reason in caplog.text
+        assert "private-" not in caplog.text
+
     def test_same_name_is_isolated_by_profile(self, tmp_path):
         from hermes_constants import (
             reset_hermes_home_override,

@@ -289,14 +289,36 @@ def notify_serve_backend(name: str, home: Path) -> Optional[dict[str, Any]]:
     """Ask the running dashboard / Desktop backend (``hgnull serve``, found through its host record) to
     run :func:`load_and_go_live` for ``name`` in ``home``. None when no backend is discovered;
     ``{"ok": False, "error": ...}`` when the attempt fails. Never raises."""
+    named_profile = False
     try:
         import json
         import urllib.request
         from gateway import host_rendezvous as hr
         from hermes_cli.url_utils import format_url_host
+        from hermes_constants import profile_layout_home, profile_layout_name
         record = _serve_backend_record()
         if record is None:
             return None
+        # Resolve a CLI home alias here, never a path from an HTTP request.
+        # Classify and compare the same spelling. A parent step after a
+        # symlink can select a different root than the lexical grandparent.
+        normalized = profile_layout_home(home)
+        if normalized != home and not home.parent.is_dir():
+            raise ValueError("Unreachable profile selector")
+        home = normalized
+        profile = profile_layout_name(home)
+        named_profile = profile is not None
+        if profile is None:
+            home = home.resolve()
+        else:
+            from hermes_cli.profiles import get_profile_dir
+            registered = get_profile_dir(profile)
+            # A CLI launch root can be a symlink to the installation root.
+            # Normalize only that root. Never rebind a same-named foreign
+            # profile or dereference the leaf selected for the dashboard.
+            if (registered != home and registered.name == home.name
+                    and registered.parent.parent.samefile(home.parent.parent)):
+                home = registered
         token = hr.read_token(record.role)
         request = urllib.request.Request(
             f"http://{format_url_host(hr.dial_host(record))}:{record.port}"
@@ -311,6 +333,10 @@ def notify_serve_backend(name: str, home: Path) -> Optional[dict[str, Any]]:
     except HTTPError as exc:
         error = f"HTTP {exc.code}"
         exc.close()
+        if exc.code == 404 and named_profile:
+            # Give the eligibility rule without following the link or disclosing the home.
+            error += (". Live activation needs a named profile that resolves directly under "
+                      "the profiles directory. The CLI also accepts links to external homes")
     except Exception as exc:  # health: allow BLE001 -- best-effort boundary; tracebacks can expose credentials
         error = type(exc).__name__
     # Response bodies and exception messages can contain credentials or private URLs.
@@ -368,7 +394,7 @@ def activation_hint(result: dict[str, Any]) -> str:
     has_activation_details = bool(lines)
     if result.get("backend_error"):
         lines.insert(0, f"Dashboard / Desktop backend activation failed: {result['backend_error']}. "
-                     "Restart that backend to load the plugin.")
+                     "Restart the backend serving this profile or quit and reopen Desktop.")
     if missing := act.get("missing_dependencies"):
         return "\n".join([*lines, dependency_restart_hint(missing, act.get("missing_in") or [])])
     if error := act.get("load_error"):

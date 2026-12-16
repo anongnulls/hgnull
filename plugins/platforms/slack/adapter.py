@@ -56,7 +56,7 @@ from plugins.platforms.slack.adapter_config_readers import (
 from gateway.platforms.base import (
     gateway_trust_env, BasePlatformAdapter, ExecApprovalPrompt,
     SendResult, SUPPORTED_DOCUMENT_TYPES, SUPPORTED_VIDEO_TYPES, _TEXT_INJECT_EXTENSIONS,
-    is_host_excluded_by_no_proxy, resolve_proxy_url, safe_proxy_url_for_log, ssrf_redirect_guard, describe_proxy_error,
+    is_host_excluded_by_no_proxy, resolve_proxy_url, ssrf_redirect_guard, describe_proxy_error,
     cache_document_from_bytes_async, cache_video_from_bytes_async,
 )
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
@@ -880,9 +880,7 @@ def _resolve_slack_proxy_url() -> Optional[str]:
         return None
     normalized = proxy_url.lower()
     if not normalized.startswith(("http://", "https://")):
-        logger.info(
-            "[Slack] Ignoring unsupported proxy scheme for Slack transport: %s",
-            safe_proxy_url_for_log(proxy_url))
+        logger.info("[Slack] Ignoring unsupported proxy scheme for Slack transport")
         return None
     if any(is_host_excluded_by_no_proxy(host) for host in _SLACK_PROXY_HOSTS):
         logger.info("[Slack] NO_PROXY bypasses Slack proxy configuration")
@@ -904,7 +902,7 @@ def _slack_dedup_ttl_seconds() -> float:
             if value > 0:
                 return value
         except ValueError:
-            logger.warning("[Slack] Invalid SLACK_DEDUP_TTL_SECONDS=%r; using default", raw)
+            logger.warning("[Slack] Invalid SLACK_DEDUP_TTL_SECONDS; using default")
     return 3600.0  # 1 hour — covers Slack reconnect redelivery windows
 
 
@@ -1767,13 +1765,15 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         raw_token = self.config.token
         # Scoped read: a secondary profile missing SLACK_APP_TOKEN must not inherit the default's app (#59739).
         app_token = _get_scoped_secret("SLACK_APP_TOKEN")
-        for env_name, value in (("SLACK_BOT_TOKEN", raw_token), ("SLACK_APP_TOKEN", app_token)):
-            if not value:
-                self._fatal_missing_env(env_name)
-                return False
+        if not raw_token:
+            self._fatal_missing_env("SLACK_BOT_TOKEN")
+            return False
+        if not app_token:
+            self._fatal_missing_env("SLACK_APP_TOKEN")
+            return False
         proxy_url = _resolve_slack_proxy_url()
         if proxy_url:
-            logger.info("[Slack] Using proxy for Slack transport: %s", safe_proxy_url_for_log(proxy_url))
+            logger.info("[Slack] Using proxy for Slack transport")
         bot_tokens = _load_slack_bot_tokens(raw_token, quiet=False)
         lock_acquired = False
         try:
@@ -1820,8 +1820,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             self._hint_allow_bots()
             return True
         except Exception as e:  # pragma: no cover - defensive logging
-            proxy_error = describe_proxy_error(e, proxy_url)
-            logger.error("[Slack] Connection failed: %s", proxy_error or e, exc_info=not proxy_error)
+            logger.error("[Slack] Connection failed: %s", type(e).__name__)
             return False
         finally:
             if lock_acquired and not self._running:
@@ -1859,7 +1858,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
                 "appropriate (run 'hgnull slack manifest' if unsure), and (b) the other bot's "
                 "Slack user id is in SLACK_ALLOWED_USERS or GATEWAY_ALLOW_ALL_USERS=true. "
                 "Without these, bot events are silently dropped upstream of the allow_bots "
-                "gate.", _allow_bots_cfg)
+                "gate.", "mentions" if _allow_bots_cfg == "mentions" else "all")
 
     async def create_handoff_thread(self, parent_chat_id: str, name: str) -> Optional[str]:
         """Post a seed message and return its ``ts`` as the handoff ``thread_id``. Slack threads
@@ -2400,17 +2399,16 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             if _is_transient_transport_error(e):
                 # chat.update is idempotent: keep the message ID after a transport failure so a
                 # later edit can catch up, else every later tool update becomes a new post.
-                logger.error(
-                    "[Slack] transient chat.update failure on message %s in channel %s: %s",
-                    message_id, chat_id, e, exc_info=True)
+                logger.error("[Slack] transient chat.update failure: %s", type(e).__name__)
                 return SendResult(
                     success=False, error=str(e), retryable=True, error_kind="transient")
             # An HTTP 200 + ``ok=false`` reply raises too; its ``str()`` reads like a transport
             # failure ("status: 200") while the real cause is the body's error code.
             api_error = _slack_response_payload(getattr(e, "response", None)).get("error")
-            logger.error(
-                "[Slack] Failed to edit message %s in channel %s: api_error=%s: %s",
-                message_id, chat_id, api_error or "none", e, exc_info=True)
+            known_errors = ("message_not_found", "channel_not_found", "cant_update_message",
+                            "edit_window_closed", "not_in_channel", "missing_scope", "invalid_auth", "ratelimited")
+            reason = next((name for name in known_errors if name == api_error), "unknown")
+            logger.error("[Slack] Failed to edit message: api_error=%s (%s)", reason, type(e).__name__)
             return SendResult(success=False, error=str(e))
 
     async def delete_message(self, chat_id: str, message_id: str) -> bool:
@@ -2421,13 +2419,10 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             response = await self._get_client(chat_id).chat_delete(channel=chat_id, ts=message_id)
             if not (hasattr(response, "get") and response.get("ok") is False):
                 return True
-            logger.debug(
-                "[Slack] chat.delete returned ok=false for message %s in channel %s: %s",
-                message_id, chat_id, response.get("error", "unknown"))
+            logger.debug("[Slack] chat.delete returned ok=false")
             return False
         except Exception as e:  # pragma: no cover - best-effort cleanup
-            logger.debug(
-                "[Slack] Failed to delete message %s in channel %s: %s", message_id, chat_id, e)
+            logger.debug("[Slack] Failed to delete message: %s", type(e).__name__)
             return False
 
     # Native streaming (chat.startStream/appendStream/stopStream). Unlike Telegram drafts a Slack
@@ -2834,7 +2829,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         raw = _extra_or_secret(self.config.extra, "allow_bots", "SLACK_ALLOW_BOTS", "none")
         value = str(raw).lower().strip()
         if value not in {"none", "mentions", "all"}:
-            logger.warning("[Slack] Unknown allow_bots=%r; treating as 'none'", raw)
+            logger.warning("[Slack] Unknown allow_bots setting; treating as 'none'")
             return "none"
         return value
 
@@ -2912,7 +2907,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             except Exception as exc:
                 if not self._is_retryable_upload_error(exc) or attempt >= attempts - 1:
                     raise
-                logger.debug("[Slack] %s retry %d/2 for %s: %s", label, attempt + 1, file_path, exc)
+                logger.debug("[Slack] upload retry %d/2: %s", attempt + 1, type(exc).__name__)
                 await asyncio.sleep(1.5 * (attempt + 1))
 
     async def _upload_file(
@@ -2945,8 +2940,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             return await self._upload_with_retry(
                 chat_id, file_path, filename, caption, thread_ts, metadata, label)
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error(
-                "[%s] Failed to send %s %s: %s", self.name, kind, file_path, e, exc_info=True)
+            logger.error("[Slack] Failed to send file: %s", type(e).__name__)
             return await self._send_failure_notice(
                 chat_id, caption, failure_notice, reply_to, metadata)
 
@@ -4541,13 +4535,8 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         # (vs. being silently filtered upstream by the app's event subscriptions — Socket Mode will not
         # deliver events the app manifest hasn't subscribed to). See #30091.
         if logger.isEnabledFor(logging.DEBUG):
-            _bot_profile = event.get("bot_profile") or {}
             logger.debug(
-                "[Slack] event received type=%s subtype=%s user=%s bot_id=%s bot_name=%s "
-                "channel=%s ts=%s thread_ts=%s", event.get("type"), event.get("subtype"),
-                event.get("user", "") or "", event.get("bot_id", "") or "",
-                (_bot_profile.get("name") if isinstance(_bot_profile, dict) else "") or "",
-                event.get("channel", ""), event.get("ts", ""), event.get("thread_ts", ""))
+                "[Slack] event received (bot=%s, threaded=%s)", bool(event.get("bot_id")), bool(event.get("thread_ts")))
         if event.get("subtype") == "message_changed":
             normalized = self._normalize_changed_message(event)
             if normalized is None:
@@ -4560,14 +4549,13 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         event_ts = event.get("_slack_changed_event_ts") or event.get("ts", "")
         dedup_team_id = self._event_team_id(event, payload, install_set=getattr(self, "_team_clients", None))
         if getattr(self, "_team_clients", None) and not dedup_team_id:
-            logger.info("[Slack] Ignoring event with no authenticated workspace: type=%s channel=%s",
-                        event.get("type"), event.get("channel", ""))
+            logger.info("[Slack] Ignoring event with no authenticated workspace")
             return None
         if event_ts and self._dedup.is_duplicate(self._workspace_event_id(dedup_team_id, event_ts)):
             return None
         channel_id = event.get("channel", "")
         if self._is_ignored_channel(channel_id):
-            logger.info("[Slack] Ignoring message in configured ignored channel %s", channel_id)
+            logger.info("[Slack] Ignoring message in configured ignored channel")
             return None
         # A Slack Connect external-org user can DM the bot even though their home workspace
         # never installed it. Their DM event carries the sender's org as the inner ``team``,
@@ -4586,9 +4574,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             event.get("channel_type") == "im" or str(channel_id).startswith("D")
             or str(event.get("_hermes_reaction_source_channel", "")).startswith("D"))
         if is_dm_event and self._is_foreign_author(author_team, dedup_team_id):
-            logger.info(
-                "[Slack] Ignoring DM from external-org user %s (team %s) in %s",
-                event.get("user"), author_team, channel_id)
+            logger.info("[Slack] Ignoring DM from external-org user")
             return None
         if await self._drop_bot_sender(event):
             return None
@@ -4611,9 +4597,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
             None, "", "file_share", "thread_broadcast", "me_message",
             "bot_message", "document_mention",
         ):
-            logger.debug(
-                "[Slack] Dropping non-conversational message subtype=%s in channel %s",
-                subtype, channel_id)
+            logger.debug("[Slack] Dropping non-conversational message")
             return None
         return event, dedup_team_id, channel_id
 
@@ -6598,7 +6582,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
                 try:
                     compiled.append(re.compile(pat, re.IGNORECASE))
                 except re.error as exc:
-                    logger.warning("[Slack] Invalid mention pattern %r: %s", pat, exc)
+                    logger.warning("[Slack] Invalid mention pattern: %s", type(exc).__name__)
         elif patterns is not None:
             logger.warning(
                 "[Slack] mention_patterns must be a list or string; got %s", type(patterns).__name__
@@ -6718,7 +6702,7 @@ async def _resolve_slack_user_dm(token: str, user_id: str) -> Optional[str]:
                 data.get("error", "unknown"))
             return None
     except Exception as e:
-        logger.warning("[Slack] conversations.open exception for %s: %s", user_id, describe_proxy_error(e, resolve_proxy_url()) or e)
+        logger.warning("[Slack] conversations.open exception: %s", type(e).__name__)
         return None
 
 
@@ -6830,8 +6814,8 @@ async def _standalone_send_media(
             caption_pending = False
             last_message_id = upload_result.get("message_id") or last_message_id
         except Exception as e:
-            warning = f"Failed to send media {media_path}: {(shown := describe_proxy_error(e, proxy)) or e}"
-            logger.error("[Slack] %s", warning, exc_info=not shown)
+            warning = f"Failed to send media {media_path}: {describe_proxy_error(e, proxy) or type(e).__name__}"
+            logger.error("[Slack] Failed to send media: %s", type(e).__name__)
             warnings.append(warning)
     if last_message_id is None and not uploaded_any and not text_to_send.strip():
         result: dict[str, Any] = {"error": "No deliverable text or media remained after processing"}
@@ -6966,6 +6950,7 @@ def interactive_setup() -> None:
     from hermes_cli.config import remove_env_value, save_env_value
     from hermes_cli.cli_output import (
         prompt, prompt_yes_no, print_header, print_info, print_success, print_warning)
+    from hermes_cli.secret_prompt import SecretPromptLabel
     from hermes_cli.setup_platforms import declines_reconfigure
 
     print_header("Slack")
@@ -6984,11 +6969,11 @@ def interactive_setup() -> None:
     # Write the manifest up-front for the "Create from manifest" flow.
     _write_slack_manifest_and_instruct()
     print()
-    bot_token = prompt("Slack Bot Token (xoxb-...)", password=True)
+    bot_token = prompt(SecretPromptLabel.SLACK_BOT, password=True)
     if not bot_token:
         return
     save_env_value("SLACK_BOT_TOKEN", bot_token)
-    app_token = prompt("Slack App Token (xapp-...)", password=True)
+    app_token = prompt(SecretPromptLabel.SLACK_APP, password=True)
     if app_token:
         save_env_value("SLACK_APP_TOKEN", app_token)
     print_success("Slack tokens saved")

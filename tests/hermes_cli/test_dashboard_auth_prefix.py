@@ -30,6 +30,8 @@ those rules surfaces before a Mission Control deploy.
 """
 from __future__ import annotations
 
+from tests.fixture_security import mentions_host
+
 import logging
 
 import pytest
@@ -389,7 +391,7 @@ class TestPublicUrlOverride:
         ]
         assert any(
             "HGNULL_DASHBOARD_PUBLIC_URL" in m
-            and "hermes.domain.com" in m
+            and mentions_host(m, "hermes.domain.com")
             and "scheme" in m
             for m in warnings
         ), f"expected a scheme warning, got: {warnings!r}"
@@ -656,13 +658,15 @@ class TestLoginPageWholeClassPrefix:
     byte-identical to today's output."""
 
     def test_login_page_fonts_need_no_prefix_behind_proxy(self, gated_app_proxied):
-        """The page's fonts are absolute Google Fonts URLs: nothing under the
-        mount to rewrite, and no root-absolute ``/fonts/`` URL to escape it."""
+        """System fonts require neither a mounted asset path nor a third-party request."""
         r = gated_app_proxied.get(
             "/login", headers={"X-Forwarded-Prefix": "/hermes"})
         assert r.status_code == 200
         assert "/fonts/" not in r.text
-        assert "https://fonts.googleapis.com/css2?" in r.text
+        assert "font-family: ui-sans-serif, system-ui" in r.text
+        assert "@font-face" not in r.text
+        assert not mentions_host(r.text, "fonts.googleapis.com")
+        assert not mentions_host(r.text, "fonts.gstatic.com")
 
     def test_login_page_byte_identical_without_prefix(self, gated_app_direct):
         # No X-Forwarded-Prefix: no data-prefix, bare-root hrefs — the

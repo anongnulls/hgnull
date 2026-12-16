@@ -6,18 +6,19 @@ import functools
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from hermes_cli.output_privacy import display_text
 from hermes_cli.colors import Colors, color
 
 
 def _mark(glyph: str, col: str):
-    return lambda text, detail="": print(f"  {color(glyph, col)} {text}" + (f" {color(detail, Colors.DIM)}" if detail else ""))
+    return lambda text, detail="": print(display_text(f"  {color(glyph, col)} {text}" + (f" {color(detail, Colors.DIM)}" if detail else "")))
 
 
 check_ok, check_warn, check_fail = _mark("✓", Colors.GREEN), _mark("⚠", Colors.YELLOW), _mark("✗", Colors.RED)
 
 
 def check_info(text: str):
-    print(f"    {color('→', Colors.CYAN)} {text}")
+    print(display_text(f"    {color('→', Colors.CYAN)} {text}"))
 
 
 def check_bool(cond, ok, bad, *, fail: bool = False):

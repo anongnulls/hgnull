@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
+
 from agent.route_verdicts import ROUTE_VERDICT_FIELDS
 
 logger = logging.getLogger(__name__)
@@ -154,8 +155,7 @@ def _reinstall(agent: Any, state: dict[str, Any]) -> None:
 
 
 def _warn_once(agent: Any, target: dict[str, Any], reason: str) -> None:
-    logger.warning("auxiliary.%s route %s/%s not used: %s; the voice turn runs on %s/%s",
-                   TASK, target["provider"], target["model"], reason, agent.provider, agent.model)
+    logger.warning("The configured voice route is unavailable. The voice turn will use the main route.")
     if getattr(agent, "_warned_voice_route", False):
         return
     agent._warned_voice_route = True
@@ -202,7 +202,7 @@ def begin_voice_turn_route(agent: Any, messages: list[dict[str, Any]], system_pr
         from agent.chat_completion_helpers import rewrite_prompt_model_identity
         rewrite_prompt_model_identity(agent, agent.model, agent.provider)
         agent._turn_route_task = TASK
-        logger.info("Voice turn routed to %s (%s)", agent.model, agent.provider)
+        logger.info("Voice turn routed to the configured model")
     # Binding another model resolves its profile effort; an unset voice effort must
     # still follow the session's live choice, not a newly resolved config default.
     agent.reasoning_config = _voice_reasoning(agent, effort) if effort is not None else state["reasoning_config"]

@@ -7,7 +7,10 @@ Split out of ``hermes_cli/main.py``. Names that still live in main are imported 
 import contextlib
 
 from typing import Optional
-from hermes_cli.model_setup_flows_common import _ask, _ensure_dict_section, _print_numbered, _radiolist, _say
+from hermes_cli.output_privacy import display_endpoint, display_text
+from hermes_cli.model_setup_flows_common import (
+    _ask, _credential_source_label, _ensure_dict_section, _print_numbered, _radiolist, _say,
+)
 
 
 def _is_profile_api_key_provider(provider_id: str) -> bool:
@@ -29,8 +32,10 @@ _GENERIC_API_KEY_PROVIDERS = frozenset({
 
 
 def _short_url(url: str) -> str:
-    """``https://host/path/`` -> ``host/path`` for menu labels."""
-    return url.replace("https://", "").replace("http://", "").rstrip("/")
+    """Show only the endpoint authority in menus. Paths can contain credentials."""
+    from urllib.parse import urlsplit
+
+    return urlsplit(display_endpoint(url)).netloc or "[invalid endpoint]"
 
 
 def _clear_stale_openai_base_url():
@@ -45,8 +50,7 @@ def _clear_stale_openai_base_url():
     stale_url = get_env_value("OPENAI_BASE_URL")
     if stale_url:
         save_env_value("OPENAI_BASE_URL", "")
-        shown = f"{stale_url[:40]}..." if len(stale_url) > 40 else stale_url
-        print(f"Cleared stale OPENAI_BASE_URL from .env (was: {shown})")
+        print("Cleared stale OPENAI_BASE_URL from .env")
 
 
 # (task_key, display_name, short_description)
@@ -287,8 +291,8 @@ def _aux_select_for_task(task: str) -> None:
     try:
         providers = build_aux_picker_rows(current_provider=current_provider, current_model=current_model,
                                           current_base_url=current_base_url)
-    except Exception as exc:
-        print(f"Could not detect authenticated providers: {exc}")
+    except Exception:
+        print("Could not detect authenticated providers. Check the provider configuration.")
         providers = []
 
     # (slug, label, models); "auto" always first
@@ -333,7 +337,7 @@ def _aux_flow_provider_model(task: str, provider_slug: str, curated_models: list
     # _prompt_model_selection supports "Enter custom model name" and cancel; with no curated
     # list (rare) fall back to a raw input prompt.
     if not model_list:
-        _say(f"No curated model list for {provider_slug}.", "Enter a model slug manually (blank = use provider default):")
+        _say("No curated model list for this provider.", "Enter a model slug manually (blank = use provider default):")
         selected = _ask("Model: ", cancel_msg="")
         if selected is None:
             return
@@ -347,11 +351,8 @@ def _aux_flow_provider_model(task: str, provider_slug: str, curated_models: list
     effort = _prompt_aux_reasoning_effort(task, current_effort) if _aux_task_takes_reasoning(task) else None
     _save_aux_choice(task, provider=provider_slug, model=selected or "", base_url="", api_key="",
                      reasoning_effort=effort)
-    effort_note = f" · reasoning {effort}" if effort else ""
-    if selected:
-        print(f"{display_name}: {provider_slug} · {selected}{effort_note}")
-    else:
-        print(f"{display_name}: {provider_slug} (provider default model){effort_note}")
+    outcome = "selected model saved" if selected else "provider default model saved"
+    print(display_text(f"{display_name}: {outcome}."))
 
 
 def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
@@ -362,7 +363,7 @@ def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
 
     _say("", f"  Custom endpoint for {display_name}",
          "  Provide an OpenAI-compatible base URL (e.g. http://localhost:11434/v1)", "")
-    url = _ask(f"Base URL [{current_base_url}]: " if current_base_url else "Base URL: ", cancel_msg="")
+    url = _ask("Base URL [keep configured URL]: " if current_base_url else "Base URL: ", cancel_msg="")
     if url is None:
         return
     url = url or current_base_url
@@ -386,8 +387,7 @@ def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
     except ValueError as exc:  # .env write-locked: the refusal names the variable, never the key
         print(f"  ✗ {exc}")
         return
-    print(f"{display_name}: custom ({_short_url(url)})" + (f" · {model}" if model else "")
-          + (f" · reasoning {effort}" if effort else ""))
+    print(display_text(f"{display_name}: custom endpoint saved."))
 
 
 _CANCELLED = object()
@@ -476,8 +476,7 @@ def _prompt_custom_api_mode_selection(base_url: str, current_api_mode: str = "")
 def _auto_provider_name(base_url: str) -> str:
     """Display name from a custom endpoint URL, e.g. "Local (localhost:11434)" or
     "RunPod (xyz.runpod.io)" — the default offered during custom endpoint setup."""
-    import re
-    name = re.sub(r"/v1/?$", "", _short_url(base_url)).split("/")[0]
+    name = _short_url(base_url)
     if "localhost" in name or "127.0.0.1" in name:
         return f"Local ({name})"
     if "runpod" in name.lower():
@@ -562,7 +561,7 @@ def _save_custom_provider(base_url, api_key="", model="", context_length=None, n
     providers.append(entry)
     cfg["custom_providers"] = providers
     save_config(cfg)
-    print(f'  💾 Saved to custom providers as "{name}" (edit in config.yaml)')
+    print(display_text(f'  💾 Saved to custom providers as "{name}" (edit in config.yaml)'))
 
 
 def _remove_custom_provider(config):
@@ -752,9 +751,8 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
         return new_key, False
 
     # Already configured — offer K / R / C
-    from hermes_cli.env_loader import format_secret_source_suffix
-    source_suffix = format_secret_source_suffix(key_env) if key_env else ""
-    print(f"  {pconfig.name} API key: {existing_key[:8]}... ✓{source_suffix}")
+    source_suffix = _credential_source_label(key_env, existing_source)
+    print(f"  API key: configured ✓{source_suffix}")
     if not key_env:
         # Nothing we can rewrite; just acknowledge and move on.
         print()
@@ -782,7 +780,16 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
 
 def _infer_stepfun_region(base_url: str) -> str:
     """Infer the current StepFun region from the configured endpoint."""
-    return "china" if "api.stepfun.com" in (base_url or "").strip().lower() else "international"
+    from urllib.parse import urlsplit
+
+    try:
+        url = urlsplit((base_url or "").strip())
+        if (url.scheme == "https" and url.hostname == "api.stepfun.com"
+                and url.port in (None, 443) and url.username is None):
+            return "china"
+    except ValueError:
+        pass
+    return "international"
 
 
 def _stepfun_base_url_for_region(region: str) -> str:

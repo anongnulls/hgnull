@@ -10,7 +10,6 @@ import pytest
 
 from tools.registry import (
     ToolRegistry,
-    _MAX_LOGGED_ERROR_CHARS,
     _MAX_TOOL_ERROR_CHARS,
     discover_builtin_tools,
     tool_error,
@@ -172,13 +171,14 @@ class TestToolErrorBounding:
         result = json.loads(tool_error(msg))
         assert result["error"] == msg
 
-    def test_longer_prefix_reaches_logs_than_context(self, caplog):
+    def test_only_error_size_reaches_logs(self, caplog):
         import logging
         body = "boom: " + "Z" * 5000
         with caplog.at_level(logging.DEBUG, logger="tools.registry"):
             result = json.loads(tool_error(body))
         logged = "\n".join(rec.getMessage() for rec in caplog.records)
-        assert body[:5000] in logged
+        assert "5006 chars" in logged
+        assert body[:100] not in logged
         assert len(result["error"]) < 5000
 
     def test_log_line_is_bounded_for_huge_bodies(self, caplog):
@@ -187,7 +187,7 @@ class TestToolErrorBounding:
         with caplog.at_level(logging.DEBUG, logger="tools.registry"):
             json.loads(tool_error(body))
         for record in caplog.records:
-            assert len(record.getMessage()) < _MAX_LOGGED_ERROR_CHARS + 200
+            assert len(record.getMessage()) < 200
         assert body not in "\n".join(r.getMessage() for r in caplog.records)
 
 
@@ -260,7 +260,7 @@ class TestDispatchExceptionLogging:
         messages = [r.getMessage() for r in caplog.records]
         assert messages, "dispatch should log the failure"
         for message in messages:
-            assert len(message) < _MAX_LOGGED_ERROR_CHARS + 200
+            assert len(message) < 200
             assert body not in message
         assert len(result["error"]) < _MAX_TOOL_ERROR_CHARS + 200
 

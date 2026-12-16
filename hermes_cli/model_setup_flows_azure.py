@@ -72,15 +72,10 @@ def _azure_entra_preflight(current_entra: dict):
     _config = EntraIdentityConfig(scope=entra_scope)
     info = describe_active_credential(config=_config, timeout_seconds=10.0)
     if info.get("ok"):
-        env_sources = info.get("env_sources") or []
-        tag = ", ".join(env_sources) if env_sources else "default chain"
-        print(f"✓ Entra ID token acquired ({tag}, scope={entra_scope})")
+        print("✓ Entra ID token acquired.")
     else:
-        err = info.get("error") or "credential chain exhausted"
-        hint = info.get("hint") or (
-            "Run `az login`, attach a managed identity to this VM, or set AZURE_TENANT_ID/AZURE_CLIENT_ID/AZURE_CLIENT_SECRET."
-        )
-        _say(f"⚠ {err}", f"  Hint: {hint}")
+        _say("⚠ Could not obtain a Microsoft Entra ID token.",
+             "  Run `az login`, attach a managed identity, or check the Azure environment variables.")
         ans = _ask("Save Entra config anyway and validate later? [Y/n]: ", raw=True)
         if ans is None:
             return None
@@ -92,8 +87,8 @@ def _azure_entra_preflight(current_entra: dict):
     # to manual entry.
     try:
         token_provider = build_token_provider(config=_config)
-    except Exception as exc:
-        print(f"⚠ Could not build token provider for probing: {exc}")
+    except Exception:
+        print("⚠ Could not build the token provider. Select the API format manually if needed.")
         token_provider = None
     return token_provider, entra_overrides
 
@@ -164,17 +159,17 @@ def _model_flow_azure_foundry(config, current_model=""):
          "endpoint to auto-detect the transport and the deployed",
          "models when possible.", "")
     if cur.base_url:
-        print(f"  Current endpoint:  {cur.base_url}")
+        print("  Current endpoint configured.")
     if cur.api_mode:
         print(f"  Current API mode:  {_azure_mode_label(cur.api_mode)}")
     if cur.auth_mode == "entra_id":
         print("  Current auth mode: Microsoft Entra ID (keyless)")
     elif cur.api_key:
-        print(f"  Current auth mode: API key ({cur.api_key[:8]}...)")
+        print("  Current auth mode: API key (configured)")
     print()
 
     # Step 1: endpoint URL
-    _placeholder = cur.base_url or (
+    _placeholder = "keep configured endpoint" if cur.base_url else (
         "e.g. https://<resource>.openai.azure.com/openai/v1 or https://<resource>.services.ai.azure.com/anthropic")
     base_url = _ask(f"API endpoint URL [{_placeholder}]: ")
     if base_url is None:
@@ -184,7 +179,7 @@ def _model_flow_azure_foundry(config, current_model=""):
         print("No endpoint URL provided. Cancelled.")
         return
     if not effective_url.startswith(_HTTP):
-        print(f"Invalid URL: {effective_url} (must start with http:// or https://)")
+        print("Invalid URL (must start with http:// or https://)")
         return
 
     # Step 2: authentication mode
@@ -212,7 +207,7 @@ def _model_flow_azure_foundry(config, current_model=""):
             token_provider, entra_overrides = preflight
     if not use_entra:
         print()
-        api_key = _ask(f"API key [{cur.api_key[:8] + '...' if cur.api_key else 'required'}]: ", secret=True)
+        api_key = _ask(f"API key [{'configured' if cur.api_key else 'required'}]: ", secret=True)
         if api_key is None:
             return
         effective_key = api_key or cur.api_key
@@ -264,9 +259,8 @@ def _model_flow_azure_foundry(config, current_model=""):
         if get_env_value(var):
             save_env_value(var, "")
 
-    _say("", "✓ Azure Foundry configured:", f"    Endpoint:       {effective_url}",
+    _say("", "✓ Azure Foundry endpoint and default model saved.",
          f"    API mode:       {_azure_mode_label(api_mode)}",
-         f"    Auth:           {'Microsoft Entra ID (keyless)' if use_entra else 'API key'}",
-         f"    Model:          {effective_model}",
-         f"    Context length: {ctx_len:,} tokens" if ctx_len else "    Context length: not auto-detected (will fall back at runtime)",
+         "    Auth:           Microsoft Entra ID (keyless)" if use_entra else "    Auth:           API key",
+         "    Context length: auto-detected" if ctx_len else "    Context length: using runtime fallback",
          "")

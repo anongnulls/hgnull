@@ -5,7 +5,6 @@ and run_agent.py for pre-flight context checks.
 """
 
 import contextlib
-import hashlib
 import ipaddress
 import json
 import logging
@@ -14,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+
 
 import hermes_yaml as yaml
 
@@ -121,7 +121,10 @@ def _note_endpoint_blackholed(base_url: str) -> None:
     key = _endpoint_host_key(base_url)
     if key is not None:
         _endpoint_blackhole_cache[key] = time.monotonic()
-        logger.debug("Endpoint %s timed out connecting — skipping further probes for %.0fs", key, _ENDPOINT_BLACKHOLE_TTL_SECONDS)
+        logger.debug(
+            "Endpoint connection timed out. Skipping further probes for %.0fs",
+            _ENDPOINT_BLACKHOLE_TTL_SECONDS,
+        )
 
 
 def _endpoint_blackholed(base_url: str) -> bool:
@@ -484,7 +487,8 @@ def _infer_provider_from_url(base_url: str, *, metadata: bool = True) -> Optiona
     for domain, provider in _URL_TO_PROVIDER.items():
         if base_url_host_matches(host, domain):
             return provider
-    return "vertex" if host.endswith("-aiplatform.googleapis.com") else None
+    from agent.gemini_urls import is_vertex_host
+    return "vertex" if is_vertex_host(host) else None
 
 
 def _strip_openrouter_routing_variant(
@@ -1024,7 +1028,7 @@ def fetch_endpoint_model_metadata(base_url: str, api_key: object = "", force_ref
             last_error = exc
             _note_if_connect_timeout(exc, normalized)
     if last_error:
-        logger.debug("Failed to fetch model metadata from %s/models: %s", normalized, last_error)
+        logger.debug("Failed to fetch the model catalog (%s)", type(last_error).__name__)
     return _remember_endpoint_models(memo_key, {})
 
 
@@ -1082,7 +1086,7 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     """Persist a discovered context length under ``model@base_url`` (same model, different providers, different limits)."""
     # 0/negative is always a bug and would make get_model_context_length() return 0 (`0 is not None`).
     if length <= 0:
-        logger.warning("Refusing to cache non-positive context length %s -> %s tokens", f"{model}@{base_url}", length)
+        logger.warning("Refusing to cache a non-positive context length")
         return
     key = _context_cache_key(model, base_url)
     document = _load_context_cache_document()
@@ -1101,9 +1105,9 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     cache[key] = length
     try:
         _write_context_cache(cache, confirmed)
-        logger.info("Cached context length %s -> %s tokens", key, f"{length:,}")
+        logger.info("Cached the resolved context length")
     except Exception as e:
-        logger.debug("Failed to save context length cache: %s", e)
+        logger.debug("Failed to save context length cache (%s)", type(e).__name__)
 
 
 def save_provider_context_length(model: str, base_url: str, length: int, provider: str = "") -> None:
@@ -1759,7 +1763,8 @@ def fetch_codex_catalog_entries(get: Callable[[str], Any], base_url: str = "") -
 def _codex_oauth_token_fingerprint(access_token: str, base_url: str = "") -> str:
     """Non-secret cache key for a Codex OAuth access token (plus the base it was probed against —
     a gateway's catalog can differ from chatgpt.com's for the same forwarded token)."""
-    return hashlib.sha256(f"{access_token}\n{(base_url or '').strip().rstrip('/')}".encode()).hexdigest()[:16]
+    from agent.fingerprints import cache_digest
+    return cache_digest(access_token, (base_url or "").strip().rstrip("/")).hex()
 
 
 def _remember_no_codex_catalog(cache_key: str) -> dict[str, int]:
@@ -2009,10 +2014,10 @@ def _resolve_custom_codex_route_context_length(model: str, base_url: str, api_ke
         _fetch_codex_oauth_context_lengths_with_source(api_key, base_url)
         cap = _cached_codex_catalog_max(api_key, base_url, _bare_codex_slug(strip_codex_context_variant_suffix(model)))
         if cap and cap < ctx:
-            logger.info("Route catalog at %s caps %r at max_context_window %s", base_url, model, f"{cap:,}")
+            logger.info("Applied the route catalog limit to the Codex context window")
             ctx = cap
     if ctx:
-        logger.info("Using Codex OAuth context length %s for model %r (codex_responses route at %s)", f"{ctx:,}", model, base_url)
+        logger.info("Using the Codex OAuth context window for the Responses route")
         return ctx
     return _resolve_custom_endpoint_context_length(model, base_url, api_key, provider)
 

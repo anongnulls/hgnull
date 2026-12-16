@@ -7,6 +7,7 @@ from datetime import datetime, timezone, UTC
 from decimal import Decimal
 from typing import Any, Dict, Literal, Optional
 
+
 from agent.model_metadata import fetch_endpoint_model_metadata, fetch_model_metadata, strip_codex_context_variant_suffix
 from agent.reasoning_effort import GPT62_MODEL_IDS
 from utils import base_url_host_matches, base_url_hostname, base_url_origin
@@ -749,13 +750,8 @@ def normalize_usage(
     # Docs: https://platform.minimax.io/docs/api-reference/text-prompt-caching
     if provider_name in {"minimax", "minimax-cn"} and mode == "anthropic_messages":
         logger.debug(
-            "cache_observability provider=%s mode=%s input_tokens=%s "
-            "output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s "
-            "(note: on MiniMax-M3 cache_read carries a +128 constant "
-            "floor and is not a reliable hit signal — track input_tokens "
-            "drops across calls instead)",
-            provider_name, mode, input_tokens, output_tokens,
-            cache_read_tokens, cache_write_tokens,
+            "cache_observability input_tokens=%s output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s",
+            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
         )
 
     return CanonicalUsage(

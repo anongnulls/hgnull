@@ -390,7 +390,13 @@ def _sanitize_fts5_query(query: str) -> str:
     sanitized = re.sub(r"(?i)\s+(AND|OR|NOT)\s*$", "", sanitized.strip())
     # 5. Quote dotted/hyphenated/underscored terms in ONE pass (sequential passes
     # double-quote ``my-app.config``).
-    sanitized = re.sub(r"\b(\w+(?:[._-]\w+)+)\b", r'"\1"', sanitized)
+    # Underscore already belongs to \w. Treating it as a repeated separator
+    # too gives the engine exponentially many ways to split a long token.
+    def quote_term(match: re.Match[str]) -> str:
+        term = match.group()
+        return f'"{term}"' if "." in term or "-" in term or "_" in term[1:-1] else term
+
+    sanitized = re.sub(r"\b\w+(?:[.-]\w+)*\b", quote_term, sanitized)
     # 6. Restore preserved quoted phrases.
     for i, quoted in enumerate(_quoted_parts):
         sanitized = sanitized.replace(f"\x00Q{i}\x00", quoted)

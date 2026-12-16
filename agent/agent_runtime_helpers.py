@@ -12,6 +12,7 @@ import logging
 import re
 import threading
 import time
+
 import hermes_time
 from datetime import datetime
 from pathlib import Path
@@ -137,7 +138,7 @@ def _trajectory_tool_call_turn(msg: dict[str, Any]) -> str:
         try:
             arguments = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
         except json.JSONDecodeError:
-            logger.warning("Unexpected invalid JSON in trajectory conversion: %s", raw_args[:100])
+            logger.warning("Unexpected invalid JSON in trajectory conversion (%d characters)", len(raw_args))
             arguments = {}
         tool_call_json = {"name": tool_call["function"]["name"], "arguments": arguments}
         content += f"<tool_call>\n{json.dumps(tool_call_json, ensure_ascii=False)}\n</tool_call>\n"
@@ -848,10 +849,8 @@ def _primary_reset_gate_blocks(agent, rt, primary_provider, primary_runtime_base
             if not getattr(agent, "_restore_wait_logged", False):
                 agent._restore_wait_logged = True
                 logger.info(
-                    "Primary %s rate-limited until %s; staying on fallback "
-                    "%s/%s until the reset elapses", primary_provider or "?",
-                    datetime.fromtimestamp(next_at).isoformat(timespec="seconds"), agent.provider,
-                    agent.model,
+                    "Primary route rate limited. Staying on the fallback until %s.",
+                    datetime.fromtimestamp(next_at).isoformat(timespec="seconds"),
                 )
             return True, prefetched_pool, prefetched
     except Exception:
@@ -996,7 +995,7 @@ def restore_primary_runtime(agent) -> bool:
         reinstall_primary_runtime(
             agent, rt, primary_provider, primary_model, _matches_primary, _load_primary_pool, prefetched_pool, prefetched,
         )
-        logger.info("Primary runtime restored for new turn: %s (%s)", agent.model, agent.provider)
+        logger.info("Primary runtime restored for new turn")
         agent._provider_fallback_active = False
         agent._provider_fallback_route = None
         if provider_fallback_active:
@@ -1077,15 +1076,6 @@ def dump_api_request_debug(
     """Dump the request body from api_kwargs (minus transport keys) for debugging provider 4xx failures."""
     try:
         body = {k: v for k, v in copy.deepcopy(api_kwargs).items() if v is not None and k != "timeout"}
-        api_key = None
-        # anthropic_messages keeps its SDK client on ``_anthropic_client`` (``client`` is None):
-        # read the key from there so the dump does not say "Bearer None" (#24293).
-        anthropic = agent.api_mode == "anthropic_messages"
-        try:
-            live = getattr(agent, "_anthropic_client", None) if anthropic else agent.client
-            api_key = getattr(live, "api_key", None) or getattr(live, "auth_token", None)
-        except Exception as e:
-            _ra().logger.debug("Could not extract API key for debug dump: %s", e)
         endpoint = {"codex_responses": "/responses", "anthropic_messages": "/messages"}.get(
             agent.api_mode, "/chat/completions"
         )
@@ -1094,7 +1084,7 @@ def dump_api_request_debug(
             "request": {
                 "method": "POST", "url": f"{agent.base_url.rstrip('/')}{endpoint}",
                 "headers": {
-                    "Authorization": f"Bearer {agent._mask_api_key_for_logs(api_key)}",
+                    "Authorization": "Bearer ***",
                     "Content-Type": "application/json",
                 },
                 "body": body,
@@ -1907,7 +1897,6 @@ def switch_model(
     compressor). Mirrors ``_try_activate_fallback()`` but also updates ``_primary_runtime`` so
     the change persists across turns. A failed swap/rebuild rolls back to the pre-switch
     snapshot and re-raises (callers catch)."""
-    old_model = agent.model
     old_provider = agent.provider
     # ── Reload credential pool for the new provider (issue #52727) ── Without this,
     # ``recover_with_credential_pool`` sees a ``pool.provider != agent.provider`` mismatch and
@@ -1944,9 +1933,7 @@ def switch_model(
         from hermes_constants import resolve_reasoning_config
         from hermes_cli.config import load_config as _sm_load_config
         agent.reasoning_config = resolve_reasoning_config(_sm_load_config() or {}, agent.model)
-        logger.info(
-            "switch_model: reasoning_config resolved for %s: %s", agent.model, agent.reasoning_config
-        )
+        logger.info("Model switch resolved reasoning settings (enabled=%s)", bool(agent.reasoning_config))
     except Exception as _reasoning_err:
         logger.debug("switch_model: could not re-resolve reasoning_config: %s", _reasoning_err)
     # Invalidate the cached system prompt so it rebuilds next turn.
@@ -1961,7 +1948,7 @@ def switch_model(
     agent._primary_runtime = _build_primary_runtime_snapshot(agent, api_mode)
     _finish_switch(agent, new_provider, old_norm, new_norm)
     agent._reconcile_credits_after_switch()  # Nous credits lines leave with the Nous route
-    logger.info("Model switched in-place: %s (%s) -> %s (%s)", old_model, old_provider, new_model, new_provider)
+    logger.info("Model switched in place")
     _persist_switch_billing_route(agent)
 
 

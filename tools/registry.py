@@ -49,17 +49,13 @@ def _session_slot_key():
 # Cap on a tool error body; only trims runaway interpolated exceptions (static msgs are ~115 chars).
 _MAX_TOOL_ERROR_CHARS = 2048
 _TOOL_ERROR_TRUNCATION_MARKER = "… [truncated]"
-# Logs keep more of the body than the model sees, but still a bounded amount.
-_MAX_LOGGED_ERROR_CHARS = 8192
 
 
 def _bound_error_text(text: str) -> str:
-    """Bound an error body destined for model context; logs keep a longer prefix."""
+    """Bound an error body destined for model context; logs only report the size."""
     if len(text) <= _MAX_TOOL_ERROR_CHARS:
         return text
-    logger.debug(
-        "tool error body truncated for context (%d chars): %s",
-        len(text), text[:_MAX_LOGGED_ERROR_CHARS])
+    logger.debug("Tool error body truncated for context (%d chars)", len(text))
     return text[:_MAX_TOOL_ERROR_CHARS] + _TOOL_ERROR_TRUNCATION_MARKER
 
 
@@ -634,9 +630,7 @@ class ToolRegistry:
         with self._lock:
             existing = self._toolset_aliases.get(alias)
             if existing and existing != toolset:
-                logger.warning(
-                    "Toolset alias collision: '%s' (%s) overwritten by %s", alias, existing, toolset
-                )
+                logger.warning("Toolset alias collision: replacing existing mapping")
             self._toolset_aliases[alias] = toolset
             self._generation += 1
 
@@ -1035,8 +1029,8 @@ class ToolRegistry:
                 result = entry.handler(args, **kwargs)
             return flag_unknown_args(self._normalize_handler_result(name, result), name, unknown, valid)
         except Exception as e:
-            # exc_info already renders the exception, so keep the message copy bounded.
-            logger.exception("Tool %s dispatch error: %s", name, _bound_error_text(str(e)))
+            # Exception messages and tracebacks can include raw request data.
+            logger.error("Tool dispatch error: %s", type(e).__name__)
             # Sanitize so framing tokens/CDATA/fences in exception text aren't structural noise.
             from storage_user_copy import error_type_name
             raw = f"Tool execution failed: {error_type_name(e)}: {e}"

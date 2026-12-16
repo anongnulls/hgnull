@@ -6,7 +6,7 @@ Covers the seams the integration relies on:
   (BU_CDP_* env > CDP override > hybrid ``::local`` sidecar > cloud provider > local engine);
   Browser Use direct-API configs keep the CLI's native cloud autospawn.
 * Tool surface — ``browser_exec`` needs the terminal surface.
-* ``browser_exec`` execution — code is piped on stdin, ``session`` becomes
+* ``browser_exec`` execution — actions are piped on stdin, ``session`` becomes
   ``BU_NAME``, bad session names and a missing CLI produce actionable errors.
 """
 import ipaddress
@@ -22,6 +22,7 @@ import pytest
 import psutil
 
 import tools.browser_use_cli as bu_cli
+from pathlib import Path
 from browser import session as bs
 from browser import session_cloud as bs_cloud
 
@@ -96,7 +97,8 @@ class TestSubprocessEnvironment:
 
         env = bu_cli._base_subprocess_env()
 
-        assert env["PYTHONPATH"] == "/harness-site"
+        assert env["PYTHONPATH"].split(os.pathsep) == [str(Path(bu_cli.__file__).resolve().parents[1]), "/harness-site"]
+        assert env["PYTHONSAFEPATH"] == env["PYTHONNOUSERSITE"] == "1"
         assert "PYTHONHOME" not in env
         assert env["KEEP_ME"] == "yes"
 
@@ -197,6 +199,7 @@ cat "$latch"
         monkeypatch.setattr("browser.session_cdp.resolve_cdp_override", lambda url: url)
         drive = lambda **kw: json.loads(bu_cli.browser_exec("print(1)", task_id="t-swap", **kw))["output"].strip()
 
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_CDP_URL", "http://127.0.0.1:9400")
         assert drive() == drive(session="research") == "http://127.0.0.1:9400"
 
@@ -233,10 +236,12 @@ class TestLegacyCloudMigration:
     _LEGACY = {"browser": {"cloud_provider": "browser-use"}}
 
     def test_direct_api_config_migrates(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
         assert bu_cli.is_legacy_browser_use_cloud_config(self._LEGACY["browser"]) is True
 
     def test_gateway_config_stays_on_legacy_path(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
         assert bu_cli.is_legacy_browser_use_cloud_config(
             {"cloud_provider": "browser-use", "use_gateway": True}) is False
@@ -245,6 +250,7 @@ class TestLegacyCloudMigration:
         assert bu_cli.is_legacy_browser_use_cloud_config(self._LEGACY["browser"]) is False
 
     def test_other_cloud_provider_does_not_migrate(self, monkeypatch):
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
         assert bu_cli.is_legacy_browser_use_cloud_config({"cloud_provider": "browserbase"}) is False
 
@@ -253,6 +259,7 @@ class TestLegacyCloudMigration:
         """No cloud_provider configured + BROWSER_USE_API_KEY set: credential
         auto-detection prefers Browser Use (even when Browserbase creds are
         also present), which means the CLI's native Browser Use cloud."""
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
         monkeypatch.setenv("BROWSERBASE_API_KEY", "bb-key")
         monkeypatch.setenv("BROWSERBASE_PROJECT_ID", "bb-project")
@@ -261,6 +268,7 @@ class TestLegacyCloudMigration:
 
     def test_migrated_config_gets_bu_autospawn(self, tmp_path, monkeypatch):
         monkeypatch.setattr("hermes_cli.config_effective.load_user_config_effective", lambda: self._LEGACY)
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
         cli = _fake_cli(tmp_path, 'cat > /dev/null\necho "autospawn:$BU_AUTOSPAWN"\n')
         monkeypatch.setattr(bu_cli, "_find_cli", lambda: [cli])
@@ -432,6 +440,7 @@ class TestBackendCdpResolution:
             lambda key: (_ for _ in ()).throw(AssertionError("must skip provider")),
         )
         monkeypatch.setattr(bu_cli, "_read_browser_cfg", lambda: {"cloud_provider": "browser-use"})
+        monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
         monkeypatch.setenv("BROWSER_USE_API_KEY", "bu-key")
         env = {}
         assert bu_cli._resolve_backend_cdp(env, "t1", session_name="r7k2") is None
@@ -530,7 +539,7 @@ class TestOwnTabPreamble:
             )
         else:
             monkeypatch.setattr(bs_cloud, "get_cloud_provider", lambda: None)
-        # fake CLI echoes stdin back so we can inspect what code was sent
+        # Echo the action data sent to the harness.
         cli = _fake_cli(tmp_path, "cat\n")
         monkeypatch.setattr(bu_cli, "_find_cli", lambda: [cli])
         return json.loads(bu_cli.browser_exec("print('payload')", session=session))
@@ -538,26 +547,26 @@ class TestOwnTabPreamble:
     def test_named_shared_browser_gets_preamble(self, tmp_path, monkeypatch):
         result = self._run(tmp_path, monkeypatch, session="r7k2", shared_cdp="http://127.0.0.1:9222")
         assert result["success"] is True
-        assert "_hermes_ensure_own_tab" in result["output"]
-        # model code still present, after the preamble
-        assert result["output"].index("_hermes_ensure_own_tab") < result["output"].index("print('payload')")
+        payload = json.loads(result["output"])
+        assert payload["own_tab"] is True
+        assert payload["actions"] == [["print", ["payload"], None]]
 
     def test_named_packaged_chromium_skips_preamble(self, tmp_path, monkeypatch):
         """Each named session launches its own packaged Chromium — nothing to share a tab with."""
         result = self._run(tmp_path, monkeypatch, session="r7k2")
         assert result["success"] is True
-        assert "_hermes_ensure_own_tab" not in result["output"]
+        assert json.loads(result["output"])["own_tab"] is False
 
     def test_unnamed_session_gets_no_preamble(self, tmp_path, monkeypatch):
         result = self._run(tmp_path, monkeypatch, session="")
         assert result["success"] is True
-        assert "_hermes_ensure_own_tab" not in result["output"]
+        assert json.loads(result["output"])["own_tab"] is False
 
     def test_named_provider_browser_skips_preamble(self, tmp_path, monkeypatch):
         """Per-name provider browsers are private — preamble would leak a tab."""
         result = self._run(tmp_path, monkeypatch, session="r7k2", provider=True)
         assert result["success"] is True
-        assert "_hermes_ensure_own_tab" not in result["output"]
+        assert json.loads(result["output"])["own_tab"] is False
 
     def test_sentinel_never_reaches_subprocess_env(self, tmp_path, monkeypatch):
 
@@ -572,24 +581,21 @@ class TestOwnTabPreamble:
         result = json.loads(bu_cli.browser_exec("print(1)", session="r7k2"))
         assert "sentinel:unset" in result["output"]
 
-    def test_preamble_is_valid_python(self):
-        import ast
-
-        ast.parse(bu_cli._OWN_TAB_PREAMBLE)
-        # and composes with model code
-        ast.parse(bu_cli._OWN_TAB_PREAMBLE + "print('x')")
-
     @pytest.mark.platforms("posix")
     def test_marker_write_never_follows_a_planted_symlink(self, tmp_path, monkeypatch):
-        """The marker name in the shared temp root is predictable: a planted link must not create its target."""
+        from browser_harness import paths, _ipc
+        from tools.browser_use_shot import _ensure_own_tab
+        from unittest.mock import Mock
+
         monkeypatch.setenv("BU_NAME", "r7k2")
-        monkeypatch.setitem(sys.modules, "browser_harness", None)  # no daemon pid: marker suffix "0"
-        monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+        monkeypatch.setattr(_ipc, "pid_path", lambda name: tmp_path / "absent")
+        monkeypatch.setattr(paths, "tmp_dir", lambda: tmp_path)
         victim = tmp_path / "victim"
-        (tmp_path / f"hermes-bu-owntab-{os.getuid()}-r7k2-0").symlink_to(victim)  # windows-footgun: ok — posix-only
-
-        exec(bu_cli._OWN_TAB_PREAMBLE, {"cdp": lambda *a, **k: {}, "switch_tab": lambda _tid: None})
-
+        (tmp_path / f"bu-owntab-{os.getuid()}-r7k2-0").symlink_to(victim)  # windows-footgun: ok — posix-only
+        helpers = Mock()
+        helpers.cdp.return_value = {"targetId": "own"}
+        _ensure_own_tab(helpers)
+        helpers.switch_tab.assert_called_once_with("own")
         assert not victim.exists()
 
 
@@ -649,22 +655,24 @@ class TestNativeScreenshots:
         shot.write_bytes(b"\x89PNG fake")
         return str(shot)
 
-    def test_find_screenshot_returns_last_fresh_path(self, tmp_path):
-        a, b = self._shot(tmp_path), str(tmp_path / "b.png")
-        (tmp_path / "b.png").write_bytes(b"\x89PNG fake2")
-        out = f"step one saved {a}\nthen saved {b}\n"
-        assert bu_cli._find_screenshot(out, since=time.time() - 5) == b
-
-    def test_find_screenshot_rejects_stale_and_missing(self, tmp_path):
-        stale = self._shot(tmp_path)
-        os.utime(stale, (time.time() - 900, time.time() - 900))
-        out = f"{stale}\n/nonexistent/dir/x.png\n"
-        assert bu_cli._find_screenshot(out, since=time.time()) is None
-
-    def test_vision_model_gets_multimodal_envelope(self, tmp_path, monkeypatch):
+    def test_stdout_cannot_attach_arbitrary_host_images(self, tmp_path, monkeypatch):
         shot = self._shot(tmp_path)
         cli = _fake_cli(tmp_path, f'cat > /dev/null\necho "{shot}"\n')
         monkeypatch.setattr(bu_cli, "_find_cli", lambda: [cli])
+        for code in ("print(page_info())", "print(capture_screenshot())"):
+            result = json.loads(bu_cli.browser_exec(code))
+            assert "screenshot_path" not in result
+
+    def _stub_capture(self, monkeypatch):
+        def run(cmd, payload, env, timeout):
+            dest = Path(json.loads(payload)["screenshot"])
+            dest.write_bytes(b"synthetic")
+            return subprocess.CompletedProcess(cmd, 0, str(dest), "")
+        monkeypatch.setattr(bu_cli, "_find_cli", lambda: ["stub"])
+        monkeypatch.setattr(bu_cli, "_run_cli_killing_process_group", run)
+
+    def test_vision_model_gets_multimodal_envelope(self, tmp_path, monkeypatch):
+        self._stub_capture(monkeypatch)
         monkeypatch.setattr(
             "tools.vision_tools._should_use_native_vision_fast_path", lambda: True
         )
@@ -676,18 +684,17 @@ class TestNativeScreenshots:
         assert isinstance(result, dict) and result["_multimodal"] is True
         kinds = [part["type"] for part in result["content"]]
         assert kinds == ["text", "image_url"]
-        assert result["meta"]["screenshot_path"] == shot
+        shot = result["meta"]["screenshot_path"]
+        assert Path(shot).read_bytes() == b"synthetic"
         assert shot in result["text_summary"]
 
     def test_text_only_model_gets_plain_result_with_path(self, tmp_path, monkeypatch):
-        shot = self._shot(tmp_path)
-        cli = _fake_cli(tmp_path, f'cat > /dev/null\necho "{shot}"\n')
-        monkeypatch.setattr(bu_cli, "_find_cli", lambda: [cli])
+        self._stub_capture(monkeypatch)
         monkeypatch.setattr(
             "tools.vision_tools._should_use_native_vision_fast_path", lambda: False
         )
         result = json.loads(bu_cli.browser_exec("print(capture_screenshot())"))
-        assert result["screenshot_path"] == shot
+        assert Path(result["screenshot_path"]).read_bytes() == b"synthetic"
 
     def test_no_screenshot_keeps_string_result(self, tmp_path, monkeypatch):
         cli = _fake_cli(tmp_path, 'cat > /dev/null\necho "no images here"\n')
@@ -802,7 +809,7 @@ class TestBrowserExec:
         result = json.loads(bu_cli.browser_exec('print("hi")'))
         assert result["success"] is True
         assert result["exit_code"] == 0
-        assert 'got:print("hi")' in result["output"]
+        assert json.loads(result["output"].removeprefix("got:"))["actions"] == [["print", ["hi"], None]]
         assert "session" not in result
 
     def test_session_sets_bu_name(self, tmp_path, monkeypatch):
@@ -935,8 +942,8 @@ class TestLightpandaPreamble:
         monkeypatch.setattr(bu_cli, "_find_cli", lambda: [cli])
         result = json.loads(bu_cli.browser_exec("print('payload')", session="r7k2"))
         assert result["success"] is True
-        assert "_hermes_ensure_own_tab" not in result["output"]
-        assert "print('payload')" in result["output"]
+        assert json.loads(result["output"])["own_tab"] is False
+        assert json.loads(result["output"])["actions"] == [["print", ["payload"], None]]
 
 
 class TestLightpandaHeader:

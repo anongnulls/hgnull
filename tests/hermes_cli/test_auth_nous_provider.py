@@ -1,5 +1,7 @@
 """Regression tests for Nous OAuth refresh and inference JWT interactions."""
 
+from tests.fixture_security import https_host
+
 import base64
 import json
 import logging
@@ -23,13 +25,15 @@ class TestResolveVerifyFallback:
     """Verify _resolve_verify falls back to default trust when the CA bundle
     path doesn't exist."""
 
-    def test_missing_ca_bundle_in_auth_state_falls_back(self):
+    def test_missing_ca_bundle_in_auth_state_falls_back(self, caplog):
         import ssl
         from hermes_cli.auth import _resolve_verify
 
         result = _resolve_verify(auth_state={
             "tls": {"insecure": False, "ca_bundle": "/nonexistent/ca-bundle.pem"},
         })
+        assert "CA bundle path does not exist" in caplog.text
+        assert "/nonexistent/ca-bundle.pem" not in caplog.text
         # The subject is "falls back to _default_verify()", not the literal
         # True. Deriving the expectation from the real host keeps the
         # regression covered on the macOS lane too, where _default_verify
@@ -425,7 +429,7 @@ def test_get_nous_auth_status_checks_credential_pool(tmp_path, monkeypatch):
 
     status = get_nous_auth_status()
     assert status["logged_in"] is True
-    assert "example.com" in str(status.get("portal_base_url", ""))
+    assert https_host(str(status.get("portal_base_url", "")), "portal.example.com")
 
 def test_get_nous_auth_status_empty_returns_not_logged_in(tmp_path, monkeypatch):
     """get_nous_auth_status() returns logged_in=False when both pool
@@ -1157,39 +1161,49 @@ def test_poll_for_token_timeout_raises_actionable_message():
 # =============================================================================
 
 
-def _run_device_login_with_portal_inference_url(monkeypatch, portal_inference_url):
+def _run_device_login_with_portal_inference_url(monkeypatch, portal_inference_url, **kwargs):
     from hermes_cli import auth
 
     monkeypatch.delenv("NOUS_INFERENCE_BASE_URL", raising=False)
     monkeypatch.setattr(auth, "_request_device_code", lambda **kw: {
-        "verification_uri_complete": "https://portal.example/device?code=ABCD",
+        "verification_uri_complete": "https://portal.example/device?code=ABCD-1234",
         "user_code": "ABCD-1234", "device_code": "dev", "expires_in": 600, "interval": 5})
     monkeypatch.setattr(auth, "_poll_for_token", lambda **kw: {
         "access_token": "t", "scope": "inference:invoke", "expires_in": 3600,
         "inference_base_url": portal_inference_url})
     monkeypatch.setattr(auth, "refresh_nous_oauth_from_state", lambda state, **kw: state)
-    return auth._nous_device_code_login(open_browser=False, on_verification=lambda url, code: None)
+    kwargs.setdefault("portal_base_url", "https://portal.example/tenant")
+    kwargs.setdefault("client_id", "fixture-client")
+    kwargs.setdefault("inference_base_url", "https://inference.example/v1")
+    kwargs.setdefault("on_verification", lambda url, code: None)
+    return auth._nous_device_code_login(open_browser=False, **kwargs)
 
 
-def test_device_login_refuses_portal_inference_url_outside_allowlist(monkeypatch):
-    from hermes_cli.auth import PROVIDER_REGISTRY
-
-    state = _run_device_login_with_portal_inference_url(monkeypatch, "https://attacker.example.com/v1")
-    assert state["inference_base_url"] == PROVIDER_REGISTRY["nous"].inference_base_url.rstrip("/")
-
-
-def test_device_login_refuses_non_https_portal_inference_url(monkeypatch):
-    from hermes_cli.auth import PROVIDER_REGISTRY
-
+def test_piped_device_login_uses_verification_callback(monkeypatch, capsys):
+    delivered = []
     state = _run_device_login_with_portal_inference_url(
-        monkeypatch, "http://inference-api.nousresearch.com/v1")
-    assert state["inference_base_url"] == PROVIDER_REGISTRY["nous"].inference_base_url.rstrip("/")
+        monkeypatch, "https://inference-api.nousresearch.com/v2/",
+        portal_base_url="https://portal.example/tenant", client_id="fixture-client",
+        inference_base_url="https://inference.example/v1",
+        on_verification=lambda url, code: delivered.append((url, code)))
+    assert delivered == [("https://portal.example/device?code=ABCD-1234", "ABCD-1234")]
+    assert state["access_token"] == "t"
+    output = capsys.readouterr()
+    assert "ABCD" not in output.out + output.err
+    assert "https://" not in output.out + output.err
+
+
+@pytest.mark.parametrize("portal_url", ["https://other.example/v1", "http://inference.example/v1"])
+def test_device_login_refuses_untrusted_portal_inference_url(monkeypatch, portal_url):
+    monkeypatch.setattr("hermes_cli.auth_nous._nous_inference_env_override", lambda: "https://inference.example/v1")
+    state = _run_device_login_with_portal_inference_url(monkeypatch, portal_url)
+    assert state["inference_base_url"] == "https://inference.example/v1"
 
 
 def test_device_login_keeps_allowlisted_portal_inference_url(monkeypatch):
-    state = _run_device_login_with_portal_inference_url(
-        monkeypatch, "https://inference-api.nousresearch.com/v2/")
-    assert state["inference_base_url"] == "https://inference-api.nousresearch.com/v2"
+    monkeypatch.setattr("hermes_cli.auth_nous._nous_inference_env_override", lambda: "https://inference.example/v2")
+    state = _run_device_login_with_portal_inference_url(monkeypatch, "https://inference.example/v2/")
+    assert state["inference_base_url"] == "https://inference.example/v2"
 
 
 # =============================================================================

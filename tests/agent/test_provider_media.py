@@ -162,3 +162,63 @@ def test_save_url_trusted_origin_skips_private_check_on_first_hop_only(monkeypat
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("managed, expected_dir, expected_file", [(False, 0o700, 0o600), (True, 0o770, 0o660)])
+def test_media_sharing_is_managed_only_and_exclusive(monkeypatch, tmp_path, managed, expected_dir, expected_file):
+    import os
+    import stat
+    import httpx
+
+    if os.name != "posix":
+        pytest.skip("POSIX mode bits")
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    monkeypatch.setenv("HGNULL_MANAGED", "nixos" if managed else "false")
+    _stub_fetch(monkeypatch, lambda request: httpx.Response(200, headers={"Content-Type": "video/mp4"}, content=b"clip"))
+    previous = os.umask(0o007)
+    try:
+        path = provider_media.save_bytes("generated/images", b"first", prefix="sample", extension="png")
+        stream = _save_video("https://api.example/media")
+        for saved in (path, stream):
+            assert stat.S_IMODE(saved.parent.stat().st_mode) & 0o777 == expected_dir
+            assert stat.S_IMODE(saved.stat().st_mode) == expected_file
+        monkeypatch.setattr(provider_media, "cache_path", lambda *args: path)
+        with pytest.raises(FileExistsError):
+            provider_media.save_bytes("generated/images", b"second", prefix="sample", extension="png")
+        assert path.read_bytes() == b"first"
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.parametrize("without_proc", [False, True])
+def test_parallel_managed_saves_never_change_process_umask(monkeypatch, tmp_path, without_proc):
+    import os
+    import stat
+    from concurrent.futures import ThreadPoolExecutor
+    from hermes_cli.backup_restore import _default_new_file_mode
+    from utils import files
+
+    if os.name != "posix":
+        pytest.skip("POSIX mode bits")
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    monkeypatch.setenv("HGNULL_MANAGED", "nixos")
+    if without_proc:
+        def no_proc(*args, **kwargs):
+            raise FileNotFoundError
+        monkeypatch.setattr(files, "open", no_proc, raising=False)
+
+    def save(n):
+        return provider_media.save_bytes("generated/images", b"sample", prefix=f"image{n}", extension="png")
+
+    previous = os.umask(0o007)
+    try:
+        with monkeypatch.context() as guarded:
+            guarded.setattr(os, "umask", lambda *_: pytest.fail("worker changed the process umask"))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                saved = list(pool.map(save, range(4)))
+            assert _default_new_file_mode() == 0o660
+            for path in saved:
+                assert stat.S_IMODE(path.stat().st_mode) == 0o660
+                assert path.read_bytes() == b"sample"
+    finally:
+        os.umask(previous)

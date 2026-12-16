@@ -93,19 +93,12 @@ def publish_shared_ingress(adapter: Any, app: web.Application, ingress_path: str
     prefix = f"/p/{profile}"
     adapter._shared_ingress_base = f"{base}{prefix}" if base else prefix
     adapter._shared_ingress_url = f"{adapter._shared_ingress_base}{ingress_path}"
-    platform = getattr(getattr(adapter, "platform", None), "value", "adapter")
     if base:
         logger.info(
-            "[%s] profile '%s' is served on the default profile's shared listener: %s "
-            "(point the vendor's callback URL at this path behind your public host)",
-            platform, profile, adapter._shared_ingress_url,
-        )
+            "Profile is served on the default profile shared listener; configure the vendor callback using the profile ingress path")
     else:
         logger.warning(
-            "[%s] profile '%s' is in shared-listener mode but the default profile has no live api_server "
-            "or webhook listener yet; it will be reachable at <listener>%s%s once one is up",
-            platform, profile, prefix, ingress_path,
-        )
+            "Shared listener configured, but the default profile has no live api_server or webhook listener yet")
     write = getattr(adapter, "_write_runtime_status_safe", None)
     if callable(write):
         write("shared_ingress", ingress_url=adapter._shared_ingress_url)

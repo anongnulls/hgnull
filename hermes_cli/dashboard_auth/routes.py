@@ -20,16 +20,18 @@ allowlists the public ones.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict, deque
 from typing import Any, Deque, Dict
-from urllib.parse import quote, unquote, urlencode, urlparse, urlsplit, urlunparse
+from urllib.parse import unquote, urlencode, urlparse, urlsplit, urlunparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import URL
 
 from hermes_cli import webapp_sign_in
 from hermes_cli.dashboard_auth import (
@@ -315,9 +317,17 @@ async def auth_login(request: Request, provider: str, next: str = ""):
         raise _http(404, f"Provider has no interactive login: {provider!r}")
     safe_next = _validate_post_login_target(next)
     if getattr(p, "supports_password", False):
-        login_url = f"{_prefix(request)}/login"
+        # Compose a root-relative location only from ordinary mount segments.
+        prefix = _prefix(request)
+        if prefix and not re.fullmatch(r"(?:/[a-zA-Z0-9._~-]+)+", prefix):
+            raise _http(400, "Invalid dashboard prefix")
+        login_path = f"{prefix}/login"
+        if not is_same_origin_path(login_path):
+            raise _http(400, "Invalid login path")
+        # Set the destination before attaching the optional, encoded query value.
+        login_url = URL(path=login_path)
         if safe_next:
-            login_url = f"{login_url}?next={quote(safe_next, safe='')}"
+            login_url = login_url.include_query_params(next=safe_next)
         return RedirectResponse(url=login_url, status_code=302)
     resp = _start_upstream_login(
         request, p, audit_failure=True, extra_pkce={"next": safe_next} if safe_next else {})

@@ -6,6 +6,8 @@ not finish from chat. A messaging turn whose adapter implements ``send_vault_cod
 code prompt: the card's button opens a modal for the turn's author only, and the code reaches the page
 without ever being posted, echoed or logged.
 """
+from tests.fixture_security import mentions_host
+
 import asyncio
 import json
 import logging
@@ -140,7 +142,7 @@ def test_author_enters_the_code_through_the_modal_and_it_is_never_posted_or_logg
     view = _sent_view(channel)
     assert isinstance(view, VaultCodeView)
     adapter._resolve_channel.assert_awaited_with("t1")
-    assert "login.example.com" in channel.send.call_args.kwargs["content"]
+    assert mentions_host(channel.send.call_args.kwargs["content"], "login.example.com")
 
     click = _interaction(AUTHOR)
     _run(loop, view.enter_code(click, None))

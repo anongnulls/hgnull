@@ -25,6 +25,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any, Mapping
 
+
 logger = logging.getLogger(__name__)
 
 CORE_SURFACE = "core"
@@ -228,7 +229,7 @@ def overlay_layer(home: Path | str, lang: str, surface: str = CORE_SURFACE) -> d
         try:
             flat = parse_locale_file(path)
         except Exception as exc:
-            logger.warning("Failed to load i18n overlay %s: %s", path, exc)
+            logger.warning("Failed to load locale overlay (%s)", type(exc).__name__)
             flat = {}
     with _lock:
         _overlay_cache[key] = flat
