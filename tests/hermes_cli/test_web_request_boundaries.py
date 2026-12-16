@@ -105,6 +105,7 @@ async def test_local_probe_explains_prior_save_and_keeps_discovered_route(monkey
     assert not response["ok"] and "501" in response["message"]
 
 
+@pytest.mark.require_symlinks
 def test_assets_and_local_writes_fail_closed_when_parent_changes(tmp_path):
     from hermes_cli.web_paths import asset_path, save_text
 
@@ -144,6 +145,7 @@ def test_port_probes_use_concrete_addresses(monkeypatch):
         assert addresses and all(not ipaddress.ip_address(a).is_unspecified for a in addresses)
 
 
+@pytest.mark.require_symlinks
 def test_download_only_named_archives_in_the_profile_backup_dir(tmp_path, monkeypatch):
     from hermes_cli.web_routers import ops
 
@@ -178,6 +180,7 @@ def test_oauth_poller_keeps_session_and_exception_details_out_of_logs(monkeypatc
     assert sid not in caplog.text
 
 
+@pytest.mark.require_symlinks
 def test_web_profile_scope_uses_only_registered_live_homes(monkeypatch, tmp_path):
     from hermes_cli.web_server_profiles import _profile_cli_args, _resolve_profile_dir, checked_profile_id
 

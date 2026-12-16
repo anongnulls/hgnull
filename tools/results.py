@@ -414,10 +414,16 @@ def _is_host_side_env(env) -> bool:
     return env_uses_host_filesystem(env)
 
 
-def _archive_text(content: str) -> str:
-    """Apply profile and format-aware redaction before any preview or publication."""
-    from agent.redact import redact_for_egress
-    return redact_for_egress(redact_exact_values(content), urls=True)
+def _archive_text(content: str) -> str | None:
+    """Return sanitized content, or None when no recoverable archive can be made."""
+    from agent.redact import REDACTION_UNAVAILABLE, redact_for_egress
+
+    try:
+        cleaned = redact_for_egress(redact_exact_values(content), urls=True)
+    except Exception:
+        return None
+    # The egress sentinel is safe for display but cannot replace the original.
+    return None if cleaned == REDACTION_UNAVAILABLE else cleaned
 
 
 def _write_to_spillover(content: str, filename: str, subdir: str = SPILLOVER_SUBDIR, exclusive: bool = False):
@@ -431,7 +437,10 @@ def _write_to_spillover(content: str, filename: str, subdir: str = SPILLOVER_SUB
 
     # This archive survives the conversation and can be reopened by a tool.
     # Scrub complete values before encoding; verify the exact sanitized bytes.
-    data = _archive_text(content).encode("utf-8", errors="replace")
+    cleaned = _archive_text(content)
+    if cleaned is None:
+        return None
+    data = cleaned.encode("utf-8", errors="replace")
     try:
         from hermes_constants import get_hermes_home
         spill_dir = ensure_spill_dir(get_hermes_home() / subdir)
@@ -993,9 +1002,17 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
         return content
     # The size decision above stays on the raw inline result (that is what cost context); the file
     # and the preview carry the pageable text inside an MCP envelope (#90426).
-    page = _pageable_text(redact_exact_values(content))
-    page = _Pageable(_archive_text(page.text), _archive_text(page.lead),
-                     _archive_text(page.trail), page.command_output)
+    from agent.redact import REDACTION_UNAVAILABLE
+
+    try:
+        scrubbed = redact_exact_values(content)
+    except Exception:
+        return _inline_truncated(REDACTION_UNAVAILABLE, tool_name, content)
+    page = _pageable_text(scrubbed)
+    text, lead, trail = _archive_text(page.text), _archive_text(page.lead), _archive_text(page.trail)
+    if text is None or lead is None or trail is None:
+        return _inline_truncated(REDACTION_UNAVAILABLE, tool_name, content)
+    page = _Pageable(text, lead, trail, page.command_output)
     persisted_content = page.content
     filename = _safe_result_filename(tool_use_id)
     preview, has_more = _head_tail_preview(page, config.preview_size) or generate_preview(

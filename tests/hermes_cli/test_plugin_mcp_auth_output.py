@@ -148,3 +148,46 @@ def test_plugin_review_reports_only_decisions(tmp_path, capsys, monkeypatch, as_
         assert set(warnings).issubset(json.loads(output.out)["warnings"])
     else:
         assert all(warning in output.out for warning in warnings)
+
+
+@pytest.mark.parametrize("failure", ["rate_limit", "unavailable", "invalid_status", "untyped", "cimd", "plain_timeout"])
+def test_mcp_login_only_displays_typed_recovery_details(monkeypatch, capsys, failure):
+    pytest.importorskip("mcp")
+    from tools.mcp import auth
+    from tools.mcp.auth import coordinator, flows
+
+    marker = "private-example-marker"
+    url = f"https://service.invalid/{marker}"
+    config = {"auth": "oauth", "url": url}
+    monkeypatch.setattr("hermes_cli.profiles_run_elsewhere.run_elsewhere_for_home", lambda _: None)
+    monkeypatch.setattr(coordinator, "get_manager", lambda: Mock())
+    monkeypatch.setattr(auth.HermesTokenStorage, "remove", Mock())
+
+    async def device(*args):
+        if failure == "untyped":
+            raise RuntimeError(f"Device authorization failed (HTTP 429) {marker}")
+        status = {"rate_limit": 429, "unavailable": 503}.get(failure, 12345)
+        response = SimpleNamespace(status_code=status, json=lambda: {"error": marker})
+        flows._payload(response, "Device authorization")
+
+    def browser(*args, **kwargs):
+        try:
+            flows._callback_outcome({"error": None, "auth_code": None}, url if failure == "cimd" else None)
+        except flows.OAuthNonInteractiveError as exc:
+            assert marker not in str(exc)
+            raise ExceptionGroup(marker, [exc]) from None
+
+    flow = "browser" if failure in ("cimd", "plain_timeout") else "device"
+    monkeypatch.setattr(flows, "login_device", device)
+    monkeypatch.setattr(mcp_config, "_probe_single_server", browser)
+    assert not mcp_config._reauth_oauth_server("sample", config, flow=flow)
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert marker not in output and "12345" not in output
+    assert ("HTTP 429" in output) == (failure == "rate_limit")
+    assert ("HTTP 503" in output) == (failure == "unavailable")
+    assert ("cimd: false" in output) == (failure == "cimd")
+    if failure == "cimd":
+        assert "config.yaml" in output and "oauth" in output.lower()
+    elif failure != "rate_limit":
+        assert "Check the server URL" in output

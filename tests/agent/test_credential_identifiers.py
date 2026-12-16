@@ -19,19 +19,31 @@ def test_cache_key_distinguishes_consumers_and_credential_suffixes(monkeypatch):
     assert stored == persistent_digest("fixture", purpose="example")
 
 
-def test_sudo_mask_origin_is_local_and_changes_with_input(monkeypatch):
+def test_sudo_mask_origin_is_local_and_changes_with_input(monkeypatch, tmp_path):
+    from agent.fingerprints import cache_digest
     from terminal_backends import sudo
 
+    home = Mock(return_value=tmp_path / "first")
+    monkeypatch.setattr(sudo, "get_hermes_home", home)
+    stretch = Mock(side_effect=AssertionError("password stretching on the command path"))
+    monkeypatch.setattr("hashlib.pbkdf2_hmac", stretch)
     publish = Mock()
     monkeypatch.setattr(sudo, "publish_secret_source_values", publish)
     sudo._register_piped_sudo_password("synthetic-value")
     first = publish.call_args.kwargs["origin"]
     assert "synthetic" not in first
+    assert first == "sudo-password:" + cache_digest("sudo-mask-origin", "synthetic-value").hex()[:32]
+    home.return_value = tmp_path / "second"
     sudo._register_piped_sudo_password("synthetic-value")
     assert first == publish.call_args.kwargs["origin"]
+    assert publish.call_args_list == [
+        call(tmp_path / home_name, {"SUDO_PASSWORD": "synthetic-value"},
+             origin=first, min_chars=sudo.MIN_KNOWN_SECRET_CHARS)
+        for home_name in ("first", "second")
+    ]
     sudo._register_piped_sudo_password("synthetic-different")
     assert first != publish.call_args.kwargs["origin"]
-    monkeypatch.setattr(sudo, "_ORIGIN_KEY", bytes(32))
+    monkeypatch.setattr("agent.fingerprints._PROCESS_KEY", bytes(32))
     sudo._register_piped_sudo_password("synthetic-value")
     assert first != publish.call_args.kwargs["origin"]
 

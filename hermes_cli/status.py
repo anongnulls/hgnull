@@ -18,7 +18,7 @@ from hermes_cli.colors import Colors, color
 from hermes_cli.config import get_env_path, get_env_value, get_hermes_home, load_config
 from hermes_cli.config_defaults import DEFAULT_SANDBOX_IMAGE, DEFAULT_VERCEL_IMAGE
 from hermes_cli.models import normalize_provider
-from hermes_cli.models_catalog_static import _PROVIDER_LABELS
+from hermes_cli.models_catalog_static import _BUILTIN_PROVIDER_LABELS
 from hermes_cli.runtime_provider import resolve_requested_provider
 from hermes_cli.vercel_auth import describe_vercel_auth
 from hermes_cli.status_auth import (  # renderers wired into _SECTIONS below
@@ -93,7 +93,7 @@ def _effective_provider_label() -> str:
             effective = "custom"
     # A configured alias may itself be sensitive. Only print built-in catalog labels.
     canonical = normalize_provider(effective)
-    return "Auto" if canonical == "auto" else _PROVIDER_LABELS.get(canonical, "Custom endpoint")
+    return "Auto" if canonical == "auto" else _BUILTIN_PROVIDER_LABELS.get(canonical, "Custom endpoint")
 
 
 def _estop_status_line():

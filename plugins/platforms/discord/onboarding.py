@@ -206,7 +206,7 @@ def _prompt_allowlist(check: Optional[DiscordBotCheck], prompt, prompt_yes_no) -
     # Reconfiguring keeps whoever is already allowed; the wizard only adds.
     allowed = _clean_discord_user_ids(get_env_value("DISCORD_ALLOWED_USERS") or "")
     if allowed:
-        print_info(f"   Already allowed: {', '.join(allowed)}")
+        print_info("   Existing entries will stay on the allowlist. You can add more users below.")
     if check and check.owners and not all(uid in allowed for uid, _name in check.owners):
         who = ", ".join(f"@{name}" for _uid, name in check.owners)
         question = (f"Allow yourself ({who}) to talk to the bot?" if len(check.owners) == 1
@@ -216,7 +216,7 @@ def _prompt_allowlist(check: Optional[DiscordBotCheck], prompt, prompt_yes_no) -
     print_info("   Others need their Discord user ID: Settings → Advanced → Developer Mode,")
     print_info("   then right-click their name → Copy User ID. Usernames work too.")
     raw = prompt("Other allowed users (comma-separated, Enter to skip)" if allowed
-                 else "Allowed user IDs or usernames (comma-separated, leave empty for open access)")
+                 else "Allowed user IDs or usernames (comma-separated, Enter to skip)")
     extra = _clean_discord_user_ids(raw or "")
     allowed += [uid for uid in extra if uid not in allowed]
     if check and not check.server_members and any(not uid.isdigit() for uid in extra):

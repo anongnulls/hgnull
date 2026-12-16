@@ -1291,7 +1291,8 @@ def _codex_device_code_login() -> dict[str, Any]:
     device_data = _codex_request_device_code(issuer, client_id)
     user_code = device_data["user_code"]
 
-    _print_device_code_instructions(f"{issuer}/codex/device", user_code, open_browser=False)
+    if not _print_device_code_instructions(f"{issuer}/codex/device", user_code, open_browser=False):
+        raise _codex_err("Retry Codex sign-in in an interactive terminal.", "device_prompt_unavailable")
     print("Waiting for sign-in... (press Ctrl+C to cancel)")
     code_resp = _codex_poll_authorization_code(
         issuer, device_auth_id=device_data["device_auth_id"], user_code=user_code,

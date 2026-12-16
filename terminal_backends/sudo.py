@@ -4,8 +4,6 @@ password cache, /dev/tty prompt, the quote-aware shell scanner behind the real-s
 Split out of ``tools/terminal_tool.py``; every public/patched name is re-imported there so
 ``tools.terminal_tool.<name>`` keeps resolving (and monkeypatching) as before."""
 
-import hashlib
-import secrets
 import logging
 import os
 import platform
@@ -18,6 +16,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 
+from agent.fingerprints import cache_digest
 from agent.redact_secret_sources import MIN_KNOWN_SECRET_CHARS, publish_secret_source_values
 from hermes_constants import get_hermes_home
 from terminal_backends.sudo_askpass import SUDO_ASKPASS_PREFIX, SUDO_ASKPASS_SUFFIX
@@ -31,8 +30,6 @@ logger = logging.getLogger("tools.terminal_tool")
 # cached password in a long-lived process.
 _sudo_password_cache: dict[str, str] = {}
 _sudo_password_cache_lock = threading.Lock()
-# Mask origins only need to be stable within this process.
-_ORIGIN_KEY = secrets.token_bytes(32)
 
 # Only populated while invoking a UI callback; preserve the zero-argument callback API.
 _sudo_prompt_command: ContextVar[str] = ContextVar("sudo_prompt_command", default="")
@@ -89,10 +86,9 @@ def _register_piped_sudo_password(password: str) -> None:
     One origin per distinct password, never unregistered: a wrong password is usually one typo off
     the real one, and a background process can still print a leftover line after the cache entry
     is dropped. Repeats of the same password publish the same origin, so nothing grows per call."""
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8", "surrogatepass"), _ORIGIN_KEY, 600_000, dklen=16,
-    )
-    origin = "sudo-password:" + digest.hex()
+    # The origin only deduplicates masks in memory. Bind it to this process
+    # with a dedicated HMAC context and republish to the active profile every time.
+    origin = "sudo-password:" + cache_digest("sudo-mask-origin", password).hex()[:32]
     # A typed sudo password is a known credential, often under the 8-character vault-value floor.
     publish_secret_source_values(get_hermes_home(), {"SUDO_PASSWORD": password}, origin=origin,
                                  min_chars=MIN_KNOWN_SECRET_CHARS)

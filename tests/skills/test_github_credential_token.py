@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="Bash required for the GitH
 def _detect(tmp_path: Path, **settings):
     # Replace every external service with a shell fixture. No inherited auth.
     script = r"""
-set -eu -o pipefail
+set -eu
 gh() {
     case "$1" in
         auth) echo private-status; [[ $METHOD == gh ]] ;;
@@ -30,8 +30,14 @@ curl() {
           $* != *'--expand-header Authorization: Bearer {{GITHUB_TOKEN}}'* ]]; then
         exit 2
     fi
-    [[ $METHOD == curl ]] || return 1
-    echo '{"login":"api-user"}'
+    case "$METHOD:${!#}" in
+        curl:https://api.github.com/user) echo '{"login":"api-user"}' ;;
+        installation:https://api.github.com/installation/repositories\?per_page=1)
+            echo '{"total_count":1,"repositories":[{"full_name":"org/project"}]}' ;;
+        partial:*) echo '{"login":"api-user","repositories":[{"full_name":"org/project"}]}'; return 1 ;;
+        malformed:*) echo '{"message":"Requires authentication"}' ;;
+        *) return 1 ;;
+    esac
 }
 source "$1"
 echo "selected=$GH_AUTH_METHOD"
@@ -88,6 +94,36 @@ def test_missing_or_malformed_environment_fails_closed(tmp_path, value):
 
 def test_rejected_authentication_fails_closed(tmp_path):
     result = _detect(tmp_path, GITHUB_TOKEN="fixture-value")
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
+    assert result.stderr == ""
+
+
+def test_installation_access_without_a_user_login(tmp_path):
+    result = _detect(tmp_path, METHOD="installation", GITHUB_TOKEN="fixture-value")
+    assert result.returncode == 0
+    assert result.stdout == "GitHub Auth: curl\nRepo: org/project\nselected=curl\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("method", ["curl", "installation"])
+def test_cli_only_workflow_rejects_rest_only_access(tmp_path, method):
+    result = _detect(tmp_path, METHOD=method, GITHUB_TOKEN="fixture-value", GH_REQUIRE_CLI="1")
+    assert result.returncode != 0
+    assert result.stdout == "GitHub Auth: none\n"
+    assert result.stderr == ""
+
+
+def test_cli_only_workflow_accepts_authenticated_cli(tmp_path):
+    result = _detect(tmp_path, METHOD="gh", GH_REQUIRE_CLI="1")
+    assert result.returncode == 0
+    assert "selected=gh" in result.stdout
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("method", ["malformed", "partial"])
+def test_failed_responses_are_rejected(tmp_path, method):
+    result = _detect(tmp_path, METHOD=method, GITHUB_TOKEN="fixture-value")
     assert result.returncode != 0
     assert result.stdout == "GitHub Auth: none\n"
     assert result.stderr == ""

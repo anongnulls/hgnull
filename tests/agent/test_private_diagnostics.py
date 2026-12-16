@@ -85,9 +85,10 @@ def test_secret_source_names_do_not_reach_logs(monkeypatch, caplog):
 def test_rejected_cross_profile_access_does_not_log_profile_data(caplog):
     from agent.memory_caller_scope import _refuse
 
-    _refuse(_MARKER, _MARKER, _MARKER, _MARKER, True)
+    _refuse(_MARKER, _MARKER, True)
     _assert_private(caplog)
     assert "multiplexed=True" in caplog.text
+    assert "reason=unknown" in caplog.text
 
 
 def test_endpoint_normalization_retains_path_only_in_the_result(caplog):

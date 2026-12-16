@@ -11,6 +11,7 @@ siblings; import each name from its defining module.
 Used by hermes_cli/skills_hub.py for CLI commands and the /skills slash command.
 """
 
+import inspect
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ import threading
 import time
 import uuid
 from contextvars import ContextVar
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, List, Optional
@@ -354,7 +355,7 @@ class _JsonStateFile:
             mkdir_under_hermes_home(profile)
         base = profile.resolve(strict=True)
         parts = ("skills", ".hub") if profile_layout else ()
-        if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        if inspect.unwrap(os.open) not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
             for part in parts:
                 base = base / part
                 if create:
@@ -387,8 +388,8 @@ class _JsonStateFile:
         return info
 
     @contextmanager
-    def _open_state(self):
-        with self._state_directory() as (target, directory):
+    def _open_state(self, location=None):
+        with (self._state_directory() if location is None else nullcontext(location)) as (target, directory):
             expected = self._state_stat(target, directory) if directory is None else None
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             fd = os.open(target, flags, dir_fd=directory)
@@ -399,24 +400,24 @@ class _JsonStateFile:
                     raise OSError("Hub state changed during open")
                 yield handle
 
-    def _read(self, *, updating: bool = False) -> dict:
+    def _read(self, *, location=None) -> dict:
         try:
-            with self._open_state() as state:
+            with self._open_state(location) as state:
                 return json.load(state)
         except (ValueError, FileNotFoundError):
             pass
         except OSError:
             # A rejected path can look empty to readers but must never seed a rewrite.
-            if updating:
+            if location is not None:
                 raise
         return json.loads(json.dumps(self.EMPTY))
 
-    def _write(self, data: dict, **dumps_kwargs) -> None:
+    def _write(self, data: dict, *, location=None, **dumps_kwargs) -> None:
         # Keep the validated parent open through publication. Unlike the general
         # symlink-preserving writer, replace only an ordinary hub state entry.
         from utils.files import default_new_file_mode
 
-        with self._state_directory(create=True) as (target, directory):
+        with (self._state_directory(create=True) if location is None else nullcontext(location)) as (target, directory):
             try:
                 previous = self._state_stat(target, directory)
             except FileNotFoundError:
@@ -441,6 +442,47 @@ class _JsonStateFile:
                     os.unlink(temp, dir_fd=directory)
                 raise
 
+    @contextmanager
+    def _state_lock(self, target, directory):
+        """Open the lock beside the state file without re-resolving a validated hub."""
+        from hermes_cli.auth import _file_lock, _is_lock_contention, _kernel_lock
+
+        holder = type(self)._LOCK_HOLDER
+        if directory is None:
+            # Platforms without descriptor-relative opens use the checked absolute path.
+            lock = target.with_name(target.name + ".lock")
+            with _file_lock(lock, holder, 10.0, "Timed out waiting for the skills hub state lock"):
+                yield
+            return
+        if getattr(holder, "depth", 0):
+            yield
+            return
+        name = target + ".lock"
+        flags = os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            fd = os.open(name, flags | os.O_RDWR | os.O_CREAT, 0o660, dir_fd=directory)
+        except PermissionError:
+            fd = os.open(name, flags | os.O_RDONLY, dir_fd=directory)
+        with os.fdopen(fd, "rb") as handle:
+            if not os.path.samestat(self._state_stat(name, directory), os.fstat(fd)):
+                raise OSError("Hub lock changed during open")
+            deadline = time.monotonic() + 10.0
+            while True:
+                try:
+                    _kernel_lock(handle, True)
+                    break
+                except OSError as exc:
+                    if not _is_lock_contention(exc) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
+            holder.depth = 1
+            try:
+                yield
+            finally:
+                holder.depth = 0
+                with suppress(OSError):
+                    _kernel_lock(handle, False)
+
     def _update(self, mutate: Callable[[dict], bool], **dumps_kwargs) -> bool:
         """Re-read, ``mutate`` and save under a cross-process lock; the file is rewritten only
         when ``mutate`` returns True. The CLI and desktop rewrite the same file, and a save from a
@@ -448,19 +490,17 @@ class _JsonStateFile:
 
         An unusable lock (no flock on the filesystem, a wedged holder) degrades to an unlocked
         update rather than failing the install that triggered it."""
-        from hermes_cli.auth import _file_lock
-        with ExitStack() as stack:
+        # Path rejection is never an advisory-lock failure. Validate before
+        # creating a lock, and retain the same parent for read and publication.
+        with self._state_directory(create=True) as location, ExitStack() as stack:
             try:
-                stack.enter_context(_file_lock(
-                    self.path.with_name(self.path.name + ".lock"), type(self)._LOCK_HOLDER, 10.0,
-                    f"Timed out waiting for the skills hub state lock ({self.path})",
-                ))
+                stack.enter_context(self._state_lock(*location))
             except (OSError, TimeoutError):
                 logger.warning("Updating %s without its lock", self.path, exc_info=True)
-            data = self._read(updating=True)
+            data = self._read(location=location)
             changed = mutate(data)
             if changed:
-                self._write(data, **dumps_kwargs)
+                self._write(data, location=location, **dumps_kwargs)
             return changed
 
 

@@ -8,24 +8,30 @@ def test_unusable_mailbox_omits_profile_path(tmp_path, caplog):
 
     path = tmp_path / "private-mailbox-marker"
     with caplog.at_level(logging.WARNING):
-        refusal = live_delivery._unusable(path, PermissionError(errno.EACCES, "denied"))
+        refusal = live_delivery._unusable(path, PermissionError(errno.EACCES, "denied", str(path)))
     assert refusal.errno == errno.EACCES
-    assert "private-mailbox-marker" not in caplog.text
+    assert "private-mailbox-marker" not in caplog.text + str(refusal)
     assert "bot_live_delivery" in caplog.text
+    assert "hgnull config path" in caplog.text
+    assert "replace <profile>" in caplog.text.lower()
+    assert "directory containing config.yaml" in caplog.text
+    assert caplog.text.lower().index("replace <profile>") < caplog.text.index("<profile>/runtime")
 
 
-def test_prompt_redacts_before_reading_without_logging_command(monkeypatch, capsys):
+def test_prompt_redacts_before_reading_without_logging_command(monkeypatch, capsys, caplog):
     from approval import prompt
 
-    captured = []
-    monkeypatch.setattr(prompt, "_read_choice", lambda text, timeout: captured.append(text) or "deny")
+    monkeypatch.setattr(prompt, "_read_choice", lambda timeout: "deny")
     monkeypatch.setattr("prompt_toolkit.application.current.get_app_or_none", lambda: None)
+    marker = "fixture-" + "private-value"
     assert prompt.prompt_dangerous_approval(
-        "echo review-marker", "verify action", title="Confirm this operation?"
+        f"echo review-marker --password={marker}", "verify action", title="Confirm this operation?"
     ) == "deny"
-    assert "review-marker" in captured[0]
-    assert "Confirm this operation?" in captured[0]
-    assert "review-marker" not in capsys.readouterr().out
+    panel = capsys.readouterr()
+    assert panel.out.count("review-marker") == 1
+    assert "Confirm this operation?" in panel.out
+    assert marker not in panel.out + panel.err + caplog.text
+    assert "review-marker" not in panel.err + caplog.text
 
 
 def test_callback_failure_does_not_log_error_body(caplog):

@@ -68,7 +68,9 @@ def _whatsapp_choose_mode(get_env_value, save_env_value):
 
 def _report_whatsapp_allowlist(users: str) -> None:
     """Make unrestricted access visible without echoing personal phone numbers."""
-    if any(entry.strip() == "*" for entry in users.split(",")):
+    from gateway.platforms.whatsapp_common import WhatsAppBehaviorMixin
+
+    if "*" in WhatsAppBehaviorMixin._coerce_allow_list(users):
         print("  ⚠ Allowed users: anyone")
     else:
         print("  ✓ Allowed users: configured")

@@ -347,8 +347,8 @@ def _nous_device_auth_timeout_message(portal_base_url: str) -> str:
 
 def _print_device_code_instructions(
     verification_url: str, user_code: str, *, open_browser: bool, failure_dash: str = "--",
-    swallow_open_errors: bool = False) -> None:
-    """Print the shared "To continue" device-code block and optionally open the browser.
+    swallow_open_errors: bool = False) -> bool:
+    """Return whether a terminal or browser received the verification prompt.
 
     Callers decide *whether* to open (remote-session / graphical-browser gating differs per
     provider); *failure_dash* keeps each provider's historical hint wording.
@@ -384,7 +384,7 @@ def _print_device_code_instructions(
     elif not open_browser:
         print("Pairing details hidden. Follow the sign-in prompt in your client or retry in a terminal.")
     if not open_browser:
-        return
+        return terminal is not None
     try:
         opened = webbrowser.open(verification_url)
     except Exception:
@@ -396,6 +396,7 @@ def _print_device_code_instructions(
     else:
         hint = "use the URL above" if terminal else "retry in an interactive terminal"
         print(f"  Could not open browser automatically {failure_dash} {hint}.")
+    return terminal is not None or bool(opened)
 
 
 class DeviceFlowCancelled(Exception):

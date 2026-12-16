@@ -160,9 +160,11 @@ def _unusable(root: Path, exc: PermissionError) -> MailboxUnusable:
     _warned_unusable.add(root)
     log.log(
         level, "bot_live_delivery: mailbox directory is not usable by this process; "
-        "Bot Chat deliveries are paused until it is repaired. To repair, %s",
+        "Bot Chat deliveries are paused. Run `hgnull config path` with the gateway's profile selected. "
+        "Replace <profile> in the repair template with the directory containing config.yaml. "
+        "Only after making that substitution, %s",
         remedy)
-    return MailboxUnusable(exc.errno, f"bot mailbox directory is not usable: {exc}", str(root))
+    return MailboxUnusable(exc.errno, "Bot Chat mailbox directory is not usable")
 
 
 def _prepare(root: Path) -> Path:
@@ -197,13 +199,13 @@ def _prepare(root: Path) -> Path:
 @contextmanager
 def _locked(home: Path | str):
     """Hold the mailbox dir lock. A dir this token cannot use raises ``MailboxUnusable``
-    (logged once per dir with its owner and the remedy); errors inside the body pass through."""
+    (repair guidance logged once per directory); errors inside the body pass through."""
     root = _root(home)
     with ExitStack() as stack:
         try:
             stack.enter_context(_FileLock(_prepare(root)))
         except PermissionError as exc:
-            raise _unusable(root, exc) from exc
+            raise _unusable(root, exc) from None
         _warned_unusable.discard(root)
         yield root
 

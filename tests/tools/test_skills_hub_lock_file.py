@@ -104,3 +104,47 @@ def test_linked_state_never_seeds_or_receives_an_update(tmp_path):
             else:
                 TapsManager(link).add("org/new")
         assert link.is_symlink() and target.read_bytes() == before
+
+
+def test_redirected_parent_cannot_create_hub_or_lock_files(tmp_path):
+    import pytest
+
+    for component in ("skills", ".hub"):
+        home = tmp_path / component / "profile"
+        outside = tmp_path / component / "outside"
+        outside.mkdir(parents=True)
+        hub = home / "skills" / ".hub"
+        link = home / "skills" if component == "skills" else hub
+        link.parent.mkdir(parents=True)
+        link.symlink_to(outside, target_is_directory=True)
+        for state in (HubLockFile(hub / "lock.json"), TapsManager(hub / "taps.json")):
+            with pytest.raises(OSError):
+                state._update(lambda _: True)
+            assert not list(outside.iterdir())
+
+
+def test_lock_and_update_stay_in_validated_hub_after_directory_swap(tmp_path, monkeypatch):
+    import inspect
+    import os
+    import pytest
+
+    if inspect.unwrap(os.open) not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("Descriptor-relative hub operations required")
+    hub = tmp_path / "skills" / ".hub"
+    hub.mkdir(parents=True)
+    original = hub.with_name("original")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    taps = TapsManager(hub / "taps.json")
+    lock = taps._state_lock
+
+    def swap_then_lock(target, directory):
+        hub.rename(original)
+        hub.symlink_to(outside, target_is_directory=True)
+        return lock(target, directory)
+
+    monkeypatch.setattr(taps, "_state_lock", swap_then_lock)
+    assert taps.add("org/new")
+    assert not list(outside.iterdir())
+    assert (original / "taps.json.lock").is_file()
+    assert TapsManager(original / "taps.json").list_taps()[0]["repo"] == "org/new"

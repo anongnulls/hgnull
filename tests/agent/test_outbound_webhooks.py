@@ -104,6 +104,17 @@ def _cfg(*entries):
 # ── config parsing ────────────────────────────────────────────────────────
 
 
+def test_webhook_rejection_logs_original_entry_index_without_values(caplog):
+    cfg = {"hooks": {"outbound": [
+        {"url": "https://example.test", "events": ["on_session_end"]},
+        {"url": "private-url", "secret": "private-secret"},
+        {"url": "https://example.test/private-path", "events": ["private-event"]},
+    ]}}
+    assert len(outbound_webhooks.iter_configured_targets(cfg)) == 1
+    assert "hooks.outbound[1]" in caplog.text and "hooks.outbound[2]" in caplog.text
+    assert "hooks.outbound[0]" not in caplog.text and "private-" not in caplog.text
+
+
 class TestParseConfig:
     def test_missing_block_is_empty(self):
         assert outbound_webhooks.iter_configured_targets({}) == []

@@ -133,48 +133,35 @@ gh pr checks --watch
 **With git + curl:**
 
 ```bash
-# Get the latest commit SHA on the current branch
-SHA=$(git rev-parse HEAD)
-
-# Query the combined status
-curl -s \
+# Read the PR head from GitHub before checking that revision.
+set -o pipefail
+API="https://api.github.com/repos/$OWNER/$REPO"
+SHA=$(curl --disable --fail --silent \
   --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
-  https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-  | python -c "
-import sys, json
-data = json.load(sys.stdin)
-print(f\"Overall: {data['state']}\")
-for s in data.get('statuses', []):
-    print(f\"  {s['context']}: {s['state']} - {s.get('description', '')}\")"
+  "$API/pulls/$PR_NUMBER" | python3 -c 'import json,sys; print(json.load(sys.stdin)["head"]["sha"])') || exit 1
+[[ $SHA =~ ^[0-9a-f]{40}$ ]] || exit 1
 
-# Also check GitHub Actions check runs (separate endpoint)
-curl -s \
-  --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
-  https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/check-runs \
-  | python -c "
-import sys, json
-data = json.load(sys.stdin)
-for cr in data.get('check_runs', []):
-    print(f\"  {cr['name']}: {cr['status']} / {cr['conclusion'] or 'pending'}\")"
-```
-
-### Poll Until Complete (git + curl)
-
-```bash
-# Simple polling loop — check every 30 seconds, up to 10 minutes
-SHA=$(git rev-parse HEAD)
-for i in $(seq 1 20); do
-  STATUS=$(curl -s \
+# Read both status contexts and check runs, including response pagination.
+PAGE=1
+for endpoint in status check-runs; do
+  curl --disable --fail --silent --show-error \
     --variable %GITHUB_TOKEN --expand-header 'Authorization: Bearer {{GITHUB_TOKEN}}' \
-    https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
-    | python -c "import sys,json; print(json.load(sys.stdin)['state'])")
-  echo "Check $i: $STATUS"
-  if [ "$STATUS" = "success" ] || [ "$STATUS" = "failure" ] || [ "$STATUS" = "error" ]; then
-    break
-  fi
-  sleep 30
+    "$API/commits/$SHA/$endpoint?per_page=100&page=$PAGE" |
+    python3 -c 'import json, sys
+data = json.load(sys.stdin)
+print("Total", data["total_count"])
+for item in data["statuses"] if "statuses" in data else data["check_runs"]:
+    print(item.get("context") or item.get("name"), item.get("state") or item.get("status"), item.get("conclusion"))' || exit 1
 done
 ```
+
+Repeat the loop with increasing `PAGE` until both totals are covered. Inspect the latest status per context
+and the status and conclusion of each check run. Repeat both reads while
+work is pending. Recheck the PR head before reporting results and restart
+verification if the SHA changed. Report CI as passing only when the expected
+checks and statuses are present and successful. Report unavailable evidence,
+failed checks, or an empty result explicitly. A combined status by itself
+does not cover check runs.
 
 ## 5. Auto-Fixing CI Failures
 

@@ -23,7 +23,7 @@ from websockets.sync.server import serve
 from hermes_cli import web_server_session_relay as relay_mod
 from hermes_cli.dashboard_auth import ws_tickets
 from hermes_cli.gateway_runtime import GatewayDiscovery
-from hermes_cli.web_routers import display
+from hermes_cli.web_routers import chat_ws, display
 from tests.hermes_cli.test_webapp_sign_out_sockets import _close_code
 
 #: Bigger than one ``websockets`` default frame limit (1 MiB): a full-screen framebuffer update.
@@ -109,32 +109,13 @@ def resolves(monkeypatch, gateway):
     return SimpleNamespace(calls=calls, state=state)
 
 
-async def _fixture_socket(ws: WebSocket, *, sibling: bool = False) -> WebSocket | None:
-    """Expose only the configured fixture profiles to the session relay."""
-    query = ws.scope["query_string"]
-    if query == b"":
-        profile = b""
-    elif sibling and query == b"profile=sib":
-        profile = b"profile=sib"
-    else:
-        await ws.close(code=4403)
-        return None
-    scope = {"type": "websocket", "path": "/api/ws", "query_string": profile, "headers": []}
-    return WebSocket(scope, ws.receive, ws.send)
-
-
 def _serve_app(tmp_path, *, relayed: bool = True) -> tuple[FastAPI, relay_mod.SessionRelay | None]:
     app = FastAPI()
     app.include_router(display.router)
     relay = relay_mod.SessionRelay(tmp_path) if relayed else None
     if relay is not None:
         app.state.session_relay = relay
-
-        @app.websocket("/api/ws")
-        async def ws_route(ws: WebSocket) -> None:
-            socket = await _fixture_socket(ws)
-            if socket is not None:
-                await relay.relay(socket, None, None)
+        app.include_router(chat_ws.router)
     return app, relay
 
 
@@ -306,7 +287,7 @@ def _tab_app(monkeypatch, tmp_path, gateways: dict, *, browser: bool = True):
     dashboard's auth does), relayed to the fake gateway for its profile. ``gateways``: home -> gateway."""
     from websockets.asyncio.client import connect
 
-    from hermes_cli import browser_credential, web_server_profiles, web_session_sockets
+    from hermes_cli import browser_credential, web_session_sockets
 
     async def dial(home, subject, *, start=True, relay=None):
         port = gateways[home].port
@@ -314,32 +295,38 @@ def _tab_app(monkeypatch, tmp_path, gateways: dict, *, browser: bool = True):
         conn.hermes_api_origin = f"http://127.0.0.1:{port}"
         return conn
 
-    monkeypatch.setattr(relay_mod, "dial_gateway", dial)
-    profiles = {"sib": str(tmp_path / "sib")} if tmp_path / "sib" in gateways else {}
-    monkeypatch.setattr(web_server_profiles, "_resolve_profile_dir", profiles.__getitem__)
-    app = FastAPI()
-    app.include_router(display.router)
-    relay = relay_mod.SessionRelay(tmp_path)
-    app.state.session_relay = relay
-
-    @app.websocket("/api/ws")
-    async def ws_route(ws: WebSocket) -> None:
-        socket = await _fixture_socket(ws, sibling="sib" in profiles)
-        if socket is None:
-            return
+    def authenticate(ws: WebSocket, **kwargs):
         if browser:
-            web_session_sockets.track(socket, browser_credential.generation())
-        await relay.relay(socket, None, None)
-    return app, relay
+            web_session_sockets.track(ws, browser_credential.generation())
+        return True
+
+    monkeypatch.setattr(relay_mod, "dial_gateway", dial)
+    monkeypatch.setattr(chat_ws, "_ws_auth_ok", authenticate)
+    monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
+    return _serve_app(tmp_path)
 
 
-@pytest.mark.parametrize("query", ["profile=other", "profile=sib", "profile=sib&profile=other"])
-def test_tab_rejects_unregistered_profiles(monkeypatch, boundary, tmp_path, gateway, query):
-    app, _ = _tab_app(monkeypatch, tmp_path, {tmp_path: gateway})
+@pytest.mark.parametrize("query,code", [
+    ("profile=other", relay_mod.CLOSE_GATEWAY_UNAVAILABLE),
+    ("profile=sib&profile=other", 4403),
+    ("profile=other&profile=sib", 4403),
+])
+def test_tab_rejects_unknown_or_ambiguous_profiles(monkeypatch, boundary, tmp_path, gateway, query, code):
+    from unittest.mock import AsyncMock
+
+    sibling = tmp_path / "profiles" / "sib"
+    sibling.mkdir(parents=True)
+    (sibling / "config.yaml").write_text("{}")
+    app, _ = _tab_app(monkeypatch, tmp_path, {tmp_path: gateway, sibling: gateway})
+    dial = AsyncMock(side_effect=AssertionError("unexpected gateway dial"))
+    monkeypatch.setattr(relay_mod, "dial_gateway", dial)
     with pytest.raises(WebSocketDisconnect) as closed:
-        with TestClient(app).websocket_connect(f"/api/ws?{query}"):
-            pytest.fail("unregistered profile accepted")
-    assert closed.value.code == 4403
+        with TestClient(app).websocket_connect(f"/api/ws?{query}") as tab:
+            tab.receive_text()
+    assert closed.value.code == code
+    if code == relay_mod.CLOSE_GATEWAY_UNAVAILABLE:
+        assert "profile_unknown" in closed.value.reason
+    dial.assert_not_awaited()
     assert gateway.requests == []
 
 
@@ -550,7 +537,10 @@ def test_a_sibling_profiles_ticket_dials_the_gateway_that_minted_it(monkeypatch,
     default, sibling = _FakeGatewayDisplay(), _FakeGatewayDisplay()
     default.minted, sibling.minted = set(), set()
     try:
-        gateways = {tmp_path: default, tmp_path / "sib": sibling}
+        home = tmp_path / "profiles" / "sib"
+        home.mkdir(parents=True)
+        (home / "config.yaml").write_text("{}")
+        gateways = {tmp_path: default, home: sibling}
         monkeypatch.setattr(relay_mod, "_resolve_gateway", lambda home, settle_s=None, *, start=True: GatewayDiscovery(
             "ready", endpoint=SimpleNamespace(api_origin=f"http://127.0.0.1:{gateways[home].port}")))
         app, relay = _tab_app(monkeypatch, tmp_path, gateways, browser=False)

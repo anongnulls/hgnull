@@ -1246,6 +1246,30 @@ def _app_published_token(name: str) -> bool:
     return liveness_for(name).kind == "server_json"
 
 
+def _oauth_login_failure(name: str, url: str, exc: Exception) -> str:
+    """Keep actionable typed failures across SDK wrappers without echoing provider text."""
+    code = ""
+    try:
+        from tools.mcp.auth import humanize_oauth_registration_error
+        from tools.mcp.auth.flows import CIMDCallbackTimeout, OAuthHTTPError
+        from tools.mcp.errors import _iter_exception_nodes
+
+        nodes = _iter_exception_nodes(exc)
+        if any(isinstance(node, CIMDCallbackTimeout) for node in nodes):
+            return f"Authentication failed. {CIMDCallbackTimeout.recovery}"
+        status = next((node.status_code for node in nodes if isinstance(node, OAuthHTTPError)), None)
+        if type(status) is int and 100 <= status <= 599:
+            if status == 429:
+                return "Authentication failed (HTTP 429). The server is rate limiting requests. Wait before retrying."
+            code = f" (HTTP {status})"
+        if humanize_oauth_registration_error(name, exc, server_url=url) is not None:
+            return (f"Authentication failed during client registration{code}. Configure an approved OAuth "
+                    "client under oauth.client_id and oauth.client_secret in config.yaml.")
+    except Exception:
+        pass
+    return f"Authentication failed{code}. Check the server URL, OAuth settings and network connection."
+
+
 def _reauth_oauth_server(
     name: str,
     server_config: dict,
@@ -1339,17 +1363,7 @@ def _reauth_oauth_server(
             _success("Saved OAuth settings in the current profile's config.yaml.")
         return True
     except Exception as exc:
-        try:
-            from tools.mcp.auth import humanize_oauth_registration_error
-            registration_failed = humanize_oauth_registration_error(name, exc, server_url=url) is not None
-        except Exception:
-            registration_failed = False
-        # Both remote failures and client-registration hints can quote credentials.
-        if registration_failed:
-            _error("Authentication failed during client registration. Configure an approved OAuth "
-                   "client under oauth.client_id and oauth.client_secret in config.yaml.")
-        else:
-            _error("Authentication failed. Check the server URL, OAuth settings and network connection.")
+        _error(_oauth_login_failure(name, url, exc))
         return False
 
 

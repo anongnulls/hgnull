@@ -71,13 +71,16 @@ def test_groq_stt_resolves_direct_with_config_key(voice_home):
         assert stt["mode"] == "relay"
 
 
-def test_groq_stt_resolves_direct_with_env_key(voice_home, monkeypatch):
+def test_groq_stt_resolves_direct_with_env_key(voice_home, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     voice_home({"stt": {"provider": "groq"}})
     monkeypatch.setenv("GROQ_API_KEY", "gsk_env456")
     result = _resolve()
     stt = result["stt"]
     assert stt["mode"] == "direct"
     assert stt["api_key"] == "gsk_env456"
+    assert https_host(stt["base_url"], "api.groq.com")
     # DEFAULT_CONFIG pins stt.language: "en" — the client must receive the
     # same default the gateway's own transcriber would use.
     assert stt["language"] == "en"

@@ -294,9 +294,14 @@ def notify_serve_backend(name: str, home: Path) -> Optional[dict[str, Any]]:
         import urllib.request
         from gateway import host_rendezvous as hr
         from hermes_cli.url_utils import format_url_host
+        from hermes_constants import profile_layout_name
         record = _serve_backend_record()
         if record is None:
             return None
+        # Resolve a CLI home alias here, never a path from an HTTP request.
+        # Named profiles keep their registered spelling, including local aliases.
+        if profile_layout_name(home) is None:
+            home = home.resolve()
         token = hr.read_token(record.role)
         request = urllib.request.Request(
             f"http://{format_url_host(hr.dial_host(record))}:{record.port}"

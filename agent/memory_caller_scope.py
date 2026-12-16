@@ -11,8 +11,8 @@ the rule is the multiplexing contract in ``agent/memory_provider.py``. The manag
 - one provider instance serves one profile: a plugin that hands several agents the same instance is
   refused for every profile after the first, instead of being rebound to it.
 
-Refusals log the check's code and both homes (errors.log on every host, gateway.log on a gateway); the
-model/chat only ever sees a generic refusal.
+Refusals log a fixed reason code and operation without profile homes or plugin-supplied names.
+The model and chat see a generic refusal.
 """
 
 from __future__ import annotations
@@ -61,8 +61,19 @@ def _explicit_caller_home() -> Optional[str]:
     return get_hermes_home_override() or current_secret_scope_home()
 
 
-def _refuse(label: str, reason: str, caller_home: Any, bound_home: Any, multiplexed: bool) -> None:
-    logger.warning("Memory access refused (%s, multiplexed=%s)", CALLER_PROFILE_REFUSAL, multiplexed)
+_HOOK_LABELS = (
+    "hook sync_turn", "hook queue_prefetch", "hook prefetch", "hook on_turn_start",
+    "hook on_session_end", "hook on_session_switch", "hook session_boundary",
+    "hook on_pre_compress", "hook on_memory_write", "hook on_delegation",
+)
+_REFUSAL_REASONS = ("missing_caller", "missing_binding", "profile_mismatch")
+
+
+def _refuse(label: str, reason: str, multiplexed: bool) -> None:
+    operation = next((name for name in _HOOK_LABELS if name == label), "tool")
+    code = next((item for item in _REFUSAL_REASONS if item == reason), "unknown")
+    logger.warning("Memory access refused for %s (%s, reason=%s, multiplexed=%s)",
+                   operation, CALLER_PROFILE_REFUSAL, code, multiplexed is True)
 
 
 def bound_scope(hermes_home: Any, agent_identity: Any = None) -> dict[str, Any]:
@@ -83,19 +94,18 @@ def caller_scope(bound: Optional[dict[str, Any]], label: str) -> Optional[dict[s
     caller_home = _explicit_caller_home()
     if caller_home is None:
         if multiplexed:
-            _refuse(label, "the caller names no profile on a process serving several", None, bound_home, multiplexed)
+            _refuse(label, "missing_caller", multiplexed)
             return None
         from hermes_constants import get_hermes_home
         caller_home = str(get_hermes_home())  # single-profile process: its own home is the only one
     if not bound_home:
         if multiplexed:
-            _refuse(label, "the memory manager recorded no profile", caller_home, None, multiplexed)
+            _refuse(label, "missing_binding", multiplexed)
             return None
         return {"hermes_home": str(caller_home)}
     caller_key = _home_key(caller_home)
     if caller_key is None or caller_key != (bound.get("home_key") or _home_key(bound_home)):
-        _refuse(label, "the caller's profile is not the one its provider was initialized for",
-                caller_home, bound_home, multiplexed)
+        _refuse(label, "profile_mismatch", multiplexed)
         return None
     scope: dict[str, Any] = {"hermes_home": str(bound_home)}
     if bound.get("agent_identity"):
@@ -140,17 +150,13 @@ def claim_instance(provider: Any, home: Any, *, manager: Any = None) -> bool:
         entry = _claims.get(pid)
         owner = entry[1] if entry is not None and entry[0]() is provider else None
         if owner is not None and owner != key:
-            logger.warning("Memory provider '%s' refused for profile home %r (%s): this same provider instance "
-                           "is already bound to %r; a provider must give every agent its own instance",
-                           getattr(provider, "name", "?"), str(home), SHARED_INSTANCE_REFUSAL, owner)
+            logger.warning("Memory provider refused (%s, reason=%s)", SHARED_INSTANCE_REFUSAL, "profile_mismatch")
             return False
         try:
             ref = weakref.ref(provider, lambda dead, pid=pid: _forget(pid, dead))
         except TypeError:
             if multiplexed:
-                logger.warning("Memory provider '%s' refused for profile home %r (%s): the instance can't be "
-                               "tracked (no weak reference support), so sharing it can't be ruled out",
-                               getattr(provider, "name", "?"), str(home), SHARED_INSTANCE_REFUSAL)
+                logger.warning("Memory provider refused (%s, reason=%s)", SHARED_INSTANCE_REFUSAL, "untrackable_instance")
                 return False
             # In non-multiplexed hosts, a manager can anchor a claim even when the
             # provider has no weakref slot. This also covers hosts serving multiple homes.
@@ -158,10 +164,7 @@ def claim_instance(provider: Any, home: Any, *, manager: Any = None) -> bool:
                 previous = _no_weakref_claims.get(pid)
                 live = [ref for ref in previous[1] if ref() is not None] if previous else []
                 if previous is not None and live and previous[0] != key:
-                    logger.warning("Memory provider '%s' refused for profile home %r (%s): this same provider "
-                                   "instance is already bound to %r; a provider must give every agent its own "
-                                   "instance", getattr(provider, "name", "?"), str(home),
-                                   SHARED_INSTANCE_REFUSAL, previous[0])
+                    logger.warning("Memory provider refused (%s, reason=%s)", SHARED_INSTANCE_REFUSAL, "profile_mismatch")
                     return False
                 ref = weakref.ref(manager, lambda dead, pid=pid: _forget_no_weakref(pid, dead))
                 _no_weakref_claims[pid] = (key, [*live, ref])
@@ -187,12 +190,12 @@ def serves_caller(provider: Any, label: str) -> bool:
     multiplexed = is_multiplex_active()
     caller_home = _explicit_caller_home()
     if caller_home is None and multiplexed:
-        _refuse(label, "the caller names no profile on a process serving several", None, owner, multiplexed)
+        _refuse(label, "missing_caller", multiplexed)
         return False
     caller_home = caller_home or str(get_hermes_home())
     if _home_key(caller_home) == owner:
         return True
-    _refuse(label, "the provider instance is bound to another profile", caller_home, owner, multiplexed)
+    _refuse(label, "profile_mismatch", multiplexed)
     return False
 
 

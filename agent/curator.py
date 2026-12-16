@@ -890,9 +890,10 @@ def _render_candidate_list() -> str:
     ])
 
 
-def _llm_meta(summary: str, error: Optional[str] = None) -> dict[str, Any]:
-    """Structured result of an LLM pass that did not run (skipped or failed)."""
-    return {"final": "", "summary": summary, "model": "", "provider": "", "tool_calls": [], "error": error}
+def _llm_meta(summary: str, error: Optional[str] = None, *, skipped: bool = False) -> dict[str, Any]:
+    """Initialize a structured result without deriving status from model prose."""
+    return {"final": "", "summary": summary, "model": "", "provider": "", "tool_calls": [],
+            "error": error, "skipped": skipped}
 
 
 def _notify(on_summary: Optional[Callable[[str], None]], message: str) -> None:
@@ -914,7 +915,7 @@ def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_na
         candidate_list = _render_candidate_list()
         if "No agent-created skills" in candidate_list:
             final_summary = f"{prefix}{auto_summary}; llm: skipped (no candidates)"
-            llm_meta = _llm_meta("skipped (no candidates)")
+            llm_meta = _llm_meta("skipped (no candidates)", skipped=True)
         else:
             # Bundled built-ins are not in the candidate list, even under
             # prune_builtins: archival is the deterministic pass's job, and
@@ -995,7 +996,7 @@ def run_curator_review(
         else:
             # Prune-only run: record it and write a report, but never fork.
             final_summary = f"{prefix}{auto_summary}; llm: skipped (consolidation off)"
-            llm_meta = _llm_meta("skipped (consolidation off)")
+            llm_meta = _llm_meta("skipped (consolidation off)", skipped=True)
         elapsed = (datetime.now(UTC) - start).total_seconds()
         state2 = {**load_state(), "last_run_duration_seconds": elapsed, "last_run_summary": final_summary}
         # Per-run report, best-effort; path recorded for `hermes curator status`.
@@ -1013,7 +1014,7 @@ def run_curator_review(
         save_state(state2)
         _record_run_metric(trigger, dry_run, counts, before_report, after_report, llm_meta, hermes_home)
         # Summary callbacks may be loggers. Keep model prose and skill names in the report.
-        status = "skipped" if not consolidate else "failed" if llm_meta.get("error") else "finished"
+        status = "failed" if llm_meta.get("error") is not None else "skipped" if llm_meta.get("skipped") else "finished"
         _notify(on_summary, f"curator: {prefix}{auto_summary}, consolidation {status}")
         _notify_post_curator_run(report_path, dry_run)
 

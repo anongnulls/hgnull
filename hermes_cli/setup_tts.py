@@ -227,7 +227,7 @@ def _tts_xai_step(config: dict) -> str:
     voice_id = (_setup.prompt("xAI voice_id (Enter for 'eve', or paste a custom voice ID)") or "").strip()
     if voice_id:
         config.setdefault("tts", {}).setdefault("xai", {})["voice_id"] = voice_id
-        _setup.print_success(f"xAI voice_id set to: {voice_id}")
+        _setup.print_success("Custom xAI voice selected")
     return "xai"
 
 

@@ -498,3 +498,45 @@ def test_auto_description_uses_only_installed_profiles(client, tmp_path, monkeyp
         assert response.status_code == 200
         assert response.json()["ok"] is False
     assert seen == [("local", True)]
+
+
+def test_unlocked_workdir_accepts_cross_drive_junction(client, tmp_path, monkeypatch):
+    """Simulate a Windows parent junction while exercising the real route and directory checks."""
+    import ntpath
+    from pathlib import PureWindowsPath
+    from types import SimpleNamespace
+    from hermes_cli import web_paths, web_server_files
+    from hermes_cli.web_routers import files
+
+    api = sys.modules["hermes_dashboard_plugin_kanban_attach_test"]
+    parent = PureWindowsPath(r"C:\project")
+    selected = parent / "child"
+    target = PureWindowsPath(r"D:\actual\child")
+    resolved = tmp_path / "actual" / "child"
+    resolved.mkdir(parents=True)
+    policy = SimpleNamespace(locked_root=None)
+    checked = []
+
+    class JunctionPaths:
+        join = staticmethod(ntpath.join)
+        abspath = staticmethod(ntpath.abspath)
+
+        @staticmethod
+        def realpath(path):
+            assert path == parent
+            return str(target.parent)
+
+    def resolve(path, request, **kwargs):
+        assert PureWindowsPath(path) in (selected, target)
+        return policy, resolved, str(resolved)
+
+    monkeypatch.setattr(api, "os", SimpleNamespace(path=JunctionPaths))
+    monkeypatch.setattr(web_paths, "local_path", PureWindowsPath)
+    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolve)
+    monkeypatch.setattr(files, "_refuse_sensitive_write", lambda path, raw, root: checked.append((path, root)))
+    endpoint = "/api/plugins/kanban/boards"
+    assert client.post(endpoint, json={"slug": "one", "default_workdir": str(selected)}).status_code == 200
+    assert client.patch(endpoint + "/one", json={"default_workdir": str(selected)}).status_code == 200
+    assert checked == [(resolved, None), (resolved, None)]
+    assert kb.read_board_metadata("one")["default_workdir"] == str(resolved)

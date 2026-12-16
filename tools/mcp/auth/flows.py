@@ -216,6 +216,25 @@ class OAuthNonInteractiveError(RuntimeError):
     """Raised when OAuth requires browser interaction in a non-interactive env."""
 
 
+class CIMDCallbackTimeout(OAuthNonInteractiveError):
+    """The browser did not return a code while using client metadata."""
+
+    recovery = (
+        "If the browser showed an invalid-client error, set `cimd: false` under the server's "
+        "`oauth:` block in config.yaml and retry login to use dynamic client registration."
+    )
+
+
+class OAuthHTTPError(RuntimeError):
+    """An OAuth endpoint returned a non-success status. Never retain the response body."""
+
+    def __init__(self, label: str, status_code: int):
+        if type(status_code) is not int or not 100 <= status_code <= 599:
+            raise ValueError("Invalid OAuth HTTP status")
+        self.status_code = status_code
+        super().__init__(f"{label} failed (HTTP {status_code})")
+
+
 # Interactivity gates for OAuth stdin prompts. ContextVars, NOT threading.local: background
 # discovery sets them on its own thread while connect+OAuth runs on the `mcp-event-loop` thread
 # via run_coroutine_threadsafe, which copies the calling context into the coroutine. `forced`
@@ -563,14 +582,11 @@ def _callback_outcome(result: dict, cimd_url: str | None):
     if result["error"]:
         raise RuntimeError(f"OAuth authorization failed: {result['error']}")
     if result["auth_code"] is None:
-        hint = (
-            " If the browser showed an invalid-client error instead of an approval prompt, the authorization "
-            f"server rejected hgnull' Client ID Metadata Document ({cimd_url}); set ``cimd: false`` under that "
-            "server's ``oauth:`` block in config.yaml to authorize via dynamic client registration instead."
-        ) if cimd_url else ""
-        raise OAuthNonInteractiveError(
-            "OAuth callback timed out — no authorization code received. Ensure you completed the browser authorization flow." + hint
-        )
+        message = ("OAuth callback timed out — no authorization code received. "
+                   "Ensure you completed the browser authorization flow.")
+        if cimd_url:
+            raise CIMDCallbackTimeout(f"{message} {CIMDCallbackTimeout.recovery}")
+        raise OAuthNonInteractiveError(message)
     return _authorization_code_result(result["auth_code"], result["state"], result.get("iss"))
 
 
@@ -1038,14 +1054,14 @@ async def _device_metadata(client, server_url, auth_server_url):
 
 
 def _payload(response, label):
+    if not 200 <= response.status_code < 300:
+        raise OAuthHTTPError(label, response.status_code)
     try:
         data = response.json()
     except ValueError:
         raise RuntimeError(f"{label}: invalid JSON response") from None
     if not isinstance(data, dict):
         raise RuntimeError(f"{label}: expected a JSON object")
-    if not 200 <= response.status_code < 300:
-        raise RuntimeError(f"{label} failed (HTTP {response.status_code})")
     return data
 
 
@@ -1157,8 +1173,9 @@ async def _authorize(client, provider, cfg):
         if error == "slow_down":
             interval += 5
             continue
-        safe_error = error if error in {"access_denied", "expired_token"} else f"HTTP {response.status_code}"
-        raise RuntimeError(f"Device authorization failed: {safe_error}")
+        if error in ("access_denied", "expired_token"):
+            raise RuntimeError(f"Device authorization failed: {error}")
+        raise OAuthHTTPError("Device authorization", response.status_code)
 
 
 async def login_device(name, server_url, oauth_config):

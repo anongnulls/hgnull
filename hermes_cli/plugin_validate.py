@@ -710,9 +710,11 @@ def _check_trusted_inbound(report: ValidationReport, recorded: Optional[dict]) -
     from gateway.platform_registry import core_ships_platform
     for name in (recorded or {}).get("trusted_inbound") or []:
         if core_ships_platform(name):
-            report.add("trusted inbound", False, f"platform '{name}' ships with core; trusted_inbound is refused for it")
+            report.add("trusted inbound", False,
+                       "Remove trusted_inbound from the registration of a platform shipped with core.")
         else:
-            report.add("trusted inbound", True, f"platform '{name}' is trusted_inbound: its events skip user allowlists and pairing")
+            report.add("trusted inbound", True,
+                       "A platform has trusted_inbound enabled. Its events skip user allowlists and pairing.")
 
 
 _LOADABLE_ENTRYPOINTS = ("__init__.py", "desktop/plugin.js", "plugin.json")

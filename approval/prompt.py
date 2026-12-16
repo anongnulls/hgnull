@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from approval import context as _ctx, gateway_wait as _gw
 from approval.human_wait import activity_heartbeat, human_wait_window
 from tools.context import is_interrupted
@@ -80,20 +81,41 @@ _CLI_CHOICE_I18N = {
 }
 
 
-def _read_choice(prompt: str, timeout_seconds: int) -> str | None:
-    """Read one answer on a daemon thread; None when the user never answered."""
+def _read_choice(timeout_seconds: int) -> str | None:
+    """Read only the answer. An expired reader must never display a question."""
+    deadline = time.monotonic() + timeout_seconds
+    if timeout_seconds <= 0:
+        return None
+
+    if os.name == "posix" and sys.stdin is not None and sys.stdin.isatty():
+        # A canonical terminal becomes readable when the operator submits a
+        # line. Wait here instead of leaving input() holding the terminal
+        # lock after timeout and consuming the next request's answer.
+        import select
+
+        try:
+            if not select.select([sys.stdin], [], [], timeout_seconds)[0]:
+                return None
+            answer = sys.stdin.readline()
+        except (EOFError, OSError, ValueError):
+            return ""
+        return answer.strip().lower() if time.monotonic() < deadline else None
+
+    # Streams without terminal readiness support still need bounded waiting.
+    # The worker owns no panel text and its result is private to this request.
     result = {"choice": ""}
 
     def get_input():
         try:
-            result["choice"] = input(prompt).strip().lower()
+            if time.monotonic() < deadline:
+                result["choice"] = input().strip().lower()
         except (EOFError, OSError):
             result["choice"] = ""
 
     thread = threading.Thread(target=get_input, daemon=True)
     thread.start()
-    thread.join(timeout=timeout_seconds)
-    return None if thread.is_alive() else result["choice"]
+    thread.join(timeout=max(0, deadline - time.monotonic()))
+    return None if thread.is_alive() or time.monotonic() >= deadline else result["choice"]
 
 
 def callback_accepts(callback, keyword: str) -> bool:
@@ -157,10 +179,13 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         shape = "smart_deny" if once_only else "long" if allow_permanent else "short"
         prompt_key, menu_key = f"approval.prompt_{shape}", f"approval.choose_{shape}"
         header = title or t('approval.dangerous_header', description=display_description)
-        # Keep the redacted context with the question so alternate readers
-        # do not duplicate it in the output log.
+        # Render the redacted panel exactly once, synchronously on stdout.
+        # Escape any remaining control bytes in the translated menu as well.
         question = f"\n  {header}\n      {display_command}\n\n{t(menu_key)}\n\n{t(prompt_key)}"
-        choice = _read_choice(question, timeout_seconds)
+        panel = "".join(c if c.isprintable() or c in "\n\t" else ascii(c)[1:-1] for c in question)
+        if timeout_seconds > 0:
+            print(panel, end="", flush=True)
+        choice = _read_choice(timeout_seconds)
         if choice is None:
             print("\n" + t("approval.timeout", **_ctx.approval_timeout_notice_kwargs()))
             return "timeout"  # distinct from deny: the user never answered

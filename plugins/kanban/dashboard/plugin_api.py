@@ -1445,14 +1445,13 @@ def _validate_workdir(raw: str, request: Request) -> str:
     # such as macOS temporary folders when comparing with the canonical root.
     policy = _managed_files_policy(request, create_root=False)
     selected = os.path.abspath(os.path.join(os.path.realpath(supplied.parent), supplied.name))
-    # Only the configured root is a trusted directory in its own right.
-    # An unlocked drive anchor constrains the prefix, never the chosen workdir.
-    if policy.locked_root is not None and selected == str(policy.locked_root):
-        workdir = str(policy.locked_root)
-    elif selected.startswith(os.path.join(policy.locked_root or supplied.anchor, "")):
-        workdir = selected
-    else:
-        raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
+    # In unlocked mode a parent junction may legitimately lead to a
+    # different drive. Only a configured managed root limits the selection.
+    if policy.locked_root is not None:
+        root = str(policy.locked_root)
+        if selected != root and not selected.startswith(os.path.join(root, "")):
+            raise HTTPException(status_code=403, detail="Project directory outside managed files root.")
+    workdir = selected
     try:
         policy, directory, _ = _resolve_managed_path(workdir, request, create_root=False)
     except HTTPException as exc:

@@ -91,7 +91,8 @@ def _post_enroll(
         elif exc.code == 403:
             message = "Enrollment token invalid, expired, already used, or tenant mismatch (403)."
         else:
-            message = "Connector rejected the enrollment request. Check the connector configuration."
+            status = f" ({int(exc.code)})" if isinstance(exc.code, int) and 100 <= exc.code <= 599 else ""
+            message = f"Connector rejected the enrollment request{status}. Check the connector configuration."
         raise _EnrollmentError(message) from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, str) and exc.reason.startswith("redirect refused:"):

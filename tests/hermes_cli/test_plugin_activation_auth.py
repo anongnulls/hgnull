@@ -88,6 +88,31 @@ def test_notifier_activates_only_the_requested_profile(backend, monkeypatch, gat
     assert not (other / "activation-marker").exists()
 
 
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("backend_uses_alias", [False, True])
+def test_notifier_normalizes_default_home_alias_before_activation(backend, tmp_path, monkeypatch, backend_uses_alias):
+    client, root, secondary, token = backend
+    alias = tmp_path / "default-alias"
+    alias.symlink_to(root, target_is_directory=True)
+    if backend_uses_alias:
+        backend_alias = tmp_path / "backend-alias"
+        backend_alias.symlink_to(root, target_is_directory=True)
+        monkeypatch.setenv("HGNULL_HOME", str(backend_alias))
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+
+    # The backend must not follow a link selected by the request.
+    response = client.post(ACTIVATE, json={"name": "activation-probe", "home": str(alias)},
+                           headers={"X-Hgnull-Session-Token": token})
+    assert response.status_code == 400
+    assert not (root / "activation-marker").exists()
+
+    result = plugins_activation.notify_serve_backend("activation-probe", alias)
+    assert result is not None and result.get("ok") is True
+    assert (root / "activation-marker").read_text(encoding="utf-8-sig") == "loaded"
+    assert not (secondary / "activation-marker").exists()
+
+
 def test_process_credential_is_activation_only_and_dashboard_login_still_works(backend, tmp_path):
     client, root, secondary, token = backend
     body = {"name": "activation-probe", "home": str(root)}
@@ -199,5 +224,5 @@ def test_backend_failure_is_visible_independently_of_gateway_reload(
     assert "backend" in hint and expected in hint
     assert "nothing of this plugin needs" not in hint
     if not gateway_reloaded:
-        assert "hermes gateway restart" in hint
+        assert "hgnull gateway restart" in hint
     assert token not in str(result) + hint + caplog.text

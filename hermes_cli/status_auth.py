@@ -68,7 +68,8 @@ def _render_oauth_blocks(statuses):
     _oauth_block("OpenAI Codex", statuses.get("codex", {}), "hgnull model", (file_row, refresh_row, error_row))
     _oauth_block("Qwen OAuth", statuses.get("qwen", {}), "hgnull model", (
         ("Auth file:", "auth_file", lambda _: "configured", None),
-        ("Access exp:", "expires_at_ms", _qwen_expiry, None), error_row))
+        ("Access exp:", "expires_at_ms", _qwen_expiry, None),
+        ("Status:", "error", lambda _: "Qwen OAuth is disabled. Configure an API-key provider with hgnull model.", False)))
     _oauth_block("MiniMax OAuth", statuses.get("minimax", {}), "hgnull auth add minimax-oauth", (
         ("Region:", "region", lambda r: "cn" if r == "cn" else "global", True),
         ("Access exp:", "expires_at", _format_iso_timestamp, None), error_row))

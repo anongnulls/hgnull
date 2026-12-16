@@ -325,15 +325,16 @@ async def post_agent_plugin_activate(request: Request):
     # pathname or follow a client-supplied link to locate a profile.
     selection = Path(str((body or {}).get("home") or ""))
     default_home = get_profile_dir("default")
-    if selection == default_home:
+    # The local notifier canonicalizes default-home aliases before sending.
+    if selection in (default_home, default_home.resolve()):
         profile, home = "default", default_home
     elif selection.is_absolute() and selection.parent == default_home / "profiles":
         profile = checked_profile_id(selection.name)
         home = get_profile_dir(profile)
+        if selection != home:
+            raise HTTPException(status_code=400, detail="Home is not served by this backend.")
     else:
         raise HTTPException(status_code=400, detail="Not a hgnull profile home.")
-    if selection != home:
-        raise HTTPException(status_code=400, detail="Home is not served by this backend.")
     from hermes_cli.plugins_activation import go_live_outcome
 
     def _run():

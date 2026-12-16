@@ -119,7 +119,8 @@ def iter_configured_targets(cfg: Optional[dict[str, Any]]) -> list[WebhookTarget
     if not isinstance(raw, list):
         logger.warning("hooks.outbound must be a list of webhook targets; got %s", type(raw).__name__)
         return []
-    return [t for t in (_parse_single_target(entry) for entry in raw) if t is not None]
+    return [target for index, entry in enumerate(raw)
+            if (target := _parse_single_target(entry, index)) is not None]
 
 
 def flush(timeout: float = 5.0) -> bool:
@@ -157,11 +158,11 @@ def reset_for_tests() -> None:
         pass
 
 
-def _parse_single_target(raw: Any) -> Optional[WebhookTarget]:
+def _parse_single_target(raw: Any, index: int) -> Optional[WebhookTarget]:
     from hermes_cli.plugins import VALID_HOOKS
 
     def warn(msg: str) -> None:
-        logger.warning("hooks.outbound entry%s", msg)
+        logger.warning("hooks.outbound[%d]%s", index, msg)
 
     if not isinstance(raw, dict):
         warn(" must be a mapping with 'url' and 'events' keys")

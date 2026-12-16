@@ -10,6 +10,17 @@ Turn a GitHub issue into a tested, verified PR. This skill owns the end-to-end d
 
 Don't use for: reviewing an existing PR, or answering a code question with no requested change.
 
+## Required access
+
+This workflow requires authenticated GitHub CLI access for issue comments,
+duplicate searches and CI checks. Before editing, set `GITHUB_SKILL_DIR` as
+described in `auth.md` and run the following check. Stop if it fails or any
+required read is unavailable.
+
+```bash
+GH_REQUIRE_CLI=1 source "${GITHUB_SKILL_DIR:?Set the trusted GitHub skill directory}/scripts/gh-env.sh" || exit 1
+```
+
 ## Procedure
 
 ### 1. Read the live issue — body AND full thread

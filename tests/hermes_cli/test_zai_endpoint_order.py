@@ -21,6 +21,9 @@ class _Resp:
 
 @pytest.fixture
 def zai_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
     home = tmp_path / "hermes"
     home.mkdir()
     monkeypatch.setenv("HGNULL_HOME", str(home))
