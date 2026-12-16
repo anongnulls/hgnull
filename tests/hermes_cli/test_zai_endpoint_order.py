@@ -589,6 +589,18 @@ def test_zai_rejects_plaintext_persisted_routes(zai_home, monkeypatch, source):
     row = SimpleNamespace(runtime_api_key=key, runtime_base_url=url, provider="zai", source="manual")
     pconfig = auth.PROVIDER_REGISTRY["zai"]
     monkeypatch.setattr(auxiliary_client, "_create_openai_client", lambda **kw: pytest.fail("built transport"))
+    if source in {"aux_pool", "aux_session"}:
+        monkeypatch.setattr("hermes_cli.auth_plugin_providers.canonical_registry_rows", lambda: [("zai", pconfig)])
+        monkeypatch.setattr(auxiliary_client, "_select_pool_entry", lambda *a: (True, row))
+        monkeypatch.setattr(auxiliary_client, "_get_aux_model_for_provider", lambda *_: "glm-5")
+        monkeypatch.setattr(auxiliary_client, "_is_provider_unhealthy", lambda *_: False)
+        if source == "aux_session":
+            row.runtime_base_url = pconfig.inference_base_url
+            monkeypatch.setattr(auxiliary_client, "_normalize_main_runtime",
+                                lambda *_: {"provider": "zai", "base_url": url})
+        assert auxiliary_client._resolve_api_key_provider() == (None, None)
+        assert not probed
+        return
     with pytest.raises(zai.AuthError) as exc:
         if source == "binding":
             cached = {"base_url": url, "probe_order": "operator-confirmed",
@@ -602,16 +614,6 @@ def test_zai_rejects_plaintext_persisted_routes(zai_home, monkeypatch, source):
                 row.runtime_base_url = pconfig.inference_base_url
             runtime._resolve_runtime_from_pool_entry(provider="zai", requested_provider="zai", entry=row,
                                                      model_cfg={"provider": "zai", "base_url": url})
-        else:
-            monkeypatch.setattr("hermes_cli.auth_plugin_providers.canonical_registry_rows", lambda: [("zai", pconfig)])
-            monkeypatch.setattr(auxiliary_client, "_select_pool_entry", lambda *a: (True, row))
-            monkeypatch.setattr(auxiliary_client, "_get_aux_model_for_provider", lambda *_: "glm-5")
-            monkeypatch.setattr(auxiliary_client, "_is_provider_unhealthy", lambda *_: False)
-            if source == "aux_session":
-                row.runtime_base_url = pconfig.inference_base_url
-                monkeypatch.setattr(auxiliary_client, "_normalize_main_runtime",
-                                    lambda *_: {"provider": "zai", "base_url": url})
-            auxiliary_client._resolve_api_key_provider()
     assert exc.value.code == "invalid_endpoint" and not probed
 
 
@@ -663,3 +665,64 @@ def test_only_selected_zai_url_is_validated_before_credentials(zai_home, monkeyp
     with pytest.raises(auth.AuthError) as exc:
         runtime.resolve_runtime_provider(requested="zai")
     assert exc.value.code == "invalid_endpoint" and not probed
+
+
+@pytest.mark.parametrize("route", ["env", "pool", "session", "legacy", "custom"])
+def test_discovery_skips_rejected_zai_and_uses_next_providers_own_credentials(zai_home, monkeypatch, route):
+    from types import SimpleNamespace
+    from agent import auxiliary_client as aux
+    from hermes_cli import auth
+
+    home, probed = zai_home
+    rejected = "http://rejected.invalid/v1"
+    monkeypatch.setenv("GLM_API_KEY", "synthetic-first")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-second")
+    if route == "legacy":
+        _write_old_endpoint(home)
+    else:
+        monkeypatch.setenv("GLM_BASE_URL", rejected)
+    rows = [(p, auth.PROVIDER_REGISTRY[p]) for p in ("zai", "deepseek")]
+    monkeypatch.setattr("hermes_cli.auth_plugin_providers.canonical_registry_rows", lambda: rows)
+    monkeypatch.setattr(aux, "_is_provider_unhealthy", lambda *_: False)
+    monkeypatch.setattr(aux, "_get_aux_model_for_provider", lambda provider: provider + "-fixture")
+    for name in ("_try_openrouter", "_try_nous", "_try_custom_endpoint"):
+        monkeypatch.setattr(aux, name, lambda: (None, None))
+    runtime = {"provider": "zai", "base_url": rejected} if route == "session" else {}
+    monkeypatch.setattr(aux, "_normalize_main_runtime", lambda *_: runtime)
+    row = SimpleNamespace(provider="zai", runtime_api_key="synthetic-pool",
+                          runtime_base_url=rejected if route == "pool" else "https://pool.invalid/v1")
+    monkeypatch.setattr(aux, "_select_pool_entry", lambda provider, *_:
+                        (True, row) if provider == "zai" and route in ("pool", "session") else (False, None))
+    built = []
+
+    def build(**kwargs):
+        built.append(kwargs["base_url"])
+        return SimpleNamespace(**kwargs)
+
+    monkeypatch.setattr(aux, "_create_openai_client", build)
+    if route == "custom":
+        client, _ = aux.resolve_provider_client("custom", model="fixture")
+    else:
+        client, _, label = aux._try_discovery_chain()
+        assert label == "api-key"
+    assert client._hermes_aux_backend_provider == "deepseek"
+    assert client.api_key == "synthetic-second"
+    assert built == [rows[1][1].inference_base_url] and not probed
+
+
+def test_discovery_preserves_unrelated_auth_failures(zai_home, monkeypatch):
+    from agent import auxiliary_client as aux
+    from hermes_cli import auth
+
+    monkeypatch.setattr("hermes_cli.auth_plugin_providers.canonical_registry_rows",
+                        lambda: [("zai", auth.PROVIDER_REGISTRY["zai"])])
+    monkeypatch.setattr(aux, "_select_pool_entry", lambda *_: (False, None))
+    monkeypatch.setattr(aux, "_is_provider_unhealthy", lambda *_: False)
+    monkeypatch.setattr(aux, "_get_aux_model_for_provider", lambda *_: "fixture")
+
+    def fail(*a, **k):
+        raise auth.AuthError("fixture", provider="zai", code="unexpected_failure")
+
+    monkeypatch.setattr(auth, "resolve_api_key_provider_credentials", fail)
+    with pytest.raises(auth.AuthError, match="fixture"):
+        aux._resolve_api_key_provider()

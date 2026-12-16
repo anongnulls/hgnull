@@ -2039,7 +2039,7 @@ def _read_codex_singleton_token() -> Optional[str]:
 def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
     """Try each API-key provider in PROVIDER_REGISTRY order; (client, model) or (None, None)."""
     try:
-        from hermes_cli.auth import PROVIDER_REGISTRY, is_provider_explicitly_configured, resolve_api_key_provider_credentials
+        from hermes_cli.auth import AuthError, is_provider_explicitly_configured, resolve_api_key_provider_credentials
     except ImportError:
         logger.debug("Could not import PROVIDER_REGISTRY for API-key fallback")
         return None, None
@@ -2066,33 +2066,42 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
         model = _get_aux_model_for_provider(provider_id) or None
         if model is None:
             continue  # skip provider if we don't know a valid aux model
-        runtime = _normalize_main_runtime(None)
-        session_url = runtime.get("base_url") if runtime.get("provider") == provider_id else None
-        pool_present, entry = _select_pool_entry(provider_id, model)
-        if pool_present:
-            api_key = _pool_runtime_api_key(entry)
-            if not api_key:
-                continue
-            raw_base_url = _pool_runtime_base_url(entry, pconfig.inference_base_url) or pconfig.inference_base_url
-        else:
-            if provider_id == "zai" and session_url:
-                creds = resolve_api_key_provider_credentials(provider_id, selected_base_url=session_url)
+        try:
+            runtime = _normalize_main_runtime(None)
+            session_url = runtime.get("base_url") if runtime.get("provider") == provider_id else None
+            pool_present, entry = _select_pool_entry(provider_id, model)
+            if pool_present:
+                api_key = _pool_runtime_api_key(entry)
+                if not api_key:
+                    continue
+                raw_base_url = _pool_runtime_base_url(entry, pconfig.inference_base_url) or pconfig.inference_base_url
             else:
-                creds = resolve_api_key_provider_credentials(provider_id)
-            api_key = str(creds.get("api_key", "")).strip()
-            if not api_key:
-                continue
-            raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
-        # The session's own endpoint wins for its provider: the key was issued for that gateway, and
-        # sending it to the registry default 401s, then quarantines the provider the main model is on.
-        if session_url:
-            raw_base_url = session_url.rstrip("/")
-            if isinstance(runtime.get("api_key"), str) and runtime["api_key"]:
-                api_key = runtime["api_key"]
-        if provider_id == "zai":
-            # A stored pool row or session can replace the profile's validated URL.
-            from hermes_cli.auth_zai_kimi import validate_zai_endpoint
-            validate_zai_endpoint(raw_base_url)
+                if provider_id == "zai" and session_url:
+                    creds = resolve_api_key_provider_credentials(provider_id, selected_base_url=session_url)
+                else:
+                    creds = resolve_api_key_provider_credentials(provider_id)
+                api_key = str(creds.get("api_key", "")).strip()
+                if not api_key:
+                    continue
+                raw_base_url = str(creds.get("base_url", "")).strip().rstrip("/") or pconfig.inference_base_url
+            # The session's own endpoint wins for its provider: the key was issued for that gateway, and
+            # sending it to the registry default 401s, then quarantines the provider the main model is on.
+            if session_url:
+                raw_base_url = session_url.rstrip("/")
+                if isinstance(runtime.get("api_key"), str) and runtime["api_key"]:
+                    api_key = runtime["api_key"]
+            if provider_id == "zai":
+                # A stored pool row or session can replace the profile's validated URL.
+                from hermes_cli.auth_zai_kimi import validate_zai_endpoint
+                validate_zai_endpoint(raw_base_url)
+        except AuthError as exc:
+            # Discovery can try the next provider with its own credentials. Explicit
+            # requests use _resolve_api_key_branch and still report the rejection.
+            if (provider_id != "zai" or exc.provider != "zai" or
+                    exc.code not in {"invalid_endpoint", "endpoint_required", "endpoint_confirmation_required"}):
+                raise
+            logger.debug("Skipping unavailable Z.AI endpoint during auxiliary discovery")
+            continue
         logger.debug("Initialized the auxiliary text client from the provider configuration")
         # Provider-owned native transport (e.g. Gemini), else OpenAI-wire + Anthropic rewrap.
         base_url = _to_openai_base_url(raw_base_url)
