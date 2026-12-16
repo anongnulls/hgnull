@@ -214,3 +214,100 @@ def test_saved_ipv6_literal_uses_address_identity_for_private_access(monkeypatch
     cfg.clear()
     with pytest.raises(outbound.UnsavedLocalEndpoint):
         backend._connect_ips(host, 8000)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "alternate"), [("/team/v1", "/team"), ("/team", "/team/v1")])
+@pytest.mark.parametrize("policy", ["base", "saved", "grant", "both", "public", "rebound", "revoked"])
+async def test_probes_check_the_actual_base_for_each_credentialed_request(monkeypatch, path, alternate, policy):
+    from hermes_cli.web_models import CustomEndpointUpdate
+
+    origin = "https://models.invalid:8000"
+    base = origin + path
+    other = origin + alternate
+    grants = [base]
+    rows = [{"base_url": base}]
+    if policy in ("saved", "both", "revoked"):
+        rows.append({"base_url": other})
+    if policy in ("grant", "both", "revoked"):
+        grants.append(other)
+    cfg = {"custom_providers": rows, "dashboard": {"private_model_endpoints": grants}}
+    if policy == "public":
+        cfg.clear()
+    monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "models.invalid")
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: cfg)
+    dispatched = []
+
+    def resolve(*args, **kwargs):
+        public = policy == "public" or (policy == "rebound" and len(dispatched) < 2)
+        return [(None, ("8.8.8.8" if public else "192.168.1.5", 8000))]
+
+    def transport(saved):
+        backend = outbound._DashboardBackend(saved)
+
+        def answer(request):
+            backend._connect_ips(request.url.host, request.url.port)
+            dispatched.append((request.method, request.url.path, "authorization" in request.headers))
+            if request.url.path == path + "/models":
+                return httpx.Response(404)
+            if policy == "revoked" and request.method == "GET":
+                grants.remove(other)
+            return httpx.Response(200, json={"data": [{"id": "test-model"}]})
+
+        return httpx.MockTransport(answer)
+
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(config_env, "dashboard_transport", transport)
+    body = CustomEndpointUpdate(name="fixture", model="test-model", base_url=base, api_key="fixture")
+    result = await config_env.validate_custom_endpoint(body)
+    expected = [("GET", path + "/models", True)]
+    if policy in ("public", "both", "rebound", "revoked"):
+        expected.append(("GET", alternate + "/models", True))
+    if policy in ("public", "both"):
+        expected.append(("POST", alternate + "/chat/completions", True))
+        assert result["ok"] and result["resolved_base_url"] == other
+    else:
+        assert not result["ok"]
+    assert dispatched == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_env_probe_preserves_authority_and_key_rejection_on_unapproved_fallback(monkeypatch, status):
+    from hermes_cli.web_models import EnvVarUpdate
+
+    # A host named "v1" is not a version suffix in the base path.
+    base = "https://v1"
+    approved = [base]
+    cfg = {"providers": {"fixture": {"base_url": base}}, "dashboard": {"private_model_endpoints": approved}}
+    monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "v1")
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: cfg)
+    monkeypatch.setattr(config_env, "_require_token", lambda request: None)
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda *a, **k: [(None, ("192.168.1.5", 443))])
+    dispatched = []
+
+    def transport(saved):
+        backend = outbound._DashboardBackend(saved)
+
+        def answer(request):
+            backend._connect_ips(request.url.host, 443)
+            dispatched.append(str(request.url))
+            if request.url.path == "/models":
+                return httpx.Response(status)
+            return httpx.Response(200, json={"data": [{"id": "test-model"}]})
+
+        return httpx.MockTransport(answer)
+
+    monkeypatch.setattr(config_env, "dashboard_transport", transport)
+    body = EnvVarUpdate(key="OPENAI_BASE_URL", value=base, api_key="fixture")
+    result = await config_env.validate_provider_credential(body, request=None)
+    assert dispatched == [base + "/models"] and not result["ok"]
+    if status != 404:
+        assert result["reachable"] and str(status) in result["message"]
+        return
+    assert "fallback" in result["message"]
+    cfg["providers"]["alternate"] = {"base_url": base + "/v1"}
+    approved.append(base + "/v1")
+    result = await config_env.validate_provider_credential(body, request=None)
+    assert result["ok"] and result["resolved_base_url"] == base + "/v1"
+    assert dispatched[-2:] == [base + "/models", base + "/v1/models"]

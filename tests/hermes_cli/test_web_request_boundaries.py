@@ -101,6 +101,10 @@ async def test_local_probe_explains_prior_save_and_keeps_discovered_route(monkey
     assert not response["reachable"] and "save" in response["message"] and not seen
     cfg["providers"] = {"work": {"base_url": base}}
     response = await config_env.validate_custom_endpoint(request)
+    assert seen == ["/models"] and not response["ok"] and "fallback" in response["message"]
+    cfg["providers"]["alternate"] = {"base_url": base + "/v1"}
+    seen.clear()
+    response = await config_env.validate_custom_endpoint(request)
     assert seen == ["/models", "/v1/models", "/v1/chat/completions"]
     assert not response["ok"] and "501" in response["message"]
 

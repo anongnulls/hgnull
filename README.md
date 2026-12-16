@@ -75,7 +75,13 @@ dashboard:
     - https://models.example.org:8443/v1
 ```
 
-Only add names whose DNS and service you trust. Validation can send the API key you enter to the resolved address. The scheme, hostname, port and path must match the saved endpoint. The dashboard checks each connection during model discovery and the subsequent transport test. Remove the URL from the list to revoke private access. Link-local and metadata addresses remain blocked.
+Only add names whose DNS and service you trust. Validation can send the API key you enter to the resolved address. The scheme, hostname, port and path must match the saved endpoint. The dashboard checks each connection during model discovery and the subsequent transport test.
+
+If discovery tries a private URL with `/v1` added or removed, that alternate base needs its own save and, for a hostname, its own list entry. To approve only one path, enter the exact base that serves your models. Remove the URL from the list to revoke private access. Link-local and metadata addresses remain blocked.
+
+### Windows dashboard media
+
+A dashboard with a locked files root rejects UNC media paths before looking up the file, including paths on a loopback share. Use a local drive path inside the configured root. An unlocked dashboard can stream from a loopback share. Remote shares remain unavailable.
 
 ### Resuming work after a credential upgrade
 

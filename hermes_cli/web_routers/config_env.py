@@ -1121,8 +1121,8 @@ async def _validate_custom_endpoint(body: CustomEndpointUpdate):
     mode = _canonical_api_mode(body.api_mode or "").lower() or _auto_api_mode(resolved)
     probe_model = (body.model or "").strip() or (ids[0] if ids else "")
     try:
-        # Gate the same saved base as discovery even if it selected the /v1 alternative.
-        async with _endpoint_probe_client(str(dashboard_url(base_url)).rstrip("/"), 8.0) as client:
+        # Recheck the base that actually served the model list before sending the key.
+        async with _endpoint_probe_client(resolved, 8.0) as client:
             missing = await _probe_transport_route(client, resolved, mode, probe_model, headers)
     except UnsavedLocalEndpoint:
         return _local_probe_warning()
@@ -1171,13 +1171,18 @@ async def _probe_openai_compatible_models(base_url: str, headers: Optional[dict]
     if url.query or "?" in base_url or "#" in base_url:
         raise HTTPException(400, "Model endpoint must be a base URL")
     base = str(url).rstrip("/")
-    alternate = base[:-3].rstrip("/") if base.lower().endswith("/v1") else base + "/v1"
+    has_v1 = url.raw_path.rstrip(b"/").lower().endswith(b"/v1")
+    alternate = base[:-3].rstrip("/") if has_v1 else base + "/v1"
     resolved, resp = base, None
-    async with _endpoint_probe_client(base, 8.0) as client:
-        for candidate in (base, alternate):
+    for candidate in (base, alternate):
+        # A pooled connection to the same origin would bypass the alternate path's
+        # private access check. Give each base its own guarded connection.
+        async with _endpoint_probe_client(candidate, 8.0) as client:
             try:
                 candidate_resp = await client.get(candidate + "/models", headers=headers)
             except UnsavedLocalEndpoint:
+                if resp is not None and resp.status_code in (401, 403):
+                    break  # An unapproved alternate must not hide an explicit key rejection.
                 raise
             except Exception:
                 continue
@@ -1235,7 +1240,8 @@ def _local_probe_warning() -> dict:
     return {"ok": False, "reachable": False, "models": [],
             "message": "Enter a model name and save this local endpoint in the current profile. "
                        "For a trusted private hostname, also add the exact base URL to "
-                       "dashboard.private_model_endpoints in that profile's config.yaml."}
+                       "dashboard.private_model_endpoints in that profile's config.yaml. "
+                       "A fallback with /v1 added or removed needs separate approval."}
 
 
 def _endpoint_probe_client(url: str, timeout: float):

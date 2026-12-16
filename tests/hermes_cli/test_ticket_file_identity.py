@@ -22,10 +22,11 @@ async def test_loopback_decode_fallback_only_for_media(monkeypatch):
 
     class MediaPath(PureWindowsPath):
         def resolve(self, strict=False):
-            probes.append(self)
+            probes.append(("resolve", self))
             return self
 
         def exists(self):
+            probes.append(("exists", self))
             return self.name == "video clip.mp4"
 
     for module in (web_paths, web_server_files):
@@ -43,14 +44,17 @@ async def test_loopback_decode_fallback_only_for_media(monkeypatch):
     monkeypatch.setattr(files, "_session_workspace", lambda *a: ("", ""))
     session_path = await files._fs_download_path(raw, None, "example", session={}, media_only=True)
     assert session_path == MediaPath(share + "video clip.mp4")
+    assert ("exists", MediaPath(raw)) in probes
+    assert ("exists", session_path) in probes
     assert web_server_files._fs_path(raw, media_only=True, decode_fallback=False) == MediaPath(raw)
     probes.clear()
     root = MediaPath(share + "clips")
     policy = web_server_files.ManagedFilesPolicy(root, root, False)
-    with pytest.raises(HTTPException) as exc:
-        await files._fs_download_path(raw, None, "example", session={}, media_only=True)
-    assert exc.value.status_code == 403
-    assert not probes
+    for path in (raw, str(root / "video%20clip.mp4")):
+        with pytest.raises(HTTPException) as exc:
+            await files._fs_download_path(path, None, "example", session={}, media_only=True)
+        assert exc.value.status_code == 403
+        assert not probes
     for value in (share + "%2e%2e/video%20clip.mp4", share + "a%5c..%5cvideo%20clip.mp4"):
         assert web_server_files._decoded_candidate(value, media_only=True) is None
     with pytest.raises(HTTPException) as exc:

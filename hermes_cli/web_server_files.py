@@ -31,20 +31,18 @@ class ManagedFilesPolicy:
     can_change_path: bool
 
 
-def _check_unc_scope(candidate: PurePath, policy: ManagedFilesPolicy | None = None) -> Path | None:
-    """Reject out-of-scope shares before even resolving or statting a media path.
+def _check_unc_scope(candidate: PurePath, policy: ManagedFilesPolicy | None = None) -> None:
+    """Only unlocked dashboards may use the Windows loopback media exception.
 
-    Require the locked root's exact components because a Windows directory can
-    be case-sensitive. This lexical check cannot replace canonical containment.
+    Even a matching UNC prefix can contain a junction. Resolving it to check
+    containment would already probe its target, so refuse before any lookup.
     """
     if os.name != "nt" or not candidate.drive.startswith("\\\\"):
-        return None
+        return
     if policy is None:
         policy = _managed_files_policy(None, create_root=False)
-    root = policy.locked_root
-    if root is not None and candidate.parts[:len(root.parts)] != root.parts:
-        raise HTTPException(status_code=403, detail="Path outside managed files root")
-    return root
+    if policy.locked_root is not None:
+        raise HTTPException(status_code=403, detail="UNC media unavailable under a locked files root")
 
 
 def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path:
@@ -54,12 +52,8 @@ def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool 
         if not base.is_absolute():
             raise HTTPException(status_code=400, detail="Session working directory is unavailable")
         candidate = base / candidate
-    root = _check_unc_scope(candidate)
-    resolved = candidate.resolve(strict=False)
-    # A fallback existence check can run before the managed route checks again.
-    if root is not None and not _path_is_under(root, resolved):
-        raise HTTPException(status_code=403, detail="Path outside managed files root")
-    return resolved
+    _check_unc_scope(candidate)
+    return candidate.resolve(strict=False)
 
 
 def _decoded_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path | None:
@@ -468,7 +462,8 @@ def _resolve_managed_path(
     if ".." in candidate.parts:
         raise HTTPException(status_code=400, detail="Path cannot contain '..'")
 
-    _check_unc_scope(candidate, policy)
+    if media_only:
+        _check_unc_scope(candidate, policy)
     if for_write and not candidate.exists():
         parent = _canonical_path(candidate.parent)
         resolved = parent / candidate.name

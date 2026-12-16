@@ -498,10 +498,20 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
             return self
 
         def resolve(self, strict=False):
-            probes.append(self)
+            probes.append(("resolve", self))
+            if self.name == "missing-redirect.mp4" and strict:
+                raise FileNotFoundError
             if self.name == "redirect.mp4":
                 return self.parent.parent / "other" / self.name
             return self
+
+        def exists(self):
+            probes.append(("exists", self))
+            return True
+
+        def is_file(self):
+            probes.append(("is_file", self))
+            return True
 
         def lstat(self):
             pytest.fail("out-of-scope share metadata was requested")
@@ -515,10 +525,8 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
     monkeypatch.setattr(_rt_files, "Path", MediaPath)
     monkeypatch.setattr(_rt_files, "_fs_backend", lambda profile: None)
     root = MediaPath("//127.0.0.1/media/clips")
-    policy = web_server_files.ManagedFilesPolicy(root, root, False)
+    policy = web_server_files.ManagedFilesPolicy(root, None, True)
     monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
-    monkeypatch.setattr(MediaPath, "is_file", lambda self: True, raising=False)
-    monkeypatch.setattr(MediaPath, "exists", lambda self: True, raising=False)
     monkeypatch.setattr(_rt_files, "_is_local_sensitive_path", lambda target: False)
     monkeypatch.setattr(_rt_files, "_refuse_live_database", lambda target: None)
     sent = []
@@ -531,21 +539,28 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
     uri = "file://127.0.0.1/media/clips/video%20clip.mp4"
     assert client.get("/api/files/stream", params={"path": uri}).status_code == 204
     assert sent == [root / "video clip.mp4"]
+    for method in ("resolve", "exists", "is_file"):
+        assert (method, sent[0]) in probes
     authority = _rt_files.file_tickets.FileAuthority(sent[0], ())
     with monkeypatch.context() as patch:
         patch.setattr(_rt_files, "_pin_ticket_file", lambda authority, checked: checked())
         assert _rt_files._open_ticket_file(None, authority, media_only=True) == (sent[0], None)
-    # An allowed spelling can still resolve through a junction outside the root.
-    redirect = root / "redirect.mp4"
-    assert client.get("/api/files/stream", params={"path": str(redirect)}).status_code == 403
-    assert redirect in probes
+    # A locked root cannot let a lookup follow even an in-root junction.
+    policy = web_server_files.ManagedFilesPolicy(root, root, False)
     probes.clear()
     monkeypatch.setattr(web_server.app.state, "ui_surface", "webapp", raising=False)
-    for path in (uri.replace("/clips/", "/outside/"), uri.replace("/media/", "/another/"),
+    for path in (str(root / "redirect.mp4"), str(root / "missing-redirect.mp4"), uri,
+                 uri.replace("/clips/", "/outside/"), uri.replace("/media/", "/another/"),
                  uri.replace("/clips/", "/CLIPS/"),
                  "//127.0.0.1/media/clips2/video.mp4", "//127.0.0.1/other/clips/video.mp4"):
         assert client.get("/api/files/stream", params={"path": path}).status_code == 403
+        assert client.head("/api/files/stream", params={"path": path}).status_code == 403
         assert client.post("/api/files/ticket", json={"route": "stream", "path": path}).status_code == 403
+    assert not probes
+    # A ticket minted while unlocked must also be refused before lstat.
+    with pytest.raises(HTTPException) as exc:
+        _rt_files._open_ticket_file(None, authority, media_only=True)
+    assert exc.value.status_code == 403
     assert not probes
     # A formerly allowed ticket may outlive a policy change to a local drive.
     local = MediaPath("C:/clips")
