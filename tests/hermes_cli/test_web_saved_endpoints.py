@@ -1,6 +1,7 @@
 """Profile-scoped dashboard probes. All DNS answers and transports are fixtures."""
 
 import asyncio
+import ipaddress
 import json
 
 import httpx
@@ -189,3 +190,27 @@ def test_saved_localhost_only_implies_loopback(monkeypatch):
     answers.append("192.168.1.5")
     with pytest.raises(outbound.UnsavedLocalEndpoint):
         backend._connect_ips("localhost", 8000)
+
+
+@pytest.mark.parametrize(("literal", "answer"), [
+    ("::1", "::1"),
+    ("0:0:0:0:0:0:0:1", "::1"),
+    ("FD00:0:0:0:0:0:0:1", "fd00::1"),
+    ("::ffff:127.0.0.1", "::ffff:7f00:1"),
+])
+def test_saved_ipv6_literal_uses_address_identity_for_private_access(monkeypatch, literal, answer):
+    base = f"http://[{literal}]:8000/v1"
+    cfg = {"model": {"base_url": base}}
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: cfg)
+    answers = [answer]
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda *a, **k: [(None, (ip, 8000)) for ip in answers])
+    backend = outbound._DashboardBackend(base)
+    host = outbound.dashboard_url(base).raw_host.decode("ascii")
+    assert backend._connect_ips(host, 8000) == [str(ipaddress.ip_address(answer))]
+    answers.append("fd00::2")
+    with pytest.raises(outbound.UnsavedLocalEndpoint):
+        backend._connect_ips(host, 8000)
+    answers.pop()
+    cfg.clear()
+    with pytest.raises(outbound.UnsavedLocalEndpoint):
+        backend._connect_ips(host, 8000)

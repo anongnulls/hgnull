@@ -47,9 +47,9 @@ from hermes_cli.web_server_remote_media import remote_media_response
 from hermes_cli.web_upload_limit import CHAT_IMAGE_MAX_BYTES
 from hermes_cli.web_server_surface import route_on
 from hermes_cli.web_server_files import (
-    SANDBOX_NOT_FOUND, _agent_fs_path, _agent_path_scope, _file_url_path, _fs_path, _hosted_fs_read_guard,
-    _is_unmapped_container_path, _managed_file_entry, _managed_files_policy, _managed_response_meta,
-    _resolve_managed_path, _session_workspace,
+    SANDBOX_NOT_FOUND, _agent_fs_path, _agent_path_scope, _check_unc_scope, _file_url_path, _fs_path,
+    _hosted_fs_read_guard, _is_unmapped_container_path, _managed_file_entry, _managed_files_policy,
+    _managed_response_meta, _resolve_managed_path, _session_workspace,
 )
 from hermes_cli.web_models import (
     ChatImageUpload, FileTicketRequest, FsRename, FsWriteText, ManagedDirectoryCreate, ManagedFileDelete,
@@ -984,6 +984,7 @@ def _pin_ticket_file(authority: file_tickets.FileAuthority, checked):
     """Open the host file *authority* names once its profile homes are still live and ``checked()``
     (the route's own read rules) returns that same file and its size cap (None: no cap)."""
     try:
+        _check_unc_scope(authority.target)
         authority.check_live()
         # Snapshot before the route validates containment, sensitivity and type.
         # Neither the route nor the database check may redirect us to a new file.

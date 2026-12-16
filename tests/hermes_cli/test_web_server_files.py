@@ -499,7 +499,12 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
 
         def resolve(self, strict=False):
             probes.append(self)
+            if self.name == "redirect.mp4":
+                return self.parent.parent / "other" / self.name
             return self
+
+        def lstat(self):
+            pytest.fail("out-of-scope share metadata was requested")
 
     # No host filesystem or SMB access, even when this test runs on Windows.
     for module in (web_paths, web_server_files):
@@ -526,12 +531,31 @@ def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_clie
     uri = "file://127.0.0.1/media/clips/video%20clip.mp4"
     assert client.get("/api/files/stream", params={"path": uri}).status_code == 204
     assert sent == [root / "video clip.mp4"]
-    monkeypatch.setattr(_rt_files, "_pin_ticket_file", lambda authority, checked: checked())
-    authority = SimpleNamespace(target=sent[0])
-    assert _rt_files._open_ticket_file(None, authority, media_only=True) == (sent[0], None)
-    outside = uri.replace("/clips/", "/outside/")
-    assert client.get("/api/files/stream", params={"path": outside}).status_code == 403
+    authority = _rt_files.file_tickets.FileAuthority(sent[0], ())
+    with monkeypatch.context() as patch:
+        patch.setattr(_rt_files, "_pin_ticket_file", lambda authority, checked: checked())
+        assert _rt_files._open_ticket_file(None, authority, media_only=True) == (sent[0], None)
+    # An allowed spelling can still resolve through a junction outside the root.
+    redirect = root / "redirect.mp4"
+    assert client.get("/api/files/stream", params={"path": str(redirect)}).status_code == 403
+    assert redirect in probes
     probes.clear()
+    monkeypatch.setattr(web_server.app.state, "ui_surface", "webapp", raising=False)
+    for path in (uri.replace("/clips/", "/outside/"), uri.replace("/media/", "/another/"),
+                 uri.replace("/clips/", "/CLIPS/"),
+                 "//127.0.0.1/media/clips2/video.mp4", "//127.0.0.1/other/clips/video.mp4"):
+        assert client.get("/api/files/stream", params={"path": path}).status_code == 403
+        assert client.post("/api/files/ticket", json={"route": "stream", "path": path}).status_code == 403
+    assert not probes
+    # A formerly allowed ticket may outlive a policy change to a local drive.
+    local = MediaPath("C:/clips")
+    policy = web_server_files.ManagedFilesPolicy(local, local, False)
+    assert client.get("/api/files/stream", params={"path": uri}).status_code == 403
+    with pytest.raises(HTTPException) as exc:
+        _rt_files._open_ticket_file(None, authority, media_only=True)
+    assert exc.value.status_code == 403
+    assert not probes
+    policy = web_server_files.ManagedFilesPolicy(root, root, False)
     for path in ("file://other.invalid/media/clip.mp4", "//other.invalid/media/clip.mp4",
                  "//?/UNC/127.0.0.1/media/clip.mp4", "//./pipe/device.mp4",
                  "//127.0.0.1/C$/clip.mp4", "//127.0.0.1/media/../clip.mp4",

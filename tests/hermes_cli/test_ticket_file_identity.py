@@ -18,8 +18,11 @@ from hermes_cli.web_server_file_tickets import FileAuthority
 async def test_loopback_decode_fallback_only_for_media(monkeypatch):
     from terminal_backends import local
 
+    probes = []
+
     class MediaPath(PureWindowsPath):
         def resolve(self, strict=False):
+            probes.append(self)
             return self
 
         def exists(self):
@@ -30,6 +33,8 @@ async def test_loopback_decode_fallback_only_for_media(monkeypatch):
         monkeypatch.setattr(module, "Path", MediaPath)
     monkeypatch.setattr(local, "_msys_to_windows_path", lambda name: name)
     share = "//127.0.0.1/media/"
+    policy = web_server_files.ManagedFilesPolicy(MediaPath(share), None, True)
+    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
     raw = share + "video%20clip.mp4"
     monkeypatch.setattr(web_server_files, "_agent_container_path", lambda *a, **k: None)
     monkeypatch.setattr(web_server_files, "_is_unmapped_container_path", lambda *a, **k: False)
@@ -39,6 +44,13 @@ async def test_loopback_decode_fallback_only_for_media(monkeypatch):
     session_path = await files._fs_download_path(raw, None, "example", session={}, media_only=True)
     assert session_path == MediaPath(share + "video clip.mp4")
     assert web_server_files._fs_path(raw, media_only=True, decode_fallback=False) == MediaPath(raw)
+    probes.clear()
+    root = MediaPath(share + "clips")
+    policy = web_server_files.ManagedFilesPolicy(root, root, False)
+    with pytest.raises(HTTPException) as exc:
+        await files._fs_download_path(raw, None, "example", session={}, media_only=True)
+    assert exc.value.status_code == 403
+    assert not probes
     for value in (share + "%2e%2e/video%20clip.mp4", share + "a%5c..%5cvideo%20clip.mp4"):
         assert web_server_files._decoded_candidate(value, media_only=True) is None
     with pytest.raises(HTTPException) as exc:

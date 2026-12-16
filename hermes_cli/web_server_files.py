@@ -10,7 +10,7 @@ import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
 from fastapi import HTTPException, Request
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Dict, Iterator, Optional
 
 from hermes_cli.managed_paths import (
@@ -31,6 +31,22 @@ class ManagedFilesPolicy:
     can_change_path: bool
 
 
+def _check_unc_scope(candidate: PurePath, policy: ManagedFilesPolicy | None = None) -> Path | None:
+    """Reject out-of-scope shares before even resolving or statting a media path.
+
+    Require the locked root's exact components because a Windows directory can
+    be case-sensitive. This lexical check cannot replace canonical containment.
+    """
+    if os.name != "nt" or not candidate.drive.startswith("\\\\"):
+        return None
+    if policy is None:
+        policy = _managed_files_policy(None, create_root=False)
+    root = policy.locked_root
+    if root is not None and candidate.parts[:len(root.parts)] != root.parts:
+        raise HTTPException(status_code=403, detail="Path outside managed files root")
+    return root
+
+
 def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path:
     candidate = local_path(raw, session_base=cwd, media_only=media_only)
     if not candidate.is_absolute():
@@ -38,7 +54,12 @@ def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool 
         if not base.is_absolute():
             raise HTTPException(status_code=400, detail="Session working directory is unavailable")
         candidate = base / candidate
-    return candidate.resolve(strict=False)
+    root = _check_unc_scope(candidate)
+    resolved = candidate.resolve(strict=False)
+    # A fallback existence check can run before the managed route checks again.
+    if root is not None and not _path_is_under(root, resolved):
+        raise HTTPException(status_code=403, detail="Path outside managed files root")
+    return resolved
 
 
 def _decoded_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path | None:
@@ -447,6 +468,7 @@ def _resolve_managed_path(
     if ".." in candidate.parts:
         raise HTTPException(status_code=400, detail="Path cannot contain '..'")
 
+    _check_unc_scope(candidate, policy)
     if for_write and not candidate.exists():
         parent = _canonical_path(candidate.parent)
         resolved = parent / candidate.name

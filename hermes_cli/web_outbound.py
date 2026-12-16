@@ -88,6 +88,11 @@ class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
                 raise SSRFConnectionBlocked("Probe origin changed")
             from agent.model_metadata import is_local_endpoint
             needs_saved_endpoint = is_local_endpoint(self.base)
+        # HTTPX preserves IPv6 literal spelling while the resolver can compress it.
+        try:
+            numeric_host = ipaddress.ip_address(host)
+        except ValueError:
+            numeric_host = None
         ips = []
         for *_, addr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
             ip = ipaddress.ip_address(addr[0])
@@ -99,7 +104,7 @@ class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
                     needs_saved_endpoint = True
                     # A numeric URL or localhost on loopback already identifies a local
                     # destination. A DNS name can change scope after it was saved.
-                    if host != str(ip) and not (host == "localhost" and ip.is_loopback):
+                    if numeric_host != ip and not (host == "localhost" and ip.is_loopback):
                         require_private_opt_in = True
             ips.append(str(ip))
         if not ips:
