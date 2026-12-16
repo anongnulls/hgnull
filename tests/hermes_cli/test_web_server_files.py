@@ -289,6 +289,53 @@ def test_download_resolves_paths_in_the_originating_profile_session(
         assert response.status_code == 404, response.text
 
 
+@pytest.fixture
+def session_writer(local_files_client, monkeypatch):
+    from hermes_cli.web_routers import sessions
+
+    client, home = local_files_client
+    project = home / "project"
+    project.mkdir()
+    gateway = home / "gateway"
+    gateway.mkdir()
+    monkeypatch.chdir(gateway)
+
+    async def detail(session_id, profile=None):
+        return {"id": session_id, "cwd": str(project)}
+
+    monkeypatch.setattr(sessions, "get_session_detail", detail)
+
+    def save(path):
+        return client.post("/api/fs/write-text", json={
+            "path": path, "session_id": "origin-session", "content": "new",
+        })
+
+    return project, save
+
+
+def test_write_resolves_parent_references_in_originating_session(session_writer):
+    project, save = session_writer
+    target = project / "report.txt"
+    target.write_text("original")
+    response = save("../project/report.txt")
+    assert response.status_code == 200, response.text
+    assert target.read_text() == "new"
+    assert save("../outside.txt").status_code == 403
+    assert not (project.parent / "outside.txt").exists()
+    assert save("../project/config.yaml").status_code == 403
+
+
+@pytest.mark.require_symlinks
+def test_session_parent_reference_checks_every_sensitive_link(session_writer):
+    project, save = session_writer
+    backing = project / "backing.txt"
+    backing.write_text("original")
+    (project / "config.yaml").symlink_to(backing.name)
+    (project / "report.txt").symlink_to("config.yaml")
+    assert save("../project/report.txt").status_code == 403
+    assert backing.read_text() == "original"
+
+
 def test_stream_requires_header_auth_and_supports_ranges(forced_files_client):
     client, root = forced_files_client
     file_path = _seed_file(client, root, name="out/demo.mp4")
@@ -435,6 +482,73 @@ def test_stream_file_uri_uses_host_resolution_without_bypassing_policy(
     assert client.get("/api/files/read", params={"path": str(artifact)}).status_code == 413
 
 
+def test_loopback_unc_is_only_for_windows_streams_inside_policy(local_files_client, monkeypatch):
+    import ntpath
+    import urllib.parse
+    from pathlib import PureWindowsPath
+    from fastapi import HTTPException
+    from starlette.responses import Response
+    from hermes_cli import web_paths
+
+    client, _ = local_files_client
+    probes = []
+
+    class MediaPath(PureWindowsPath):
+        def expanduser(self):
+            return self
+
+        def resolve(self, strict=False):
+            probes.append(self)
+            return self
+
+    # No host filesystem or SMB access, even when this test runs on Windows.
+    for module in (web_paths, web_server_files):
+        monkeypatch.setattr(module, "os", SimpleNamespace(name="nt", path=ntpath, sep="\\"))
+        monkeypatch.setattr(module, "Path", MediaPath)
+    request = SimpleNamespace(url2pathname=lambda text: urllib.parse.unquote(text).replace("/", "\\"))
+    monkeypatch.setattr(web_server_files, "urllib", SimpleNamespace(parse=urllib.parse, request=request))
+    monkeypatch.setattr(_rt_files, "Path", MediaPath)
+    monkeypatch.setattr(_rt_files, "_fs_backend", lambda profile: None)
+    root = MediaPath("//127.0.0.1/media/clips")
+    policy = web_server_files.ManagedFilesPolicy(root, root, False)
+    monkeypatch.setattr(web_server_files, "_managed_files_policy", lambda *a, **k: policy)
+    monkeypatch.setattr(MediaPath, "is_file", lambda self: True, raising=False)
+    monkeypatch.setattr(MediaPath, "exists", lambda self: True, raising=False)
+    monkeypatch.setattr(_rt_files, "_is_local_sensitive_path", lambda target: False)
+    monkeypatch.setattr(_rt_files, "_refuse_live_database", lambda target: None)
+    sent = []
+
+    def respond(*, path, **kwargs):
+        sent.append(MediaPath(path))
+        return Response(status_code=204)
+
+    monkeypatch.setattr(_rt_files, "FileResponse", respond)
+    uri = "file://127.0.0.1/media/clips/video%20clip.mp4"
+    assert client.get("/api/files/stream", params={"path": uri}).status_code == 204
+    assert sent == [root / "video clip.mp4"]
+    monkeypatch.setattr(_rt_files, "_pin_ticket_file", lambda authority, checked: checked())
+    authority = SimpleNamespace(target=sent[0])
+    assert _rt_files._open_ticket_file(None, authority, media_only=True) == (sent[0], None)
+    outside = uri.replace("/clips/", "/outside/")
+    assert client.get("/api/files/stream", params={"path": outside}).status_code == 403
+    probes.clear()
+    for path in ("file://other.invalid/media/clip.mp4", "//other.invalid/media/clip.mp4",
+                 "//?/UNC/127.0.0.1/media/clip.mp4", "//./pipe/device.mp4",
+                 "//127.0.0.1/C$/clip.mp4", "//127.0.0.1/media/../clip.mp4",
+                 "//127.0.0.1/media/clips/file:stream.mp4"):
+        assert client.get("/api/files/stream", params={"path": path}).status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        web_server_files._fs_path(uri)
+    assert exc.value.status_code == 400
+    for write in (False, True):
+        with pytest.raises(HTTPException) as exc:
+            web_server_files._resolve_managed_path(
+                str(sent[0]), None, for_write=write, for_agent_read=True, media_only=write,
+            )
+        assert exc.value.status_code == 400
+    assert not probes
+
+
 @pytest.mark.platforms("windows")
 @pytest.mark.parametrize("uri,expected", [
     ("file:///C:/Users/Alice/video%20clip.mp4", "C:/Users/Alice/video clip.mp4"),
@@ -457,6 +571,15 @@ def test_stream_windows_file_uri_reaches_policy_with_absolute_host_path(
 
     # Exercise Windows URI conversion through the route without requiring a
     # mounted SMB share; real policy/stream I/O is covered by the test above.
+    if expected.startswith("//"):
+        original_resolve = Path.resolve
+
+        def resolve(path, strict=False):
+            if path.drive.startswith("\\\\"):
+                return path
+            return original_resolve(path, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", resolve)
     monkeypatch.setattr(_rt_files, "_managed_file_response", capture_response)
     response = client.get("/api/files/stream", params={"path": uri})
     assert response.status_code == 204

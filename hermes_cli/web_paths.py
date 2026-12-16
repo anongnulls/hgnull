@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 from pathlib import Path
+import re
 import secrets
 import stat
 
@@ -43,7 +44,9 @@ def _drive_root(drive: str) -> Path:
     raise HTTPException(400, "Unknown drive")
 
 
-def local_path(text: str, *, session_base: str | None = None) -> Path:
+def local_path(
+    text: str, *, session_base: str | None = None, preserve_leaf: bool = False, media_only: bool = False,
+) -> Path:
     """Rebuild a local selection from ordinary filesystem components.
 
     Keep relative paths relative: different routes use different workspace
@@ -51,12 +54,24 @@ def local_path(text: str, *, session_base: str | None = None) -> Path:
     """
     from agent.file_safety import get_nt_namespace_error
 
-    if (get_nt_namespace_error(text) or text.replace("\\", "/").startswith("//")
-            or any(ord(char) < 32 for char in text)):
+    if get_nt_namespace_error(text) or any(ord(char) < 32 for char in text):
         raise HTTPException(400, "Invalid local path")
     path = Path(text)
     parts = path.parts
-    if text.startswith("~"):
+    normalized = text.replace("\\", "/")
+    if normalized.startswith("//"):
+        # Only Windows media streams can address a loopback share. Resolving
+        # an arbitrary authority could initiate outbound SMB authentication.
+        prefix = "//127.0.0.1/"
+        if not (media_only and os.name == "nt" and normalized.startswith(prefix)):
+            raise HTTPException(400, "Invalid local path")
+        share, *components = normalized[len(prefix):].split("/")
+        if (not re.fullmatch(r"[\w-][\w .-]*", share) or share.endswith((" ", "."))
+                or not components or any(not part or part.endswith((" ", ".")) for part in components)):
+            raise HTTPException(400, "Invalid media share path")
+        parts = tuple(components)
+        result = Path(prefix + os.path.basename(share) + "/")
+    elif text.startswith("~"):
         if parts[0] != "~":
             raise HTTPException(400, "Invalid local path component")
         result = Path.home()
@@ -82,7 +97,12 @@ def local_path(text: str, *, session_base: str | None = None) -> Path:
         result /= part
     if ".." in parts:
         # A session export may refer to ../project/file from project itself.
-        return _under_root(Path(session_base), result)
+        resolved = _under_root(Path(session_base), result)
+        if preserve_leaf and result.name and result.name != "..":
+            # The write guard must examine the original link chain as well
+            # as the contained final target.
+            return _under_root(Path(session_base), result.parent) / result.name
+        return resolved
     return result
 
 

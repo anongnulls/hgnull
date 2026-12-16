@@ -23,7 +23,10 @@ def test_new_and_resumed_files(tmp_path):
     assert path.read_text() == "one\ntwo\n"
 
 
-@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+@pytest.mark.parametrize("kind", [
+    pytest.param("symlink", marks=pytest.mark.require_symlinks),
+    "hardlink",
+])
 def test_aliases_refused(tmp_path, kind):
     target = tmp_path / "target"
     target.write_text("unchanged")

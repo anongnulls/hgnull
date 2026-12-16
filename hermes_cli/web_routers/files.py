@@ -225,7 +225,7 @@ def _refuse_sensitive_write(target: Path, requested: str, root: Optional[Path] =
             requested = _file_url_path(requested)
     # A credential name in the MIDDLE of a chain (alias.txt -> config.yaml -> settings-store) is neither
     # the name sent nor the final target, so walk the chain from where the client's path lands.
-    anchor = local_path(requested)
+    anchor = local_path(requested, session_base=str(root) if root is not None else None, preserve_leaf=True)
     if not anchor.is_absolute():
         anchor = root.expanduser() / anchor if root is not None else None
     hops = _link_chain(anchor) if anchor is not None else []
@@ -508,7 +508,9 @@ def _is_host_file(path: str, profile: Optional[str]) -> bool:
             path = _file_url_path(path)
         except ValueError:
             return False
-    if not Path(path).is_absolute():
+    # This cache probe precedes path validation. Never probe a UNC authority
+    # or device here, even for streams that later permit a loopback share.
+    if path.replace("\\", "/").startswith("//") or get_nt_namespace_error(path) or not Path(path).is_absolute():
         return False
     try:
         target = Path(path).resolve(strict=True)
@@ -878,7 +880,7 @@ def list_managed_files(request: Request, path: Optional[str] = None):
 
 
 def _managed_readable_file(
-    request: Request, path: str, *, create_root: bool = True,
+    request: Request, path: str, *, create_root: bool = True, media_only: bool = False,
 ) -> tuple[Any, Path, str, int, str]:
     """Resolve + guard a managed file for reading: existence, regular file,
     sensitive-path denylist. Returns (policy, target, display_path, max_bytes,
@@ -886,7 +888,7 @@ def _managed_readable_file(
     /api/files/read, point-in-time for streamed responses)."""
     from hermes_cli.web_server import _MANAGED_FILE_MAX_BYTES
     policy, target, display_path = _resolve_managed_path(
-        path, request, create_root=create_root, for_agent_read=True,
+        path, request, create_root=create_root, for_agent_read=True, media_only=media_only,
     )
     if not target.exists():
         raise HTTPException(status_code=404, detail="File not found")
@@ -947,7 +949,9 @@ async def _managed_file_response(
             content_disposition_type=content_disposition_type,
             headers={"X-Content-Type-Options": "nosniff"} if media_only else None,
         )
-    _policy, target, _display_path, max_bytes, mime_type = await asyncio.to_thread(_managed_readable_file, request, path)
+    _policy, target, _display_path, max_bytes, mime_type = await asyncio.to_thread(
+        _managed_readable_file, request, path, media_only=media_only,
+    )
     if media_only and target.suffix.lower() not in _STREAMABLE_MEDIA_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Unsupported media type")
     if not media_only:
@@ -966,7 +970,7 @@ def _open_ticket_file(request: Request, authority: file_tickets.FileAuthority, *
     """Check the ticket's profile homes are still live and pin the file the ticket names."""
     def checked():
         _policy, target, _display, max_bytes, _mime = _managed_readable_file(
-            request, str(authority.target), create_root=False,
+            request, str(authority.target), create_root=False, media_only=media_only,
         )
         if media_only and target.suffix.lower() not in _STREAMABLE_MEDIA_EXTENSIONS:
             raise HTTPException(status_code=415, detail="Unsupported media type")
@@ -1011,7 +1015,9 @@ async def issue_file_ticket(payload: FileTicketRequest, request: Request):
         return Path(_history_profile_home(payload.profile))
 
     def capture():
-        _policy, target, _display, _max, _mime = _managed_readable_file(request, path, create_root=False)
+        _policy, target, _display, _max, _mime = _managed_readable_file(
+            request, path, create_root=False, media_only=True,
+        )
         homes = [owner]
         target_home = named_profile_home(target)
         if target_home is not None and target_home not in homes:
@@ -1035,7 +1041,9 @@ async def issue_file_ticket(payload: FileTicketRequest, request: Request):
             authority = await _remote_file_authority(payload.path, payload.profile, owner, _remote_stream_target)
             path = payload.path
             if authority is None and (payload.session_id is not None or path.lower().startswith("file:")):
-                path = str(await _fs_download_path(path, payload.profile, payload.session_id, session=session))
+                path = str(await _fs_download_path(
+                    path, payload.profile, payload.session_id, session=session, media_only=True,
+                ))
             if authority is None:
                 authority = await asyncio.to_thread(capture)
     except FileNotFoundError as exc:
@@ -1093,7 +1101,7 @@ async def stream_managed_file(
             target, size = await asyncio.to_thread(_remote_stream_target, backend, path)
             return remote_media_response(request, backend, target, size, _fs_mime_type(Path(target)))
         if session_id is not None or path.lower().startswith("file:"):
-            path = str(await _fs_download_path(path, profile, session_id, session=session))
+            path = str(await _fs_download_path(path, profile, session_id, session=session, media_only=True))
     return await _managed_file_response(request, path, content_disposition_type="inline", media_only=True)
 
 
@@ -1488,7 +1496,7 @@ async def fs_rename(
 
 async def _fs_download_path(
     path: str, profile: Optional[str], session_id: Optional[str], *, session: Optional[dict] = None,
-    decode_fallback: bool = True, own_sandbox_only: bool = False,
+    decode_fallback: bool = True, own_sandbox_only: bool = False, media_only: bool = False,
 ) -> Path:
     # Resolve container paths in the requested profile's sandbox, not the active one's.
     # A write passes decode_fallback=False: it must never land on a decoded twin of its name.
@@ -1508,8 +1516,9 @@ async def _fs_download_path(
         return _agent_fs_path(
             path, cwd=cwd, profile_home=profile_home, workspace_key=workspace_key,
             workspace_cwd=workspace_cwd, decode_fallback=decode_fallback, own_sandbox_only=own_sandbox_only,
+            media_only=media_only,
         )
-    return _agent_fs_path(path, profile_home=profile_home, decode_fallback=decode_fallback)
+    return _agent_fs_path(path, profile_home=profile_home, decode_fallback=decode_fallback, media_only=media_only)
 
 
 async def _fs_owned_session(session_id: Optional[str], profile: Optional[str]) -> Optional[dict]:

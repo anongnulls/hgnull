@@ -22,18 +22,23 @@ def test_local_path_refuses_ambiguous_names(name):
         local_path(name)
 
 
-def test_parent_reference_checked_against_real_session_directory(tmp_path):
+@pytest.mark.parametrize("escape", [
+    "../project-new/notes",
+    pytest.param("../project/alias/notes", marks=pytest.mark.require_symlinks),
+])
+def test_parent_reference_checked_against_real_session_directory(tmp_path, escape):
     project = tmp_path / "project"
     project.mkdir()
     sibling = tmp_path / "project-new"
     sibling.mkdir()
-    (project / "alias").symlink_to(sibling, target_is_directory=True)
+    if "alias" in escape:
+        (project / "alias").symlink_to(sibling, target_is_directory=True)
     assert local_path("../project/notes", session_base=str(project)) == project.resolve() / "notes"
-    for name in ("../project-new/notes", "../project/alias/notes"):
-        with pytest.raises(HTTPException):
-            local_path(name, session_base=str(project))
+    with pytest.raises(HTTPException):
+        local_path(escape, session_base=str(project))
 
 
+@pytest.mark.require_symlinks
 def test_asset_path_refuses_symlink_into_sibling(tmp_path):
     root, sibling = tmp_path / "public", tmp_path / "public-dev"
     root.mkdir()
@@ -44,19 +49,22 @@ def test_asset_path_refuses_symlink_into_sibling(tmp_path):
         asset_path(root, "alias/theme.css")
 
 
-def test_git_path_follows_locked_root(tmp_path, monkeypatch):
+@pytest.mark.parametrize("escape", [
+    "project-new", pytest.param("project/alias", marks=pytest.mark.require_symlinks),
+])
+def test_git_path_follows_locked_root(tmp_path, monkeypatch, escape):
     from hermes_cli.web_routers.git import _git_path
 
     root, sibling = tmp_path / "project", tmp_path / "project-new"
     root.mkdir()
     sibling.mkdir()
-    (root / "alias").symlink_to(sibling, target_is_directory=True)
+    if escape == "project/alias":
+        (root / "alias").symlink_to(sibling, target_is_directory=True)
     monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
     assert _git_path(str(root)) == str(root.resolve())
-    for path in (root / "alias", sibling):
-        with pytest.raises(HTTPException) as exc:
-            _git_path(str(path))
-        assert exc.value.status_code == 403
+    with pytest.raises(HTTPException) as exc:
+        _git_path(str(tmp_path / escape))
+    assert exc.value.status_code == 403
 
 
 def test_git_discovery_stops_at_locked_root(tmp_path):

@@ -270,7 +270,10 @@ def test_notifier_seam_connect_lands_on_pinned_db(monkeypatch, tmp_path):
             )
 
 
-def test_relative_scratch_home_stays_outside_delegated_parent_fence(monkeypatch, tmp_path):
+@pytest.mark.parametrize("parent_name", [
+    "parent", pytest.param("alias", marks=pytest.mark.require_symlinks),
+])
+def test_relative_scratch_home_stays_outside_delegated_parent_fence(monkeypatch, tmp_path, parent_name):
     from types import SimpleNamespace
     from agent.delegation_context import DELEGATED_CHILD_ENV_MARKER
     from hermes_cli.kanban import _is_delegated_child_cli_mutation
@@ -285,8 +288,7 @@ def test_relative_scratch_home_stays_outside_delegated_parent_fence(monkeypatch,
     monkeypatch.setenv("HGNULL_KANBAN_DB", str(tmp_path / "pinned.db"))
     assert _is_delegated_child_cli_mutation(args)
     monkeypatch.delenv("HGNULL_KANBAN_DB")
-    monkeypatch.setenv("HGNULL_KANBAN_HOME", "./parent")
-    assert _is_delegated_child_cli_mutation(args)
-    (tmp_path / "alias").symlink_to(parent, target_is_directory=True)
-    monkeypatch.setenv("HGNULL_KANBAN_HOME", "./alias")
+    if parent_name == "alias":
+        (tmp_path / "alias").symlink_to(parent, target_is_directory=True)
+    monkeypatch.setenv("HGNULL_KANBAN_HOME", f"./{parent_name}")
     assert _is_delegated_child_cli_mutation(args)

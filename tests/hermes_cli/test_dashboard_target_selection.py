@@ -38,6 +38,7 @@ def test_session_and_memory_use_registered_profiles(profile_root):
                 pytest.fail("unknown home entered")
 
 
+@pytest.mark.require_symlinks
 def test_session_and_memory_refuse_external_profile_links(profile_root, tmp_path):
     from hermes_cli.memory_oauth import _scope_to_profile
     from hermes_cli.web_server_sessions import _session_db_path_for_profile
@@ -68,9 +69,9 @@ async def test_plugin_activation_requires_the_registered_home(profile_root, tmp_
     scope.assert_not_called()
 
 
-def test_dashboard_asset_links_and_chat_parent_references(tmp_path, monkeypatch):
+@pytest.mark.require_symlinks
+def test_dashboard_asset_links(tmp_path):
     from hermes_cli.web_paths import asset_path
-    from hermes_cli.web_routers.chat_workspaces import resolve_chat_cwd
 
     root = tmp_path / "public"
     root.mkdir()
@@ -79,6 +80,13 @@ def test_dashboard_asset_links_and_chat_parent_references(tmp_path, monkeypatch)
     assert asset_path(root, "styles.css") == root.resolve() / "styles.css"
     with pytest.raises(HTTPException):
         asset_path(root, "outside/secret.txt")
+
+
+def test_chat_parent_references(tmp_path, monkeypatch):
+    from hermes_cli.web_routers.chat_workspaces import resolve_chat_cwd
+
+    root = tmp_path / "public"
+    root.mkdir()
     check = Mock()
     monkeypatch.setattr("hermes_cli.web_server_files._hosted_fs_read_guard", check)
     with pytest.raises(HTTPException):

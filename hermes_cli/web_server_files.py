@@ -28,8 +28,8 @@ class ManagedFilesPolicy:
     can_change_path: bool
 
 
-def _resolve_fs_candidate(raw: str, *, cwd: str | None = None) -> Path:
-    candidate = local_path(raw, session_base=cwd)
+def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path:
+    candidate = local_path(raw, session_base=cwd, media_only=media_only)
     if not candidate.is_absolute():
         base = Path(cwd).expanduser() if cwd is not None else Path.cwd()
         if not base.is_absolute():
@@ -76,7 +76,9 @@ def _file_url_path(url: str) -> str:
     return urllib.request.url2pathname(uri_path)
 
 
-def _fs_path(raw_path: str, *, cwd: str | None = None, decode_fallback: bool = True) -> Path:
+def _fs_path(
+    raw_path: str, *, cwd: str | None = None, decode_fallback: bool = True, media_only: bool = False,
+) -> Path:
     raw = str(raw_path or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="Path is required")
@@ -91,7 +93,7 @@ def _fs_path(raw_path: str, *, cwd: str | None = None, decode_fallback: bool = T
             from terminal_backends.local import _msys_to_windows_path
 
             raw = _msys_to_windows_path(raw)
-        candidate = _resolve_fs_candidate(raw, cwd=cwd)
+        candidate = _resolve_fs_candidate(raw, cwd=cwd, media_only=media_only)
         # A remote client hop may percent-encode a path on top of HTTP's own
         # decoding, so a non-ASCII name can arrive as a literal "%E5%8D%8A..."
         # string that stats as missing (issue #103425). The verbatim path wins
@@ -276,7 +278,7 @@ SANDBOX_NOT_FOUND = "File not found on the gateway host: the path may live insid
 def _agent_fs_path(
     raw_path: str, *, cwd: str | None = None, profile_home: Path | None = None,
     workspace_key: str = "", decode_fallback: bool = True, own_sandbox_only: bool = False,
-    workspace_cwd: str = "",
+    workspace_cwd: str = "", media_only: bool = False,
 ) -> Path:
     """``_fs_path`` for agent-facing reads; container paths resolve to their host
     mount, so callers' boundary guards see the real host target. A session's Save passes
@@ -306,7 +308,7 @@ def _agent_fs_path(
         return translated
     if _is_unmapped_container_path(raw, profile_home=profile_home):
         raise HTTPException(status_code=404, detail=SANDBOX_NOT_FOUND)
-    return _fs_path(raw_path, cwd=cwd, decode_fallback=decode_fallback)
+    return _fs_path(raw_path, cwd=cwd, decode_fallback=decode_fallback, media_only=media_only)
 
 
 def _file_url_container_text(raw: str) -> str:
@@ -412,13 +414,13 @@ def _managed_files_policy(request: Optional[Request], *, create_root: bool = Tru
 
 def _resolve_managed_path(
     raw_path: str | None, request: Request, *, for_write: bool = False, create_root: bool = True,
-    for_agent_read: bool = False,
+    for_agent_read: bool = False, media_only: bool = False,
 ) -> tuple[ManagedFilesPolicy, Path, str]:
     policy = _managed_files_policy(request, create_root=create_root)
     text = _path_text(raw_path)
     root = policy.locked_root
 
-    supplied = local_path(text)
+    supplied = local_path(text, media_only=media_only and for_agent_read and not for_write)
     if for_agent_read and text and not text.startswith("file:") and (
             os.name == "nt" or not supplied.is_absolute()
             or (root is not None and not supplied.is_relative_to(root)) or not os.access(supplied, os.R_OK)):

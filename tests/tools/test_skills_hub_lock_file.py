@@ -14,6 +14,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from tests.file_write_observer import observe_file_writes
 from tools.skills_hub import HubLockFile, TapsManager
 
@@ -87,9 +89,8 @@ def test_reader_mid_save_sees_complete_hub_state(tmp_path):
     assert [t["repo"] for t in taps.list_taps()] == ["o/one", "o/two"]
 
 
+@pytest.mark.require_symlinks
 def test_linked_state_never_seeds_or_receives_an_update(tmp_path):
-    import pytest
-
     for name in ("lock.json", "taps.json"):
         target = tmp_path / ("saved-" + name)
         link = tmp_path / name
@@ -106,9 +107,8 @@ def test_linked_state_never_seeds_or_receives_an_update(tmp_path):
         assert link.is_symlink() and target.read_bytes() == before
 
 
+@pytest.mark.require_symlinks
 def test_redirected_parent_cannot_create_hub_or_lock_files(tmp_path):
-    import pytest
-
     for component in ("skills", ".hub"):
         home = tmp_path / component / "profile"
         outside = tmp_path / component / "outside"
@@ -123,10 +123,10 @@ def test_redirected_parent_cannot_create_hub_or_lock_files(tmp_path):
             assert not list(outside.iterdir())
 
 
+@pytest.mark.require_symlinks
 def test_lock_and_update_stay_in_validated_hub_after_directory_swap(tmp_path, monkeypatch):
     import inspect
     import os
-    import pytest
 
     if inspect.unwrap(os.open) not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
         pytest.skip("Descriptor-relative hub operations required")

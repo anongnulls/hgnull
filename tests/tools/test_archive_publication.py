@@ -64,6 +64,19 @@ def test_exclusive_publication_without_hard_links(tmp_path, monkeypatch, failure
     with pytest.raises(FileExistsError):
         write_private_bytes(path, b"replacement", exclusive=True)
     assert path.read_bytes() == b"complete"
+    assert set(folder.iterdir()) == {path}
+
+
+@pytest.mark.require_symlinks
+@pytest.mark.parametrize("failure", ["missing", "unsupported"])
+def test_exclusive_publication_without_hard_links_refuses_alias(tmp_path, monkeypatch, failure):
+    from tools.private_output import write_private_bytes
+
+    _without_links(monkeypatch, failure)
+    folder = tmp_path / "archive"
+    folder.mkdir()
+    path = folder / "output"
+    path.write_bytes(b"complete")
     alias = folder / "alias"
     alias.symlink_to(path)
     with pytest.raises(FileExistsError):

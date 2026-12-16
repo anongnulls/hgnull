@@ -31,11 +31,24 @@ def dashboard_url(raw: str) -> httpx.URL:
     return url
 
 
+def _endpoint_identity(value: object) -> str | None:
+    """Use the probe's authority and path spelling, including any escaped path segments."""
+    if not isinstance(value, str) or not value.strip() or "?" in value or "#" in value:
+        return None
+    try:
+        return str(dashboard_url(value.strip())).rstrip("/")
+    except (HTTPException, ValueError):
+        return None  # Malformed saved rows confer no access and cannot hide other rows.
+
+
 def _saved_endpoint(base: str) -> bool:
     """Private addresses require a prior save of this exact endpoint, not just another URL on this host."""
     from hermes_cli.config import read_raw_config
     from hermes_cli.config_providers import ENDPOINT_ADDRESS_FIELDS
 
+    target = _endpoint_identity(base)
+    if target is None:
+        return False
     cfg = read_raw_config()
     providers = cfg.get("providers")
     entries = [cfg.get("model")]
@@ -45,7 +58,7 @@ def _saved_endpoint(base: str) -> bool:
         entries.extend(providers.values())
     return any(
         isinstance(entry, dict) and any(
-            str(entry.get(key) or "").strip().rstrip("/") == base for key in ENDPOINT_ADDRESS_FIELDS
+            _endpoint_identity(entry.get(key)) == target for key in ENDPOINT_ADDRESS_FIELDS
         ) for entry in entries
     )
 
@@ -62,27 +75,31 @@ class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
         self.base = base
 
     def _connect_ips(self, host: str, port: int) -> list[str]:
-        private_allowed = False
+        needs_saved_endpoint = False
         if self.base:
             url = dashboard_url(self.base)
             if (host, port) != (url.raw_host.decode("ascii"), url.port or (443 if url.scheme == "https" else 80)):
                 raise SSRFConnectionBlocked("Probe origin changed")
             from agent.model_metadata import is_local_endpoint
-            if is_local_endpoint(self.base):
-                if not _saved_endpoint(self.base):
-                    raise UnsavedLocalEndpoint("Local model endpoint has not been saved")
-                private_allowed = True
+            needs_saved_endpoint = is_local_endpoint(self.base)
         ips = []
         for *_, addr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
             ip = ipaddress.ip_address(addr[0])
             for candidate in (ip, *_floor_ipv4_readings(ip)):
                 if (_is_always_blocked_ip(candidate) or candidate.is_link_local
-                        or candidate.is_multicast or candidate.is_unspecified
-                        or (not candidate.is_global and not private_allowed)):
+                        or candidate.is_multicast or candidate.is_unspecified):
                     raise SSRFConnectionBlocked("Destination is not a permitted dashboard endpoint")
+                needs_saved_endpoint |= not candidate.is_global
             ips.append(str(ip))
         if not ips:
             raise SSRFConnectionBlocked("No addresses for dashboard endpoint")
+        # A DNS name can reach a private address regardless of its spelling. Resolve once
+        # and check every answer against the unconditional restrictions before granting access.
+        if needs_saved_endpoint:
+            if not self.base:
+                raise SSRFConnectionBlocked("Private destination is not permitted")
+            if not _saved_endpoint(self.base):
+                raise UnsavedLocalEndpoint("Local model endpoint has not been saved")
         return list(dict.fromkeys(ips))[:8]
 
 

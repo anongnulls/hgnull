@@ -40,6 +40,7 @@ def _make_live_adapter(monkeypatch, reply_fn=None):
     from plugins.platforms.a2a.adapter import A2AAdapter
     from gateway.config import PlatformConfig
 
+    monkeypatch.delenv("A2A_PORT", raising=False)
     port = _free_port()
     adapter = A2AAdapter(PlatformConfig(enabled=True, extra={"port": port}))
 
@@ -51,6 +52,15 @@ def _make_live_adapter(monkeypatch, reply_fn=None):
     adapter.handle_message = fake_handle_message  # type: ignore
     adapter._message_handler = object()
     return adapter, f"http://127.0.0.1:{port}"
+
+
+def test_live_adapter_ignores_inherited_port(monkeypatch):
+    monkeypatch.setenv("HGNULL_ALLOW_AMBIENT_AUTH", "1")
+    monkeypatch.setenv("A2A_PORT", "9000")
+    monkeypatch.setattr("tests.plugins.test_a2a_phase23._free_port", lambda: 9123)
+    adapter, base = _make_live_adapter(monkeypatch)
+    assert adapter.port == 9123
+    assert base == "http://127.0.0.1:9123"
 
 
 def _post_sse(url, body):

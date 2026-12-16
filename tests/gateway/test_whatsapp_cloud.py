@@ -787,7 +787,11 @@ class TestDownloadMedia:
     """Two-step Graph media download: meta -> temp URL -> bytes."""
 
     @pytest.mark.asyncio
-    async def test_two_step_download_writes_cache_file(self, tmp_path):
+    @pytest.mark.parametrize("existing_link", [
+        pytest.param(False, id="ordinary"),
+        pytest.param(True, id="symlink", marks=pytest.mark.require_symlinks),
+    ])
+    async def test_two_step_download_writes_cache_file(self, tmp_path, existing_link):
         from plugins.platforms.whatsapp_cloud import adapter as wac
 
         adapter = _make_adapter()
@@ -809,11 +813,13 @@ class TestDownloadMedia:
         adapter._http_client.get = AsyncMock(side_effect=[meta_resp, blob_resp])
 
         previous = tmp_path / "previous"
-        previous.write_bytes(b"untouched")
-        (tmp_path / "media_xyz.jpg").symlink_to(previous)
+        if existing_link:
+            previous.write_bytes(b"untouched")
+            (tmp_path / "media_xyz.jpg").symlink_to(previous)
         with _patch.object(wac, "_INBOUND_MEDIA_CACHE", tmp_path):
             local_path, mime = await adapter._download_media_to_cache("media_xyz")
-        assert previous.read_bytes() == b"untouched"
+        if existing_link:
+            assert previous.read_bytes() == b"untouched"
 
         assert mime == "image/jpeg"
         assert local_path is not None

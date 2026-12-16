@@ -30,6 +30,7 @@ from hermes_cli.config_providers import (
     _CAMEL_ALIASES, ENDPOINT_ADDRESS_FIELDS, _canonical_api_mode, _custom_provider_entry_to_provider_config,
 )
 from hermes_cli.web_outbound import UnsavedLocalEndpoint, dashboard_transport, dashboard_url
+from utils.url_safety import SSRFConnectionBlocked
 from hermes_cli.web_models import ConfigUpdate, EnvVarUpdate, EnvVarDelete, EnvVarReveal, CustomEndpointUpdate
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1076,8 +1077,13 @@ def delete_custom_endpoint(endpoint_id: str, profile: Optional[str] = None):
 
 
 @router.post("/api/providers/custom-endpoints/validate")
-async def validate_custom_endpoint(body: CustomEndpointUpdate):
-    """Probe a custom endpoint by calling its OpenAI-compatible /models URL."""
+async def validate_custom_endpoint(body: CustomEndpointUpdate, profile: Optional[str] = None):
+    """Use the same profile as save for both model discovery and the transport check."""
+    with _config_profile_scope(profile):
+        return await _validate_custom_endpoint(body)
+
+
+async def _validate_custom_endpoint(body: CustomEndpointUpdate):
     base_url = (body.base_url or "").strip().rstrip("/")
     if not base_url:
         return {"ok": False, "reachable": True, "message": "Enter an endpoint URL first.", "models": []}
@@ -1118,6 +1124,10 @@ async def validate_custom_endpoint(body: CustomEndpointUpdate):
         # Gate the same saved base as discovery even if it selected the /v1 alternative.
         async with _endpoint_probe_client(str(dashboard_url(base_url)).rstrip("/"), 8.0) as client:
             missing = await _probe_transport_route(client, resolved, mode, probe_model, headers)
+    except UnsavedLocalEndpoint:
+        return _local_probe_warning()
+    except SSRFConnectionBlocked:
+        return {"ok": False, "reachable": False, "message": "Transport destination is not permitted.", "models": []}
     except Exception:
         missing = ""  # inconclusive (see _probe_transport_route): never block on a transport error
 
@@ -1211,6 +1221,8 @@ async def _probe_transport_route(client, base_url: str, mode: str, model: str, h
         payload = {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}
     try:
         resp = await client.post(base_url + route, json=payload, headers=headers)
+    except SSRFConnectionBlocked:
+        raise
     except Exception:
         return ""
     if resp.status_code not in (404, 405, 501):
@@ -1233,7 +1245,7 @@ def _endpoint_probe_client(url: str, timeout: float):
 
 
 @router.post("/api/providers/validate")
-async def validate_provider_credential(body: EnvVarUpdate, request: Request):
+async def validate_provider_credential(body: EnvVarUpdate, request: Request, profile: Optional[str] = None):
     """Live-probe a provider credential before it's saved.
 
     Returns {ok, reachable, message}. ok=True means the provider accepted the
@@ -1258,7 +1270,8 @@ async def validate_provider_credential(body: EnvVarUpdate, request: Request):
         api_key = (body.api_key or "").strip()
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
         try:
-            resolved, resp = await _probe_openai_compatible_models(value, headers)
+            with _config_profile_scope(body.profile or profile):
+                resolved, resp = await _probe_openai_compatible_models(value, headers)
         except UnsavedLocalEndpoint:
             return _local_probe_warning()
         url = resolved + "/models"

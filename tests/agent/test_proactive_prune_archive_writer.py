@@ -4,6 +4,8 @@ import errno
 import tempfile
 from unittest.mock import Mock, patch
 
+import pytest
+
 from tools.results import PRUNED_SUBDIR, _write_to_spillover
 
 
@@ -51,6 +53,7 @@ def test_forced_archive_redaction_covers_bearers_and_query_parameters(monkeypatc
     assert "example.test" in archived
 
 
+@pytest.mark.require_symlinks
 def test_private_result_refuses_symlinked_archive_directory(monkeypatch, tmp_path):
     monkeypatch.setenv("HGNULL_HOME", str(tmp_path))
     other = tmp_path / "other"

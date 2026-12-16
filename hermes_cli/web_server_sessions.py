@@ -439,7 +439,7 @@ def _open_session_db_at_path(db_path: Path, *, read_only: bool):
             try:
                 open_store_admin(db_path, read_only=False).reconcile_drift_for_browse()
             except DeclarativeDrift as drift:
-                _log.warning("session store at %s is behind SCHEMA_SQL: %s", db_path, drift)
+                _log.warning("Session store schema is out of date and could not be updated while browsing.")
                 raise HTTPException(status_code=503, detail=str(drift)) from drift
         try:
             return reader()

@@ -21,6 +21,7 @@ def test_task_paths_require_one_id(home, task):
             path(task, board="demo")
 
 
+@pytest.mark.require_symlinks
 def test_symlinked_task_files_are_not_opened(home, tmp_path):
     other = tmp_path / "fixture"
     other.write_text("external")
@@ -35,6 +36,7 @@ def test_symlinked_task_files_are_not_opened(home, tmp_path):
         kb.task_attachments_dir("t_2", board="demo")
 
 
+@pytest.mark.require_symlinks
 def test_board_metadata_does_not_follow_links(home, tmp_path):
     board = kb.board_dir("demo")
     board.parent.mkdir(parents=True)
@@ -50,6 +52,7 @@ def test_board_metadata_does_not_follow_links(home, tmp_path):
     assert not (tmp_path / "external").exists()
 
 
+@pytest.mark.require_symlinks
 def test_attachment_name_resolution(home):
     from hermes_cli.kanban_task_files import new_attachment
 
@@ -60,6 +63,9 @@ def test_attachment_name_resolution(home):
         out.write(b"hello")
     assert dest == directory / "file (1).txt"
     assert not (home / "missing").exists()
+
+
+def test_attachment_name_rejects_drive_prefix():
     with pytest.raises(ValueError):
         kb._safe_attachment_name("C:file.txt")
 
@@ -73,6 +79,7 @@ def test_board_slug_has_only_ascii_filesystem_spellings(home):
     assert not kb.boards_root().exists()
 
 
+@pytest.mark.require_symlinks
 def test_rejected_default_metadata_does_not_hide_boards(home, tmp_path):
     kb.write_board_metadata("other", name="Other")
     metadata = kb.board_metadata_path("default")
@@ -87,6 +94,7 @@ def test_rejected_default_metadata_does_not_hide_boards(home, tmp_path):
     assert metadata.is_symlink() and not missing.exists()
 
 
+@pytest.mark.require_symlinks
 def test_rejected_selection_falls_back_without_redirecting_writes(home, tmp_path):
     selection = kb.current_board_path()
     selection.parent.mkdir(parents=True)

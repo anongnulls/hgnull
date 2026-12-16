@@ -123,7 +123,9 @@ def test_only_input_metadata_is_persisted_and_only_in_private_journal(tmp_path):
     assert _disk_runner(tmp_path, [prompt + "new"])._apply_resume()
 
 
-@pytest.mark.parametrize("kind", ["missing", "corrupt", "symlink", "hardlink"])
+@pytest.mark.parametrize("kind", [
+    "missing", "corrupt", pytest.param("symlink", marks=pytest.mark.require_symlinks), "hardlink",
+])
 def test_invalid_journal_retries_even_with_old_checkpoint(tmp_path, kind):
     prompt = f"use api_key={SECRET}"
     r = _disk_runner(tmp_path, [prompt])

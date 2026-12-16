@@ -65,6 +65,7 @@ def test_svg_conversion_keeps_input_and_output_private(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("alias", ["skills", ".hub", "lock.json"])
+@pytest.mark.require_symlinks
 def test_profile_hub_rejects_redirected_state(tmp_path, alias):
     from tools.skills_hub import HubLockFile
 
@@ -75,7 +76,7 @@ def test_profile_hub_rejects_redirected_state(tmp_path, alias):
     link = next(p for p in (entry, *entry.parents) if p.name == alias)
     other = tmp_path / "external"
     link.rename(other)
-    link.symlink_to(other)
+    link.symlink_to(other, target_is_directory=other.is_dir())
     assert HubLockFile(entry).load()["installed"] == {}
 
 
@@ -102,6 +103,7 @@ def test_github_skill_does_not_read_or_expose_plaintext_credentials():
         assert "gh auth token" not in text
 
 
+@pytest.mark.require_symlinks
 def test_private_cache_overwrite_does_not_follow_final_symlink(tmp_path, monkeypatch):
     from tools import results, vision_tools
 
@@ -140,6 +142,7 @@ def test_map_errors_omit_location_and_provider_message(monkeypatch, capsys):
     assert "fixture-location" not in result["error"]
 
 
+@pytest.mark.require_symlinks
 def test_profile_hub_accepts_a_configured_profile_link(tmp_path):
     from tools.skills_hub import HubLockFile
 

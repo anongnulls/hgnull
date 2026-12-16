@@ -193,6 +193,16 @@ def run_actions(harness, payload):
     """Dispatch data to trusted helpers without loading workspace extensions."""
     if payload["own_tab"]:
         _ensure_own_tab(harness)
+
+    def click(selector):
+        # Resolve and click in one evaluation so the target cannot go stale between calls.
+        clicked = harness.js(
+            f"(() => {{ const element = document.querySelector({json.dumps(selector)}); "
+            "if (!element) return false; element.click(); return true; })()"
+        )
+        if clicked is not True:
+            raise RuntimeError("click: element not found")
+
     operations = {
         "new_tab": harness.new_tab,
         "goto_url": harness.goto_url,
@@ -205,7 +215,7 @@ def run_actions(harness, payload):
         "ensure_real_tab": harness.ensure_real_tab,
         "capture_screenshot": lambda: harness.capture_screenshot(payload["screenshot"]),
         "text": lambda selector: harness.js(f"document.querySelector({json.dumps(selector)})?.innerText"),
-        "click": lambda selector: harness.js(f"document.querySelector({json.dumps(selector)})?.click()"),
+        "click": click,
         "js": harness.js,
         "print": print,
     }

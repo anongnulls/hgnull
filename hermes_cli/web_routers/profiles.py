@@ -45,7 +45,7 @@ from hermes_cli.web_server_profiles import (
 )
 from hermes_cli.web_server_sessions import _open_session_db_at_path, _session_rows
 from gateway.session_persistence import owner_rule
-from persistence import AuthorityRefusal, SessionId, StorageState
+from persistence import AuthorityRefusal, DeclarativeDrift, SessionId, StorageState
 from persistence.conversation.sessions import SessionCountQuery, SessionQuery, SessionWindow
 from persistence_assembly import profile_scope, storage_health, store_location
 from starlette.concurrency import run_in_threadpool
@@ -67,13 +67,12 @@ _log = logging.getLogger("hermes_cli.web_server")
 _profile_read_warned: set = set()
 
 
-def _warn_profile_read_error(profile: str, exc: Exception) -> None:
-    key = (profile, str(exc))
+def _warn_profile_read_error(profile: str, message: str) -> None:
+    key = (profile, message)
     if key in _profile_read_warned:
         return
     _profile_read_warned.add(key)
-    _log.warning("profile session read failed for %r (reported only in the response "
-                 "errors array): %s", profile, exc)
+    _log.warning("Profile session read failed. %s", message)
 
 sessions_router = APIRouter()
 router = APIRouter()
@@ -232,9 +231,15 @@ def _read_profile_db(name: str, home, errors: Optional[list[dict[str, str]]],
         store = _open_session_db_at_path(db_path, read_only=True)
         return fn(store)
     except Exception as exc:
-        _warn_profile_read_error(name, exc)
+        # Only an owned, lagging store needs a restart. The reader wraps drift
+        # in a 503 whose detail may contain private diagnostics or local paths.
+        cause = exc.__cause__ if isinstance(exc, HTTPException) and exc.status_code == 503 else exc
+        message = "Could not read the profile session store."
+        if isinstance(cause, DeclarativeDrift) and cause.owned:
+            message = "The session store is out of date. Restart the gateway serving this profile, then reload."
+        _warn_profile_read_error(name, message)
         if errors is not None:
-            errors.append({"profile": name, "error": "Could not read the profile session store."})
+            errors.append({"profile": name, "error": message})
         return None
     finally:
         if store is not None:

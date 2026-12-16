@@ -214,6 +214,10 @@ RELAY_REFUSAL_HEADER = "X-Hermes-Relay-Refusal"
 
 
 def _reconnect_message(exc: reach.Unreachable) -> str:
+    from hermes_cli.gateway_connections_ssh_remote import UnsupportedRemotePlatform
+
+    if isinstance(exc.__cause__, UnsupportedRemotePlatform):
+        return UnsupportedRemotePlatform.advice
     if getattr(exc.__cause__, "kind", None) == "unsupported-platform":
         return "Gateway SSH connections need OpenSSH ControlMaster, which Windows does not support."
     return "Could not connect. Check the saved connection in Settings → Gateways."

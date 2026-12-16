@@ -96,7 +96,14 @@ async def test_a2a_listener_diagnostic_omits_configuration(monkeypatch, caplog):
     assert service.agent_name not in caplog.text
 
 
-def test_google_account_scope_is_process_keyed(monkeypatch):
+@pytest.fixture
+def google_provider_discovered():
+    from providers import get_provider_profile
+
+    assert get_provider_profile("google-ai-ultra") is not None
+
+
+def test_google_account_scope_is_process_keyed(monkeypatch, google_provider_discovered):
     from plugins.model_providers.google import account_client
 
     subject = SimpleNamespace(_explicit_account_scope=None, api_key="fixture")
@@ -111,7 +118,7 @@ def test_google_account_scope_is_process_keyed(monkeypatch):
     assert scope(subject) == "account"
 
 
-def test_google_surface_guidance_requires_matching_host():
+def test_google_surface_guidance_requires_matching_host(google_provider_discovered):
     from plugins.model_providers.google.native_adapter import wrong_gemini_surface_guidance
 
     host = "generativelanguage.googleapis.com"
