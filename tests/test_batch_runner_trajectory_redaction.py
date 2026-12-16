@@ -681,3 +681,82 @@ def test_transitional_discard_must_match_the_visible_input_index(tmp_path, monke
     for number, row in enumerate(rows):
         (tmp_path / f"batch_{number}.jsonl").write_text(json.dumps(row) + "\n")
     assert runner._combine_batch_files() == (0 if matching else 1, 2)
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("indexed", [False, True])
+def test_shared_prompt_does_not_collapse_independent_legacy_results(tmp_path, split, indexed):
+    runner = _disk_runner(tmp_path, ["plain"])
+    rows = []
+    for i, answer in enumerate(("first answer", "second answer")):
+        row = _row("plain", i)
+        row["conversations"].append({"from": "gpt", "value": answer})
+        if not indexed:
+            del row["prompt_index"]
+        rows.append(row)
+        with (tmp_path / f"batch_{i if split else 0}.jsonl").open("a") as out:
+            out.write(json.dumps(row) + "\n")
+
+    runner.run(resume=True)
+    export = tmp_path / "trajectories.jsonl"
+    assert [json.loads(line) for line in export.read_text().splitlines()] == rows
+
+    # A generation suffix alone does not identify which input was retried.
+    unindexed = _row("plain", "no evidence")
+    del unindexed["prompt_index"]
+    (tmp_path / "batch_0_g1.jsonl").write_text(json.dumps(unindexed) + "\n")
+    runner.run(resume=True)
+    assert [json.loads(line) for line in export.read_text().splitlines()] == rows
+
+    # These are actual indexed attempts from subsequent generations.
+    retry = _row("plain", "replacement")
+    (tmp_path / "batch_0_g2.jsonl").write_text(json.dumps(retry) + "\n")
+    runner.run(resume=True)
+    assert json.loads(export.read_text()) == retry
+    discard = dict(prompt="plain", prompt_index=0, discarded="no_reasoning")
+    (tmp_path / "batch_0_g3.jsonl").write_text(json.dumps(discard) + "\n")
+    runner.run(resume=True)
+    assert export.read_text() == ""
+
+
+def test_unverified_masked_retry_cannot_replace_independent_legacy_results(tmp_path):
+    prompt = f"use api_key={SECRET}"
+    runner = _disk_runner(tmp_path, [prompt])
+    rows = [redact_trajectory_value(_row(prompt, i)) for i in range(2)]
+    del rows[0]["prompt_index"]
+    (tmp_path / "batch_9.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    retry = tmp_path / "batch_0_g1.jsonl"
+    _append_jsonl(retry, _row(prompt, "retry"), original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+    journal = _resume_path(retry)
+    evidence = journal.read_bytes()
+    journal.unlink()
+    assert runner._apply_resume()
+    assert runner._combine_batch_files() == (2, 2)
+    export = tmp_path / "trajectories.jsonl"
+    assert [json.loads(line) for line in export.read_text().splitlines()] == rows
+    journal.write_bytes(evidence)
+    journal.chmod(0o600)
+    runner.run(resume=True)
+    assert json.loads(export.read_text())["version"] == "retry"
+    assert SECRET not in export.read_text()
+
+
+@pytest.mark.parametrize("deferred", [True, False])
+def test_mismatched_fingerprint_cannot_collapse_legacy_results(tmp_path, monkeypatch, deferred):
+    first = f"use api_key={SECRET}"
+    second = first + "other"
+    shown = redact_trajectory_value(first)
+    runner = _disk_runner(tmp_path, [first, second])
+    monkeypatch.setattr("agent.fingerprints.persistent_digest", lambda text, *, purpose: str([first, second].index(text)))
+    rows = [_row(shown, i) for i in range(2)]
+    (tmp_path / "batch_1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    replay = tmp_path / ("batch_0.jsonl" if deferred else "batch_2.jsonl")
+    retry = dict(_row(shown, "retry"), prompt_fingerprint="1")
+    replay.write_text(json.dumps(retry) + "\n")
+    assert runner._combine_batch_files() == (2, 2)
+    export = tmp_path / "trajectories.jsonl"
+    assert [json.loads(line) for line in export.read_text().splitlines()] == rows
+    retry["prompt_fingerprint"] = "0"
+    replay.write_text(json.dumps(retry) + "\n")
+    assert runner._combine_batch_files() == (1, 2)
+    assert json.loads(export.read_text()) == _row(shown, "retry")

@@ -611,12 +611,22 @@ class _PromptIndex:
         return self.fingerprints[text].get(fingerprint)
 
 
+# A prompt key can identify a dataset item without identifying a particular
+# historical execution. Keep the whole group until a verified replay replaces it.
+_KEEP_LEGACY_RESULTS = object()
+
+
+def _legacy_result(generation, row):
+    return not generation and "prompt_redacted" not in row and "prompt_fingerprint" not in row
+
+
 def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False) -> tuple[set, dict]:
-    """Retry unproven attempts. Export verified results first, with at most one visible fallback per key."""
+    """Prefer verified replays, then independent legacy results, then one provisional retry."""
     completed = set()
     published = {}
     pending = {}
     fallback = {}
+    legacy_keys = set()
     seen = set()
     deferred = {}
     for path in paths:
@@ -654,9 +664,14 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False
                     elif key in deferred:
                         (gen, file, line), shown, fingerprint = deferred.pop(key)
                         previous = inputs.transitional(key[1], fingerprint)
-                        if previous and (shown or inputs.matches_index(key, previous)):
+                        if previous and inputs.matches_index(key, previous):
                             target = per_file if file == path else published
                             target[key] = (gen, True, shown, file, line, previous)
+                    if _legacy_result(generation, row):
+                        legacy_keys.add(key)
+                        continue
+                    if not evidence and "prompt_index" not in row:
+                        continue  # An inferred index qualifies only for the provisional fallback.
 
                 original = inputs.resolve(row, path, generation, modified, records.get(offset, {}), offset)
                 if key is None:
@@ -667,7 +682,7 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False
                     if generation and not exporting:
                         pending[key] = max(pending.get(key, ()), position)
                     continue
-                if exporting and not visible and not inputs.matches_index(key, original):
+                if exporting and not inputs.matches_index(key, original):
                     continue
                 # File order is stable, but unversioned files have no reliable
                 # cross-file chronology. Favor recorded proof, then visible output.
@@ -676,6 +691,7 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False
             published[key] = max(rank, published.get(key, rank))
 
     winners = {key: position[1:] for key, position in fallback.items()}
+    winners.update(dict.fromkeys(legacy_keys, _KEEP_LEGACY_RESULTS))
     for key, (generation, _, _, path, number, original) in published.items():
         winners[key] = (path, number)
         if not exporting and pending.get(key, ()) < (generation, path, number):
@@ -1016,7 +1032,11 @@ class BatchRunner:
                             tombstone_entries += 1
                             continue
                         replacement = replacements.get(inputs.key(data))
-                        if replacement and replacement != (batch_file, number):
+                        if replacement is _KEEP_LEGACY_RESULTS:
+                            keep = _legacy_result(generation, data)
+                        else:
+                            keep = replacement is None or replacement == (batch_file, number)
+                        if not keep:
                             superseded += 1
                             continue
                         if "prompt_fingerprint" in data or "prompt_redacted" in data:
@@ -1195,13 +1215,13 @@ def main(
             with no conflicting index. Missing proof or collisions can repeat
             provider calls. A legacy discard inferred from text can skip a
             repeat call but cannot remove a visible result. A newer verified
-            result or discard can replace it. A failed retry keeps the last
-            verified export. If none is verified, the latest visible match
-            remains in the export and the prompt stays pending. Restore access
-            to unreadable batch files before resuming. Old files have no reliable
-            cross-file order. The runner favors recorded completions, then
-            visible results. Unindexed legacy rows with
-            multiple possible matches may remain as duplicates.
+            result or discard can replace it. Until then, the export retains
+            all ordinary legacy trajectories, even when they share one prompt
+            and dataset index. Unindexed rows with several possible matches
+            cannot be paired safely. If only unverified retries exist, the
+            latest visible retry remains in the export and the prompt stays
+            pending. Restore access to unreadable batch files before resuming.
+            Old files have no reliable cross-file order.
         verbose (bool): Enable verbose logging (default: False)
         list_distributions (bool): List available toolset distributions and exit
         ephemeral_system_prompt (str): System prompt used during agent execution but NOT saved to trajectories (optional)
