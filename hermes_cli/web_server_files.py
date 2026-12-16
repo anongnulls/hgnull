@@ -41,7 +41,7 @@ def _resolve_fs_candidate(raw: str, *, cwd: str | None = None, media_only: bool 
     return candidate.resolve(strict=False)
 
 
-def _decoded_candidate(raw: str, *, cwd: str | None = None) -> Path | None:
+def _decoded_candidate(raw: str, *, cwd: str | None = None, media_only: bool = False) -> Path | None:
     """``raw`` percent-decoded once and resolved, or None when decoding adds a dot-segment.
 
     The decode rescues a name that arrived encoded twice (issue #103425). A ``.`` or ``..`` it
@@ -54,7 +54,7 @@ def _decoded_candidate(raw: str, *, cwd: str | None = None) -> Path | None:
 
     if dot_segments(decoded) > dot_segments(raw):
         return None
-    return _resolve_fs_candidate(decoded, cwd=cwd)
+    return _resolve_fs_candidate(decoded, cwd=cwd, media_only=media_only)
 
 
 def _file_url_path(url: str) -> str:
@@ -104,7 +104,7 @@ def _fs_path(
         # resolving as-is; the unquoted form only rescues the lookup. A file: URL
         # was decoded once above, and a second decode would read ..%252f as ../.
         if decode_fallback and not from_url and "%" in raw and not candidate.exists():
-            decoded = _decoded_candidate(raw, cwd=cwd)
+            decoded = _decoded_candidate(raw, cwd=cwd, media_only=media_only)
             if decoded is not None and decoded.exists():
                 candidate = decoded
         return candidate

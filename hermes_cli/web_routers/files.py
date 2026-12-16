@@ -8,6 +8,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import errno
 import hashlib
 import importlib
 import logging
@@ -55,7 +56,7 @@ from hermes_cli.web_models import (
     ManagedFileUpload,
 )
 from hermes_cli.web_fs_rename import AtomicRenameUnsupportedError, rename_local, validate_rename_name
-from hermes_cli.web_paths import local_path, read_regular, save_text
+from hermes_cli.web_paths import local_path, open_regular, read_regular, save_text
 from utils import atomic_write_bytes
 
 # v0.23.3 and earlier gateways cache agent.file_safety at boot before hermes_credential_homes existed.
@@ -984,25 +985,37 @@ def _pin_ticket_file(authority: file_tickets.FileAuthority, checked):
     (the route's own read rules) returns that same file and its size cap (None: no cap)."""
     try:
         authority.check_live()
+        # Snapshot before the route validates containment, sensitivity and type.
+        # Neither the route nor the database check may redirect us to a new file.
+        expected = authority.target.lstat()
         target, max_bytes = checked()
         if target != authority.target:
             raise HTTPException(status_code=403, detail="File ticket target changed")
-        _refuse_live_database(target)
-        handle = target.open("rb")
-        try:
-            opened = os.fstat(handle.fileno())
-            if not stat.S_ISREG(opened.st_mode):
-                raise HTTPException(status_code=400, detail="Only regular files can be read")
-            if max_bytes is not None and opened.st_size > max_bytes:
-                raise HTTPException(status_code=413, detail="File is too large")
-            return handle
-        except BaseException:
-            handle.close()
-            raise
+        # Keep SQLite admission and the verified open together. Release the
+        # registry lock before streaming, but serve only this descriptor.
+        with _serve_offline(target):
+            handle = open_regular(target)
+            try:
+                opened = os.fstat(handle.fileno())
+                if (not os.path.samestat(expected, opened)
+                        or not os.path.samestat(target.lstat(), opened)
+                        or target.resolve(strict=True) != target):
+                    raise HTTPException(status_code=403, detail="File ticket target changed")
+                if max_bytes is not None and opened.st_size > max_bytes:
+                    raise HTTPException(status_code=413, detail="File is too large")
+                authority.check_live()
+                return handle
+            except BaseException:
+                handle.close()
+                raise
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="File ticket profile or resource is unavailable") from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="File is not readable") from exc
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise HTTPException(status_code=403, detail="File ticket target changed") from exc
+        raise
 
 
 @router.post("/api/files/ticket", dependencies=[Depends(route_on("browser_files"))])

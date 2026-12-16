@@ -41,8 +41,8 @@ def _endpoint_identity(value: object) -> str | None:
         return None  # Malformed saved rows confer no access and cannot hide other rows.
 
 
-def _saved_endpoint(base: str) -> bool:
-    """Private addresses require a prior save of this exact endpoint, not just another URL on this host."""
+def _saved_endpoint(base: str, *, require_private_opt_in: bool = False) -> bool:
+    """Check the saved URL and any required private access grant in one profile snapshot."""
     from hermes_cli.config import read_raw_config
     from hermes_cli.config_providers import ENDPOINT_ADDRESS_FIELDS
 
@@ -50,6 +50,11 @@ def _saved_endpoint(base: str) -> bool:
     if target is None:
         return False
     cfg = read_raw_config()
+    if require_private_opt_in:
+        dashboard = cfg.get("dashboard")
+        allowed = dashboard.get("private_model_endpoints") if isinstance(dashboard, dict) else None
+        if not isinstance(allowed, list) or not any(_endpoint_identity(url) == target for url in allowed):
+            return False
     providers = cfg.get("providers")
     entries = [cfg.get("model")]
     if isinstance(cfg.get("custom_providers"), list):
@@ -64,7 +69,7 @@ def _saved_endpoint(base: str) -> bool:
 
 
 class UnsavedLocalEndpoint(SSRFConnectionBlocked):
-    """The owner can opt into a private model destination by saving it in the current profile."""
+    """The profile lacks a saved endpoint or a required private network grant."""
 
 
 class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
@@ -76,6 +81,7 @@ class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
 
     def _connect_ips(self, host: str, port: int) -> list[str]:
         needs_saved_endpoint = False
+        require_private_opt_in = False
         if self.base:
             url = dashboard_url(self.base)
             if (host, port) != (url.raw_host.decode("ascii"), url.port or (443 if url.scheme == "https" else 80)):
@@ -89,7 +95,12 @@ class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
                 if (_is_always_blocked_ip(candidate) or candidate.is_link_local
                         or candidate.is_multicast or candidate.is_unspecified):
                     raise SSRFConnectionBlocked("Destination is not a permitted dashboard endpoint")
-                needs_saved_endpoint |= not candidate.is_global
+                if not candidate.is_global:
+                    needs_saved_endpoint = True
+                    # A numeric URL or localhost on loopback already identifies a local
+                    # destination. A DNS name can change scope after it was saved.
+                    if host != str(ip) and not (host == "localhost" and ip.is_loopback):
+                        require_private_opt_in = True
             ips.append(str(ip))
         if not ips:
             raise SSRFConnectionBlocked("No addresses for dashboard endpoint")
@@ -98,8 +109,8 @@ class _DashboardBackend(_SSRFGuardedAsyncNetworkBackend):
         if needs_saved_endpoint:
             if not self.base:
                 raise SSRFConnectionBlocked("Private destination is not permitted")
-            if not _saved_endpoint(self.base):
-                raise UnsavedLocalEndpoint("Local model endpoint has not been saved")
+            if not _saved_endpoint(self.base, require_private_opt_in=require_private_opt_in):
+                raise UnsavedLocalEndpoint("Local model endpoint has not been authorized")
         return list(dict.fromkeys(ips))[:8]
 
 

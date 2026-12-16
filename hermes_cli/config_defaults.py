@@ -986,6 +986,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # IPs / bounded CIDRs of reverse proxies trusted to supply X-Forwarded-Proto/-For. Loopback
         # always trusted; wildcards and /0 rejected (spoofing guard).
         "trusted_proxies": [],
+        # Exact saved base URLs whose hostnames may resolve privately during dashboard validation.
+        "private_model_endpoints": [],
         # WS keepalive (s), NON-loopback binds only (loopback never pings); fail after TWO missed pongs
         # under the ~100 s tunnel cap (web_server_keepalive). Remote: 60/40. null or 0 = pings off.
         "ws_ping_interval": 20.0,

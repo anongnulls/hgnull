@@ -65,6 +65,18 @@ Tavily search and page extraction require `TAVILY_API_KEY`. Anonymous vendor sea
 
 The managed web gateway is disabled. A saved `web.backend: nous` or `web.use_gateway: true` blocks direct requests even with saved keys. An explicit `web.search_backend` or `web.extract_backend` overrides that choice only for its own capability. A lone `nous` capability pin also prevents paid autodetection for an unconfigured sibling.
 
+### Testing a private model server in the dashboard
+
+Save the model name and base URL in the selected profile before testing a local server. A private IP address or `localhost` resolving to loopback needs only that save. For a hostname that resolves to a private address, also add the exact base URL to the `dashboard` section of the same profile's `config.yaml`. The list starts empty.
+
+```yaml
+dashboard:
+  private_model_endpoints:
+    - https://models.example.org:8443/v1
+```
+
+Only add names whose DNS and service you trust. Validation can send the API key you enter to the resolved address. The scheme, hostname, port and path must match the saved endpoint. The dashboard checks each connection during model discovery and the subsequent transport test. Remove the URL from the list to revoke private access. Link-local and metadata addresses remain blocked.
+
 ### Resuming work after a credential upgrade
 
 **Upgrade all processes sharing a profile together.** Stop the gateway, CLI sessions and background workers before upgrading. Keep an encrypted, consistent backup of the complete profile, including the session store and credential sidecars. Older versions cannot verify new launch-key receipts or reliably recognize spent refresh tokens. Never mix versions on a shared store or open an upgraded profile with an older build.

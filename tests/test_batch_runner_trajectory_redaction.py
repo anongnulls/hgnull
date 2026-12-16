@@ -645,3 +645,39 @@ def test_unverified_fallback_does_not_override_verified_discard(tmp_path):
     _resume_path(later).unlink()
     assert runner._apply_resume()
     assert runner._combine_batch_files() == (0, 2)
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_inferred_legacy_discard_resumes_but_never_hides_a_result(tmp_path, indexed):
+    prompt = "<tool_call>[1,2]</tool_call>"
+    shown = redact_trajectory_value(prompt)
+    assert shown != prompt
+    runner = _disk_runner(tmp_path, [prompt])
+    batch = tmp_path / "batch_0.jsonl"
+    discard = {"prompt": shown, "discarded": "no_reasoning"}
+    if indexed:
+        discard["prompt_index"] = 0
+    batch.write_text(json.dumps(discard) + "\n")
+    assert runner._scan_completed_prompts_by_content() == {prompt}
+    visible = _row(shown)
+    batch.write_text(json.dumps(visible) + "\n" + json.dumps(discard) + "\n")
+    runner.run(resume=True)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text()) == visible
+    assert runner._combine_batch_files() == (1, 1)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("matching", [False, True])
+def test_transitional_discard_must_match_the_visible_input_index(tmp_path, monkeypatch, deferred, matching):
+    first = f"use api_key={SECRET}"
+    second = first + "other"
+    shown = redact_trajectory_value(first)
+    assert redact_trajectory_value(second) == shown
+    runner = _disk_runner(tmp_path, [first, second])
+    monkeypatch.setattr("agent.fingerprints.persistent_digest", lambda text, *, purpose: str([first, second].index(text)))
+    discard = dict(prompt=shown, prompt_index=0, discarded="no_reasoning",
+                   prompt_fingerprint="0" if matching else "1")
+    rows = [discard, _row(shown)] if deferred else [_row(shown), discard]
+    for number, row in enumerate(rows):
+        (tmp_path / f"batch_{number}.jsonl").write_text(json.dumps(row) + "\n")
+    assert runner._combine_batch_files() == (0 if matching else 1, 2)

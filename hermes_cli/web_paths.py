@@ -139,9 +139,8 @@ def _parent_fd(path: Path):
         os.close(fd)
 
 
-@contextlib.contextmanager
-def read_regular(path: Path):
-    """Open the already authorized canonical file and verify its type on the handle."""
+def open_regular(path: Path):
+    """Open an authorized canonical file without following new links. The caller closes it."""
     if os.name == "nt":
         if path.resolve(strict=True) != path:
             raise HTTPException(403, "File changed")
@@ -150,9 +149,19 @@ def read_regular(path: Path):
         with _parent_fd(path) as parent:
             fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
             stream = os.fdopen(fd, "rb")
-    with stream:
+    try:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise HTTPException(400, "Expected a regular file")
+        return stream
+    except BaseException:
+        stream.close()
+        raise
+
+
+@contextlib.contextmanager
+def read_regular(path: Path):
+    """Read an authorized file and release its descriptor on every exit."""
+    with open_regular(path) as stream:
         yield stream
 
 

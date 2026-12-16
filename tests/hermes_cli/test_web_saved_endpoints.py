@@ -35,6 +35,9 @@ def test_saved_dns_probe_requires_full_match_and_checks_all_answers(monkeypatch)
     saved = {"custom_providers": [{"base_url": base}]}
     monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: saved)
     backend = outbound._DashboardBackend(base)
+    with pytest.raises(outbound.UnsavedLocalEndpoint):
+        backend._connect_ips("nas.invalid", 8000)
+    saved["dashboard"] = {"private_model_endpoints": ["http://NAS.INVALID:8000/v1/"]}
     assert backend._connect_ips("nas.invalid", 8000) == answers
     for other in (base + "/extra", base.replace("http:", "https:")):
         with pytest.raises(outbound.UnsavedLocalEndpoint):
@@ -56,8 +59,10 @@ async def test_validation_scopes_discovery_and_transport_to_selected_profile(tmp
     home, work = tmp_path / "home", tmp_path / "home/profiles/work"
     work.mkdir(parents=True)
     base = "http://nas.invalid:8000/v1"
-    (home / "config.yaml").write_text("{}", encoding="utf-8")
-    (work / "config.yaml").write_text(json.dumps({"providers": {"fixture": {"base_url": base}}}), encoding="utf-8")
+    cfg = {"providers": {"fixture": {"base_url": base}}}
+    (home / "config.yaml").write_text(json.dumps(cfg), encoding="utf-8")
+    cfg["dashboard"] = {"private_model_endpoints": [base]}
+    (work / "config.yaml").write_text(json.dumps(cfg), encoding="utf-8")
     monkeypatch.setenv("HGNULL_HOME", str(home))
     monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "nas.invalid")
     monkeypatch.setattr("hermes_cli.profiles._get_profiles_root", lambda: work.parent)
@@ -104,7 +109,8 @@ async def test_transport_rechecks_private_permission_when_dns_changes(monkeypatc
     from hermes_cli.web_models import CustomEndpointUpdate
 
     monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "nas.invalid")
-    monkeypatch.setattr("hermes_cli.config.read_raw_config", dict)
+    base = "https://nas.invalid:8000/v1"
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: {"model": {"base_url": base}})
     addresses = iter(("8.8.8.8", address))
     monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda *a, **k: [(None, (next(addresses), 8000))])
     dispatched = []
@@ -114,13 +120,72 @@ async def test_transport_rechecks_private_permission_when_dns_changes(monkeypatc
 
         def answer(request):
             backend._connect_ips(request.url.host, request.url.port)
-            dispatched.append(request.method)
+            dispatched.append((request.method, "authorization" in request.headers))
             return httpx.Response(200, json={"data": [{"id": "test-model"}]})
 
         return httpx.MockTransport(answer)
 
     monkeypatch.setattr(config_env, "dashboard_transport", transport)
-    body = CustomEndpointUpdate(name="fixture", model="test-model", base_url="http://nas.invalid:8000/v1")
+    body = CustomEndpointUpdate(name="fixture", model="test-model", base_url=base, api_key="fixture")
     result = await config_env.validate_custom_endpoint(body)
-    assert dispatched == ["GET"]
+    assert dispatched == [("GET", True)]
     assert not result["ok"] and message in result["message"]
+
+
+@pytest.mark.parametrize("host", ["models.invalid", "nas.local", "internal", "10.1.test.invalid"])
+def test_name_requires_exact_private_opt_in_and_save_even_for_one_private_answer(monkeypatch, host):
+    base = f"https://{host}/models/v1"
+    cfg = {"providers": {"fixture": {"base_url": base}}}
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: cfg)
+    answers = ["8.8.8.8"]
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda *a, **k: [(None, (ip, 443)) for ip in answers])
+    backend = outbound._DashboardBackend(base)
+    assert backend._connect_ips(host, 443) == answers
+    answers.append("127.0.0.1")
+    for invalid in (None, True, base, ["*"], [base.upper()], [base + "/extra"], [base + "?extra"],
+                    [base.replace("https:", "http:")], [base.replace(host, host + ":8080")]):
+        cfg["dashboard"] = {"private_model_endpoints": invalid}
+        with pytest.raises(outbound.UnsavedLocalEndpoint):
+            backend._connect_ips(host, 443)
+    cfg["dashboard"]["private_model_endpoints"] = [base]
+    assert backend._connect_ips(host, 443) == answers
+    cfg.pop("providers")
+    with pytest.raises(outbound.UnsavedLocalEndpoint):
+        backend._connect_ips(host, 443)
+
+
+@pytest.mark.asyncio
+async def test_saved_public_name_cannot_send_discovery_to_private_address(monkeypatch):
+    from hermes_cli.web_models import CustomEndpointUpdate
+
+    base = "https://models.invalid:8000/v1"
+    monkeypatch.setenv("HGNULL_ALLOWED_EGRESS_HOSTS", "models.invalid")
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: {"model": {"base_url": base}})
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda *a, **k: [(None, ("fd00::1", 8000))])
+
+    def transport(saved):
+        backend = outbound._DashboardBackend(saved)
+
+        def answer(request):
+            backend._connect_ips(request.url.host, request.url.port)
+            pytest.fail("private destination reached")
+
+        return httpx.MockTransport(answer)
+
+    monkeypatch.setattr(config_env, "dashboard_transport", transport)
+    body = CustomEndpointUpdate(name="fixture", model="test-model", base_url=base, api_key="fixture")
+    result = await config_env.validate_custom_endpoint(body)
+    assert not result["ok"] and not result["reachable"]
+    assert "dashboard.private_model_endpoints" in result["message"]
+
+
+def test_saved_localhost_only_implies_loopback(monkeypatch):
+    base = "http://localhost:8000/v1"
+    monkeypatch.setattr("hermes_cli.config.read_raw_config", lambda: {"model": {"base_url": base}})
+    answers = ["127.0.0.1", "::1"]
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda *a, **k: [(None, (ip, 8000)) for ip in answers])
+    backend = outbound._DashboardBackend(base)
+    assert backend._connect_ips("localhost", 8000) == answers
+    answers.append("192.168.1.5")
+    with pytest.raises(outbound.UnsavedLocalEndpoint):
+        backend._connect_ips("localhost", 8000)

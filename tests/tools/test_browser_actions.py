@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from textwrap import dedent
@@ -107,6 +108,44 @@ def test_selector_click_requires_a_match(matched, capsys):
         harness.wait_for_load.assert_not_called()
     harness.js.assert_called_once()
     assert f"document.querySelector({json.dumps(selector)})" in harness.js.call_args.args[0]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_selector_click_script_clicks_only_the_matched_element():
+    from unittest.mock import Mock
+    from tools.browser_use_shot import run_actions
+
+    harness = Mock()
+    harness.current_tab.return_value = {"url": "about:blank"}
+    harness.recorder.ACTIONS = set()
+    harness.js.return_value = True
+    run_actions(harness, {
+        "actions": [["click", ['button[data-label="save"]'], None]],
+        "own_tab": False,
+        "guard_private": True,
+    })
+    harness.js.assert_called_once()
+    expression = harness.js.call_args.args[0]
+    script = """
+        const results = [true, false].map(present => {
+            let clicks = 0;
+            const document = {
+                querySelector(selector) {
+                    if (selector !== 'button[data-label="save"]') throw Error("wrong selector");
+                    return present ? {click() { clicks++; }} : null;
+                }
+            };
+            const matched = """ + expression + """;
+            return {matched, clicks};
+        });
+        console.log(JSON.stringify(results));
+    """
+    result = subprocess.run(
+        [shutil.which("node"), "-"], input=script, text=True, capture_output=True, check=True, timeout=10,
+    )
+    present, missing = json.loads(result.stdout)
+    assert present["matched"] is True and present["clicks"] == 1
+    assert missing["matched"] is False and missing["clicks"] == 0
 
 
 @pytest.mark.parametrize("operation", ["page_info", "ensure_real_tab", "click_at_xy", "click"])

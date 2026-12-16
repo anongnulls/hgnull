@@ -2221,6 +2221,39 @@ def claim_review_task(
         return get_task(conn, task_id)
 
 
+def _owns_open_claim(conn: sqlite3.Connection, task: Task) -> bool:
+    """Check both ownership fields under the caller's write transaction.
+
+    A new run can reuse the same host and PID. A reassignment can change
+    the lock on the same run. Neither belongs to the original claimant.
+    """
+    return conn.execute(
+        "SELECT 1 FROM tasks t JOIN task_runs r ON r.id = t.current_run_id AND r.task_id = t.id "
+        "WHERE t.id = ? AND t.status = 'running' AND t.current_run_id = ? AND t.claim_lock = ? "
+        "AND r.claim_lock = t.claim_lock AND r.ended_at IS NULL",
+        (task.id, task.current_run_id, task.claim_lock),
+    ).fetchone() is not None
+
+
+def release_workspace_claim(conn: sqlite3.Connection, task: Task) -> bool:
+    """Undo an unstarted manual claim without changing the retry budget."""
+    with write_txn(conn):
+        if not _owns_open_claim(conn, task):
+            return False
+        retry = _retry_status_for_run(conn, task.id, task.current_run_id)
+        released = conn.execute(
+            "UPDATE tasks SET status = ?, claim_lock = NULL, claim_expires = NULL, worker_started_at = NULL "
+            "WHERE id = ? AND worker_pid IS NULL", (retry, task.id),
+        )
+        if released.rowcount != 1:
+            return False
+        _record_reclaim(
+            conn, task.id, {}, error="Manual claim could not prepare the workspace",
+            payload={"manual": True, "reason": "workspace_failed", "retry_status": retry},
+        )
+        return True
+
+
 def _retry_status_for_run(
     conn: sqlite3.Connection, task_id: str, run_id: Optional[int] = None,
 ) -> str:

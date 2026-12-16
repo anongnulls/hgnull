@@ -569,7 +569,8 @@ def test_unlocked_workdir_accepts_cross_drive_junction(client, tmp_path, monkeyp
     assert kb.read_board_metadata("one")["default_workdir"] == str(resolved)
 
 
-def test_locked_workdir_checks_identity_before_resolver(client, tmp_path, monkeypatch):
+@pytest.mark.parametrize("real_identity", [False, True])
+def test_locked_workdir_checks_identity_before_resolver(real_identity, client, tmp_path, monkeypatch):
     import os
     from unittest.mock import Mock
     from hermes_cli import web_server_files
@@ -578,10 +579,13 @@ def test_locked_workdir_checks_identity_before_resolver(client, tmp_path, monkey
     root.mkdir()
     sibling = tmp_path / "workspace"
     sibling.mkdir(exist_ok=True)
+    if real_identity and root.samefile(sibling):
+        pytest.skip("This filesystem aliases case variants")
     monkeypatch.setenv("HGNULL_DASHBOARD_FILES_ROOT", str(root))
     # Simulate Windows spelling rules with two distinct directory identities.
     monkeypatch.setattr(os.path, "normcase", lambda p: os.fspath(p).lower())
-    monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
+    if not real_identity:
+        monkeypatch.setattr(os.path, "samefile", lambda a, b: str(a) == str(b))
     resolver = Mock(wraps=web_server_files._resolve_managed_path)
     monkeypatch.setattr(web_server_files, "_resolve_managed_path", resolver)
     endpoint = "/api/plugins/kanban/boards"

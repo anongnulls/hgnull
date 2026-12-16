@@ -1233,7 +1233,9 @@ async def _probe_transport_route(client, base_url: str, mode: str, model: str, h
 
 def _local_probe_warning() -> dict:
     return {"ok": False, "reachable": False, "models": [],
-            "message": "Enter a model name and save this local endpoint in the current profile before testing it."}
+            "message": "Enter a model name and save this local endpoint in the current profile. "
+                       "For a trusted private hostname, also add the exact base URL to "
+                       "dashboard.private_model_endpoints in that profile's config.yaml."}
 
 
 def _endpoint_probe_client(url: str, timeout: float):

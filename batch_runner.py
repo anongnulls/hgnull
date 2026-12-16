@@ -559,6 +559,11 @@ class _PromptIndex:
             return index, text
         return None
 
+    def matches_index(self, key, original):
+        """A fingerprint can resolve a different member of the same display bucket."""
+        index, _ = key
+        return 0 <= index < len(self.prompts) and self.prompts[index] == original
+
     def resolve(self, row, path, generation, modified, record, offset):
         text = _entry_prompt_text(row)
         if not text:
@@ -629,8 +634,13 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False
                 key = inputs.key(row)
                 visible = not row.get("discarded")
                 position = (generation, path, number)
+                evidence = bool(row.get("prompt_fingerprint") or row.get("prompt_redacted"))
                 if exporting:
                     if key is None:
+                        continue
+                    # Legacy inference can avoid repeat calls but cannot erase
+                    # a result. Only generation writers mark all transformations.
+                    if not visible and not evidence and not (generation and "prompt_index" in row):
                         continue
                     if visible:
                         fallback[key] = max(fallback.get(key, ()), position)
@@ -644,7 +654,7 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False
                     elif key in deferred:
                         (gen, file, line), shown, fingerprint = deferred.pop(key)
                         previous = inputs.transitional(key[1], fingerprint)
-                        if previous:
+                        if previous and (shown or inputs.matches_index(key, previous)):
                             target = per_file if file == path else published
                             target[key] = (gen, True, shown, file, line, previous)
 
@@ -657,9 +667,10 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False
                     if generation and not exporting:
                         pending[key] = max(pending.get(key, ()), position)
                     continue
+                if exporting and not visible and not inputs.matches_index(key, original):
+                    continue
                 # File order is stable, but unversioned files have no reliable
                 # cross-file chronology. Favor recorded proof, then visible output.
-                evidence = bool(row.get("prompt_fingerprint") or row.get("prompt_redacted"))
                 per_file[key] = (generation, evidence, visible, path, number, original)
         for key, rank in per_file.items():
             published[key] = max(rank, published.get(key, rank))
@@ -1182,12 +1193,14 @@ def main(
             A legacy masked row has no exact identity. Resume assumes unchanged
             input and skips it only for one matching prompt on an older input
             with no conflicting index. Missing proof or collisions can repeat
-            provider calls. A newer verified result or discard replaces an
-            earlier match. A failed retry keeps the last verified export. If
-            none is verified, the latest visible match remains in the export
-            and the prompt stays pending. Restore access to unreadable batch
-            files before resuming. Old files have no reliable cross-file order. The runner favors recorded
-            completions, then visible results. Unindexed legacy rows with
+            provider calls. A legacy discard inferred from text can skip a
+            repeat call but cannot remove a visible result. A newer verified
+            result or discard can replace it. A failed retry keeps the last
+            verified export. If none is verified, the latest visible match
+            remains in the export and the prompt stays pending. Restore access
+            to unreadable batch files before resuming. Old files have no reliable
+            cross-file order. The runner favors recorded completions, then
+            visible results. Unindexed legacy rows with
             multiple possible matches may remain as duplicates.
         verbose (bool): Enable verbose logging (default: False)
         list_distributions (bool): List available toolset distributions and exit

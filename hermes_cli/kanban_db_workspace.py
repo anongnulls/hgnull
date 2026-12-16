@@ -824,6 +824,20 @@ def resolve_workspace(task: Task, *, board: Optional[str] = None) -> Path:
     return p
 
 
+def set_claim_workspace(
+    conn: sqlite3.Connection, task: Task, workspace: Path, branch_name: Optional[str] = None,
+) -> bool:
+    """Publish a resolved workspace only if the original claim is still active."""
+    with _kb.write_txn(conn):
+        if not _kb._owns_open_claim(conn, task):
+            return False
+        conn.execute(
+            "UPDATE tasks SET workspace_path = ?, branch_name = COALESCE(?, branch_name) WHERE id = ?",
+            (str(workspace), branch_name, task.id),
+        )
+        return True
+
+
 def _set_task_column(conn: sqlite3.Connection, task_id: str, column: str, value: str) -> None:
     with _kb.write_txn(conn):
         conn.execute(f"UPDATE tasks SET {column} = ? WHERE id = ?", (value, task_id))

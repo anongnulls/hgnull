@@ -741,8 +741,16 @@ def _cmd_claim(args: argparse.Namespace) -> int:
                 return _err(f"no such task: {args.task_id}")
             return _err(f"cannot claim {args.task_id}: status={existing.status} "
                         f"lock={existing.claim_lock or '(none)'}")
-        workspace = kbw.resolve_workspace(task)
-        kbw.set_workspace_path(conn, task.id, str(workspace))
+        try:
+            workspace = kbw.resolve_workspace(task)
+            if not kbw.set_claim_workspace(conn, task, workspace):
+                return _err(f"Cannot claim {task.id}: workspace ownership changed.")
+        except Exception as exc:
+            from utils.safe_diagnostics import safe_detail
+
+            kb.release_workspace_claim(conn, task)
+            detail = safe_detail(str(exc)) if isinstance(exc, ValueError) else safe_detail(exc)
+            return _err(f"Cannot claim {task.id}: workspace preparation failed. {detail}")
     print(f"Claimed {task.id}\nWorkspace: {workspace}")
     return 0
 
