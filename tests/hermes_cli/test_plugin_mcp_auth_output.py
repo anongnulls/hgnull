@@ -67,6 +67,8 @@ def test_mcp_reauth_keeps_private_config_and_errors_off_console(monkeypatch, cap
     monkeypatch.setattr(auth.HermesTokenStorage, "remove", Mock())
     monkeypatch.setattr(mcp_config, "_oauth_tokens_present", lambda name: failure != "missing")
     monkeypatch.setattr(flows, "login_device", Mock(side_effect=AssertionError))
+    formatter = Mock(wraps=auth.humanize_oauth_registration_error)
+    monkeypatch.setattr(auth, "humanize_oauth_registration_error", formatter)
     probe = Mock(return_value=[("test", "description")])
     if failure in ("transport", "registration"):
         probe.side_effect = RuntimeError(f"{failure} 403 {marker}" if failure == "registration" else marker)
@@ -83,6 +85,9 @@ def test_mcp_reauth_keeps_private_config_and_errors_off_console(monkeypatch, cap
         assert "client_id" in output.out
     elif failure == "registration":
         assert "registration" in output.out
+        formatter.assert_called_once()
+        assert marker not in formatter.call_args.args[0]
+        assert "server_url" not in formatter.call_args.kwargs
     elif failure == "transport":
         assert "Authentication failed" in output.out
 

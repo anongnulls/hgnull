@@ -81,6 +81,24 @@ _CLI_CHOICE_I18N = {
 }
 
 
+def _open_approval_terminal():
+    """Pin the operator's stdout terminal, never a redirected log or pipe.
+
+    Check the duplicate itself before writing, so even a concurrent stdout
+    redirection cannot move the panel to another destination.
+    """
+    if (not sys.stdin or not sys.stdout or not sys.stdin.isatty()
+            or not sys.stdout.isatty() or not os.isatty(sys.stdin.fileno())):
+        raise OSError("Interactive input and output are required")
+    sys.stdout.flush()
+    encoding = sys.stdout.encoding or "utf-8"
+    terminal = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding=encoding, errors="backslashreplace")
+    if not terminal.isatty():
+        terminal.close()
+        raise OSError("Output is no longer a terminal")
+    return terminal
+
+
 def _read_choice(timeout_seconds: int) -> str | None:
     """Read only the answer. An expired reader must never display a question."""
     deadline = time.monotonic() + timeout_seconds
@@ -172,6 +190,7 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
     except Exception:
         pass  # prompt_toolkit absent or detection failed: legacy input() path is safe
 
+    panel_shown = False
     os.environ["HGNULL_SPINNER_PAUSE"] = "1"
     try:
         from agent.i18n import t
@@ -184,10 +203,18 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         question = f"\n  {header}\n      {display_command}\n\n{t(menu_key)}\n\n{t(prompt_key)}"
         panel = "".join(c if c.isprintable() or c in "\n\t" else ascii(c)[1:-1] for c in question)
         if timeout_seconds > 0:
-            print(panel, end="", flush=True)
+            try:
+                with _open_approval_terminal() as terminal:
+                    terminal.write(panel)
+                    terminal.flush()
+                    panel_shown = True
+            except (OSError, ValueError, AttributeError):
+                return Unanswered("the approval requires an interactive input and output terminal")
         choice = _read_choice(timeout_seconds)
         if choice is None:
-            print("\n" + t("approval.timeout", **_ctx.approval_timeout_notice_kwargs()))
+            notice = _ctx.approval_timeout_notice_kwargs()
+            notice["waited"] = _ctx.format_approval_window(timeout_seconds)
+            print("\n" + t("approval.timeout", **notice))
             return "timeout"  # distinct from deny: the user never answered
         if once_only:
             decision = {**dict.fromkeys(t("approval.smart_deny_once_inputs").split(","), "once"),
@@ -204,8 +231,8 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         return Unanswered("the prompt was interrupted before an answer was given")
     finally:
         os.environ.pop("HGNULL_SPINNER_PAUSE", None)
-        print()
-        sys.stdout.flush()
+        if panel_shown:
+            print(flush=True)
 
 
 def get_plugin_manager():

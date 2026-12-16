@@ -67,11 +67,12 @@ def line_input(prompt_text: str) -> str:
 
 def prompt(question: str, default: str | None = None, password: bool = False) -> str:
     """Prompt for input (stripped), or ``default`` on plain Enter; "" on Ctrl-C/EOF."""
-    suffix = f" [{default}]" if default else ""
-    display = color(f"  {question}{suffix}: ", Colors.YELLOW)
     try:
-        value = (masked_secret_prompt(display) if password else line_input(display)).strip()
-        return value if value else (default or "")
+        if password:
+            hint = " [Enter to keep current value]" if default else ""
+            return masked_secret_prompt(color(f"  {question}{hint}: ", Colors.YELLOW)).strip() or default or ""
+        suffix = f" [{default}]" if default else ""
+        return line_input(color(f"  {question}{suffix}: ", Colors.YELLOW)).strip() or default or ""
     except (KeyboardInterrupt, EOFError):
         print()
         return ""

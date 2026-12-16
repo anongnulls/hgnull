@@ -21,6 +21,10 @@ def test_unusable_mailbox_omits_profile_path(tmp_path, caplog):
 def test_prompt_redacts_before_reading_without_logging_command(monkeypatch, capsys, caplog):
     from approval import prompt
 
+    import sys
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(prompt, "_open_approval_terminal", lambda: nullcontext(sys.stdout))
     monkeypatch.setattr(prompt, "_read_choice", lambda timeout: "deny")
     monkeypatch.setattr("prompt_toolkit.application.current.get_app_or_none", lambda: None)
     marker = "fixture-" + "private-value"

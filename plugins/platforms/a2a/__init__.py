@@ -75,8 +75,8 @@ def interactive_setup() -> None:
                  "remote agent has its own authenticated identity."):
         print_info(line)
     if prompt_yes_no("Configure tokens to allow REMOTE A2A peers?", False):
-        peer_tokens = prompt("Per-peer tokens (name:token, comma-separated; blank to skip)",
-                             default=get_env_value("A2A_PEER_TOKENS") or "").strip()
+        peer_tokens = prompt("Per-peer tokens (name:token, comma-separated)",
+                             default=get_env_value("A2A_PEER_TOKENS") or "", password=True).strip()
         if peer_tokens and not _parse_peer_tokens(peer_tokens):
             # The runtime refuses every caller for this value; catch it here instead of at 401.
             print_warning("A2A_PEER_TOKENS needs name:token pairs (e.g. alice:tok1) — not saved.")

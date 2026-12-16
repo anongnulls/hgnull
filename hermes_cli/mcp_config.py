@@ -1246,9 +1246,11 @@ def _app_published_token(name: str) -> bool:
     return liveness_for(name).kind == "server_json"
 
 
-def _oauth_login_failure(name: str, url: str, exc: Exception) -> str:
-    """Keep actionable typed failures across SDK wrappers without echoing provider text."""
-    code = ""
+def _report_mcp_failure(exc: Exception) -> None:
+    """Select public guidance without passing the server name, URL or provider text to the console."""
+    status = None
+    registration_failed = False
+    recovery = None
     try:
         from tools.mcp.auth import humanize_oauth_registration_error
         from tools.mcp.auth.flows import CIMDCallbackTimeout, OAuthHTTPError
@@ -1256,18 +1258,26 @@ def _oauth_login_failure(name: str, url: str, exc: Exception) -> str:
 
         nodes = _iter_exception_nodes(exc)
         if any(isinstance(node, CIMDCallbackTimeout) for node in nodes):
-            return f"Authentication failed. {CIMDCallbackTimeout.recovery}"
-        status = next((node.status_code for node in nodes if isinstance(node, OAuthHTTPError)), None)
-        if type(status) is int and 100 <= status <= 599:
-            if status == 429:
-                return "Authentication failed (HTTP 429). The server is rate limiting requests. Wait before retrying."
-            code = f" (HTTP {status})"
-        if humanize_oauth_registration_error(name, exc, server_url=url) is not None:
-            return (f"Authentication failed during client registration{code}. Configure an approved OAuth "
-                    "client under oauth.client_id and oauth.client_secret in config.yaml.")
+            recovery = CIMDCallbackTimeout.recovery
+        candidate = next((node.status_code for node in nodes if isinstance(node, OAuthHTTPError)), None)
+        if type(candidate) is int and 100 <= candidate <= 599:
+            status = candidate
+        # The formatter normally interpolates a private server name. Only its
+        # classification is needed here, so give it a fixed display label.
+        registration_failed = humanize_oauth_registration_error("server", exc) is not None
     except Exception:
         pass
-    return f"Authentication failed{code}. Check the server URL, OAuth settings and network connection."
+
+    code = f" (HTTP {status})" if status is not None else ""
+    if recovery:
+        _error(f"Authentication failed. {recovery}")
+    elif status == 429:
+        _error("Authentication failed (HTTP 429). The server is rate limiting requests. Wait before retrying.")
+    elif registration_failed:
+        _error(f"Authentication failed during client registration{code}. Configure an approved OAuth "
+               "client under oauth.client_id and oauth.client_secret in config.yaml.")
+    else:
+        _error(f"Authentication failed{code}. Check the server URL, OAuth settings and network connection.")
 
 
 def _reauth_oauth_server(
@@ -1363,7 +1373,7 @@ def _reauth_oauth_server(
             _success("Saved OAuth settings in the current profile's config.yaml.")
         return True
     except Exception as exc:
-        _error(_oauth_login_failure(name, url, exc))
+        _report_mcp_failure(exc)
         return False
 
 

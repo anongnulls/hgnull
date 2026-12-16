@@ -1,6 +1,7 @@
 """Approval panel timing and destination, with simulated local readers only."""
 
 import io
+from contextlib import nullcontext
 import os
 import select
 import sys
@@ -16,7 +17,12 @@ def plain_prompt(monkeypatch):
     monkeypatch.setattr("prompt_toolkit.application.current.get_app_or_none", lambda: None)
 
 
-def test_panel_is_visible_on_stdout_before_read(monkeypatch, capsys):
+@pytest.fixture
+def terminal(monkeypatch):
+    monkeypatch.setattr(prompt, "_open_approval_terminal", lambda: nullcontext(sys.stdout))
+
+
+def test_panel_is_visible_on_stdout_before_read(monkeypatch, capsys, terminal):
     seen = []
 
     def read(*args):
@@ -32,7 +38,7 @@ def test_panel_is_visible_on_stdout_before_read(monkeypatch, capsys):
     assert "echo example" not in capsys.readouterr().out
 
 
-def test_blocked_reader_cannot_display_panel_after_timeout(monkeypatch, capsys):
+def test_blocked_reader_cannot_display_panel_after_timeout(monkeypatch, capsys, terminal):
     unblock = threading.Event()
     finished = threading.Event()
 
@@ -57,7 +63,7 @@ def test_blocked_reader_cannot_display_panel_after_timeout(monkeypatch, capsys):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX terminal readiness")
-def test_terminal_timeout_does_not_leave_reader_for_next_choice(monkeypatch, capsys):
+def test_terminal_timeout_does_not_leave_reader_for_next_choice(monkeypatch, capsys, terminal):
     stream = io.StringIO("o\n")
     monkeypatch.setattr(stream, "isatty", lambda: True)
     monkeypatch.setattr(sys, "stdin", stream)
@@ -68,3 +74,48 @@ def test_terminal_timeout_does_not_leave_reader_for_next_choice(monkeypatch, cap
     assert prompt.prompt_dangerous_approval("echo next", "test", timeout_seconds=1) == "once"
     output = capsys.readouterr().out
     assert output.count("echo first") == output.count("echo next") == 1
+
+
+def test_redirected_streams_never_receive_an_approval(monkeypatch, capsys, caplog):
+    answers = []
+    monkeypatch.setattr("builtins.input", lambda: answers.append("o") or "o")
+    result = prompt.prompt_dangerous_approval("echo private-action", "private-reason")
+    captured = capsys.readouterr()
+    assert result == "cancelled"
+    assert not answers
+    assert captured.out == ""
+    for private in ("private-action", "private-reason"):
+        assert private not in captured.out + captured.err + caplog.text
+
+
+def test_timeout_notice_uses_the_actual_deadline(monkeypatch, capsys, terminal):
+    monkeypatch.setattr(prompt._ctx, "_get_approval_timeout", lambda: 300)
+    monkeypatch.setattr(prompt, "_read_choice", lambda timeout: None)
+    assert prompt.prompt_dangerous_approval("echo sample", "test", timeout_seconds=90) == "timeout"
+    output = capsys.readouterr().out
+    assert prompt._ctx.format_approval_window(90) in output
+    assert prompt._ctx.format_approval_window(300) not in output
+
+
+def test_output_redirected_during_open_is_closed_without_writing(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    source = Mock()
+    source.isatty.return_value = True
+    source.fileno.return_value = 40
+    destination = Mock(encoding="utf-8")
+    destination.isatty.return_value = True
+    destination.fileno.return_value = 41
+    redirected = Mock()
+    redirected.isatty.return_value = False
+    duplicate = Mock(return_value=42)
+    monkeypatch.setattr(prompt, "sys", SimpleNamespace(stdin=source, stdout=destination))
+    monkeypatch.setattr(prompt, "os", SimpleNamespace(
+        isatty=lambda fd: fd == 40, dup=duplicate, fdopen=lambda *a, **kw: redirected,
+    ))
+    with pytest.raises(OSError):
+        prompt._open_approval_terminal()
+    duplicate.assert_called_once_with(41)
+    redirected.close.assert_called_once_with()
+    redirected.write.assert_not_called()

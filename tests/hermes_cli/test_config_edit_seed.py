@@ -22,7 +22,7 @@ def _setup_agent_enter(tmp_path, monkeypatch, cfg):
     """`hermes setup agent` on a fresh home, pressing Enter (the offered default) on every prompt."""
     from hermes_cli import setup
 
-    monkeypatch.setattr(setup, "prompt", lambda question, default=None, *a, **k: default or "")
+    monkeypatch.setattr(setup, "prompt_text", lambda question, default=None, *a, **k: default or "")
     monkeypatch.setattr(setup, "prompt_yes_no", lambda *a, **k: False)
     setup.setup_agent_settings(cfg.load_config())
 

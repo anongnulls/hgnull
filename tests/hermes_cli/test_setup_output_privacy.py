@@ -48,3 +48,59 @@ def test_trusted_inbound_guidance_omits_recorded_name(monkeypatch, core):
     detail = report.checks[0][2]
     assert "trusted_inbound" in detail
     assert ("core" if core else "allowlists and pairing") in detail
+
+
+@pytest.mark.parametrize("reply, expected", [("", "fixture-default"), ("\x1b[200~new\x1b[201~", "new")])
+def test_setup_never_displays_a_masked_default(monkeypatch, reply, expected):
+    from hermes_cli import cli_output, setup
+
+    private = Mock(return_value=reply)
+    public = Mock(side_effect=AssertionError("secret reached public input"))
+    monkeypatch.setattr(setup, "masked_secret_prompt", private)
+    monkeypatch.setattr(cli_output, "line_input", public)
+    assert setup.prompt("Private key", default="fixture-default", password=True) == expected
+    assert "fixture-default" not in private.call_args.args[0]
+    assert "Enter" in private.call_args.args[0]
+
+
+@pytest.mark.parametrize("auto", [True, False])
+def test_telegram_does_not_repeat_owner_or_allowlist(monkeypatch, capsys, auto):
+    from types import SimpleNamespace
+    from hermes_cli import cli_output, setup, setup_platforms
+
+    owner = "349889992"
+    saved, questions = {}, []
+    result = SimpleNamespace(owner_user_id=owner) if auto else None
+    monkeypatch.setattr(setup_platforms, "_obtain_telegram_token", lambda: ("fixture", result))
+    monkeypatch.setattr(setup, "get_env_value", lambda key: "")
+    monkeypatch.setattr(setup, "save_env_value", saved.__setitem__)
+    monkeypatch.setattr(setup, "prompt_yes_no", lambda question, default: questions.append(question) or True)
+    monkeypatch.setattr(cli_output, "line_input", lambda question: "extra-user" if auto else f"{owner},extra-user")
+    monkeypatch.setattr(setup, "masked_secret_prompt", Mock(side_effect=AssertionError("unexpected hidden input")))
+    setup_platforms._setup_telegram()
+    assert saved["TELEGRAM_ALLOWED_USERS"] == f"{owner},extra-user"
+    assert saved["TELEGRAM_HOME_CHANNEL"] == owner
+    out = capsys.readouterr()
+    assert "Telegram home channel" in out.out
+    output = out.out + out.err + " ".join(questions)
+    assert owner not in output and "extra-user" not in output
+
+
+def test_a2a_existing_peer_tokens_stay_hidden_on_enter(monkeypatch, capsys):
+    from hermes_cli import cli_output, setup
+    from plugins.platforms import a2a
+
+    public, private = Mock(return_value=""), Mock(return_value="")
+    saved = {}
+    peers = "demo:fixture-peer-value"
+    monkeypatch.setattr(cli_output, "line_input", public)
+    monkeypatch.setattr(setup, "masked_secret_prompt", private)
+    monkeypatch.setattr(setup, "get_env_value", {"A2A_PEER_TOKENS": peers}.get)
+    monkeypatch.setattr(setup, "save_env_value", saved.__setitem__)
+    monkeypatch.setattr(setup, "prompt_yes_no", lambda *args: True)
+    a2a.interactive_setup()
+    out = capsys.readouterr()
+    assert peers not in out.out + out.err
+    assert all(peers not in call.args[0] for reader in (public, private) for call in reader.call_args_list)
+    assert any("Per-peer tokens" in call.args[0] for call in private.call_args_list)
+    assert saved["A2A_PEER_TOKENS"] == peers

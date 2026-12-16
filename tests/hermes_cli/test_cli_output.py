@@ -78,7 +78,7 @@ def test_password_prompt_uses_masked_secret_prompt(monkeypatch):
     monkeypatch.setattr(cli_output, "masked_secret_prompt", fake_masked_secret_prompt)
 
     assert cli_output.prompt("API key", default="old", password=True) == "secret"
-    assert "API key [old]" in seen["display"]
+    assert "API key" in seen["display"] and "old" not in seen["display"]
 
 
 def test_empty_password_prompt_returns_default(monkeypatch):

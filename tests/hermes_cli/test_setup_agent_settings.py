@@ -27,7 +27,7 @@ def test_setup_agent_settings_prefers_config_over_stale_env(tmp_path, monkeypatc
         "hermes_cli.setup.get_env_value",
         lambda key: "60" if key == "HGNULL_MAX_ITERATIONS" else "",
     )
-    monkeypatch.setattr("hermes_cli.setup.prompt", lambda *args, **kwargs: next(prompt_answers))
+    monkeypatch.setattr("hermes_cli.setup.prompt_text", lambda *args, **kwargs: next(prompt_answers))
     monkeypatch.setattr("hermes_cli.setup.prompt_choice", lambda *args, **kwargs: 4)
     monkeypatch.setattr("hermes_cli.setup.save_env_value", lambda *args, **kwargs: None)
 

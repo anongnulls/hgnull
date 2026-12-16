@@ -50,6 +50,10 @@ def test_prompt_title_reaches_the_plain_prompt_and_only_title_aware_callbacks(mo
     assert ap.prompt_dangerous_approval("x", "d", approval_callback=aware_cb, title="Save to memory?") == "once"
     assert seen["title"] == "Save to memory?"
 
+    import sys
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(ap, "_open_approval_terminal", lambda: nullcontext(sys.stdout))
     monkeypatch.setattr(ap, "_read_choice", lambda _: "d")
     monkeypatch.setattr("prompt_toolkit.application.current.get_app_or_none", lambda: None)
     ap.prompt_dangerous_approval("x", "d", title="MCP server 'gh' is asking")

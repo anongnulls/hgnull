@@ -747,6 +747,14 @@ class TestPermanentAllowlistReload:
             assert is_approved("reload", "stale-pattern") is False
 
 
+@pytest.fixture
+def plain_terminal(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+
+    monkeypatch.setattr("approval.prompt._open_approval_terminal", lambda: nullcontext(sys.stdout))
+
+
 class TestFullCommandAlwaysShown:
     """The full command is always shown in the approval prompt (no truncation).
 
@@ -756,7 +764,7 @@ class TestFullCommandAlwaysShown:
     to deny. (#1553)
     """
 
-    def test_choice_with_long_command(self):
+    def test_choice_with_long_command(self, plain_terminal):
         long_cmd = "rm -rf " + "a" * 200
         for keystroke, expected in (
             ("o", "once"), ("s", "session"), ("a", "always"), ("d", "deny"), ("v", "deny"),
@@ -785,7 +793,7 @@ class TestSmartDeniedPrompt:
         assert result == "deny"
         assert captured == {"allow_permanent": False, "smart_denied": True}
 
-    def test_short_prompt_smart_deny_rejects_session_input(self):
+    def test_short_prompt_smart_deny_rejects_session_input(self, plain_terminal):
         with mock_patch("builtins.input", return_value="session"):
             result = prompt_dangerous_approval(
                 "rm -rf /tmp/example",
@@ -796,7 +804,7 @@ class TestSmartDeniedPrompt:
 
         assert result == "deny"
 
-    def test_smart_deny_offers_only_once_and_deny(self, capsys):
+    def test_smart_deny_offers_only_once_and_deny(self, capsys, plain_terminal):
         with mock_patch("builtins.input", return_value="deny") as reader:
             prompt_dangerous_approval(
                 "rm -rf /tmp/example",
@@ -2025,7 +2033,7 @@ class TestCliApprovalTimeoutClassifiedSeparately:
             clear=False,
         )
 
-    def test_prompt_returns_timeout_when_input_never_arrives(self):
+    def test_prompt_returns_timeout_when_input_never_arrives(self, plain_terminal):
         """The raw input() path returns 'timeout', not 'deny', on expiry."""
         import builtins
         from unittest.mock import patch as _patch
