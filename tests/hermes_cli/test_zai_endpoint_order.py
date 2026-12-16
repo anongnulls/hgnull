@@ -318,3 +318,19 @@ def test_explicit_zai_options_take_priority_over_profile_then_shell(zai_home, mo
     runtime = resolve_runtime_provider(requested="zai", explicit_api_key="synthetic-explicit")
     assert runtime["base_url"] == region and runtime["api_key"] == "synthetic-explicit"
     assert not probed and path.read_bytes() == before
+
+
+def test_endpoint_logs_exclude_private_route_details(zai_home, monkeypatch, caplog):
+    import logging
+
+    from hermes_cli import auth, auth_zai_kimi as zai
+
+    route = "https://example.invalid/private-route-marker"
+    cached = {"base_url": route, "key_hash": "sample", "probe_order": "operator-confirmed"}
+    monkeypatch.setattr(zai, "_saved_zai_endpoint", lambda: cached)
+    monkeypatch.setattr(zai, "_zai_probe_outcomes", {})
+    monkeypatch.setattr(auth, "detect_zai_endpoint", lambda *_: None)
+    with caplog.at_level(logging.DEBUG, logger=zai.logger.name):
+        assert zai._zai_cached_endpoint("sample", "") == (route, route)
+        assert zai._zai_probe_and_persist("sample", "sample", "flight", route) == route
+    assert "private-route-marker" not in caplog.text

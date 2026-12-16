@@ -165,7 +165,7 @@ def _zai_cached_endpoint(key_hash: str, default_url: str) -> tuple[str | None, s
     known = cached.get("base_url") if isinstance(cached, dict) and cached.get("key_hash", "") == key_hash else ""
     if known and (cached.get("probe_order") in (_ZAI_PROBE_ORDER, "operator-confirmed") or str(cached.get("endpoint_id", "")).startswith("coding-")
                   or float(cached.get("recheck_after") or 0) > time.time()):
-        logger.debug("Z.AI: using cached endpoint %s", known)
+        logger.debug("Z.AI: using cached endpoint")
         return known, known
     unpersisted = _zai_unpersisted_endpoints.get(key_hash)
     if unpersisted:
@@ -221,7 +221,7 @@ def _zai_probe_and_persist(api_key: str, key_hash: str, flight: str, fallback: s
     else:
         detected = detect_zai_endpoint(api_key)
     if not (detected and detected.get("base_url")):
-        logger.debug("Z.AI: probe failed, falling back to %s", fallback)
+        logger.debug("Z.AI: probe failed, using fallback endpoint")
         _zai_probe_failed_until[key_hash] = time.time() + _ZAI_PROBE_FAILURE_TTL_SECONDS
         _zai_probe_outcomes[flight] = (time.monotonic(), None)
         return fallback
@@ -259,5 +259,5 @@ def _zai_probe_and_persist(api_key: str, key_hash: str, flight: str, fallback: s
             logger.warning("Z.AI: could not persist detected endpoint (%s); keeping it for this process", type(exc).__name__)
             _zai_unpersisted_endpoints[key_hash] = detected["base_url"]
     _zai_probe_outcomes[flight] = (time.monotonic(), detected["base_url"])
-    logger.info("Z.AI: auto-detected endpoint %s (%s)", detected["label"], detected["base_url"])
+    logger.info("Z.AI: endpoint verified")
     return detected["base_url"]
