@@ -2190,6 +2190,10 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
             f"Provider '{provider_id}' is not an API-key provider.",
             provider=provider_id, code="invalid_provider")
 
+    env_url = provider_env_base_url(pconfig) if provider_id == "zai" else None
+    if env_url:
+        from hermes_cli.auth_zai_kimi import validate_zai_endpoint
+        validate_zai_endpoint(env_url)
     api_key, key_source = _resolve_api_key_provider_secret(provider_id, pconfig)
     # No-auth LM Studio: a placeholder so runtime / auxiliary_client see the local server as
     # configured. doctor still reports unconfigured because the status path uses the raw secret.
@@ -2197,7 +2201,8 @@ def resolve_api_key_provider_credentials(provider_id: str) -> dict[str, Any]:
         api_key = LMSTUDIO_NOAUTH_PLACEHOLDER
         key_source = key_source or "default"
 
-    env_url = provider_env_base_url(pconfig)
+    if env_url is None:
+        env_url = provider_env_base_url(pconfig)
     base_url = resolve_provider_base_url(provider_id, api_key, pconfig.inference_base_url, env_url)
     # An API-key provider must never hand back an empty base URL (a set-but-empty
     # <PROVIDER>_BASE_URL env override otherwise wedges chat inference).

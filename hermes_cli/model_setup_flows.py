@@ -796,11 +796,18 @@ def _model_flow_api_key_provider(config, provider_id, current_model=""):
     if provider_id == "zai":
         # Four official endpoints with separate billing paths — a picker lets users match
         # the endpoint to their key type.
-        from hermes_cli.auth_zai_kimi import AuthError, ZAI_ENDPOINTS, confirm_zai_endpoint, needs_zai_endpoint_confirmation
+        from hermes_cli.auth_zai_kimi import (
+            AuthError, ZAI_ENDPOINTS, confirm_zai_endpoint, needs_zai_endpoint_confirmation, validate_zai_endpoint,
+        )
 
         migrate = not explicit_base and needs_zai_endpoint_confirmation()
         chosen_base = _select_zai_endpoint(effective_base, require_choice=migrate)
-        if migrate and not chosen_base:
+        if not chosen_base:
+            return
+        try:
+            validate_zai_endpoint(chosen_base)
+        except AuthError:
+            print("Use HTTPS for Z.AI. HTTP is allowed only for a direct loopback connection.")
             return
         if migrate and any(chosen_base == entry[1] for entry in ZAI_ENDPOINTS):
             try:

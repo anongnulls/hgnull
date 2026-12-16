@@ -201,30 +201,47 @@ def _zai_cached_endpoint(key_hash: str, default_url: str) -> tuple[str | None, s
     return None, fallback
 
 
+def validate_zai_endpoint(base_url: str) -> str:
+    """Require TLS except on direct loopback connections. Never bypass a configured proxy."""
+    from agent.proxy_bypass import is_loopback_host
+
+    try:
+        target = httpx.URL(base_url)
+        if target.host and not target.userinfo:
+            if target.scheme == "https":
+                return base_url
+            if target.scheme == "http" and is_loopback_host(target.host):
+                from agent.process_bootstrap import _get_proxy_for_base_url
+
+                if _get_proxy_for_base_url(base_url) is None:
+                    return base_url
+    except (httpx.InvalidURL, ValueError, TypeError):
+        # Parsing errors can contain private endpoint details.
+        pass
+    raise AuthError("Use HTTPS for Z.AI. HTTP is allowed only for a direct loopback connection.",
+                    provider="zai", code="invalid_endpoint")
+
+
 def resolve_explicit_zai_route(pconfig, api_key, base_url):
     """Apply the same endpoint and credential precedence to CLI and fallback clients."""
     from hermes_cli.auth import _resolve_api_key_provider_secret
     from hermes_cli.auth_declared_providers import provider_env_base_url, resolve_provider_base_url
 
-    if not base_url:
-        # Never select the ambient key's billing plan for an explicitly supplied credential.
-        env_url = provider_env_base_url(pconfig)
-        if callable(api_key):
-            if not env_url:
-                raise AuthError("Set GLM_BASE_URL for a dynamic Z.AI key.", provider="zai", code="endpoint_required")
-            return api_key, env_url
-        base_url = resolve_provider_base_url("zai", api_key, pconfig.inference_base_url, env_url)
-    elif not api_key:
-        # A caller-supplied endpoint (including a custom proxy) already selects the
-        # route. Resolve only the key, without consulting the auto-detected plan.
-        try:
-            target = httpx.URL(base_url)
-        except httpx.InvalidURL:
-            target = None
-        if not target or target.scheme not in {"https", "http"} or not target.host or target.userinfo:
-            raise AuthError("Enter a valid HTTP(S) endpoint for Z.AI.", provider="zai", code="invalid_endpoint")
-        api_key, _ = _resolve_api_key_provider_secret("zai", pconfig)
-    return api_key, base_url
+    if base_url:
+        # Validate before reading a saved credential, even when a legacy route exists.
+        validate_zai_endpoint(base_url)
+        if not api_key:
+            api_key, _ = _resolve_api_key_provider_secret("zai", pconfig)
+        return api_key, base_url
+
+    # Never select the ambient key's billing plan for an explicitly supplied credential.
+    env_url = provider_env_base_url(pconfig)
+    if callable(api_key):
+        if not env_url:
+            raise AuthError("Set GLM_BASE_URL for a dynamic Z.AI key.", provider="zai", code="endpoint_required")
+        return api_key, validate_zai_endpoint(env_url)
+    base_url = resolve_provider_base_url("zai", api_key, pconfig.inference_base_url, env_url)
+    return api_key, validate_zai_endpoint(base_url)
 
 
 def detect_cached_zai_base_url(api_key: str, default_url: str) -> str:

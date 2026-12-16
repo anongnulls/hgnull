@@ -490,3 +490,156 @@ def test_legacy_scan_classifies_each_display_bucket_once(tmp_path, monkeypatch):
     monkeypatch.setattr(batch_runner, "_entry_prompt_text", lambda row: MeasuredText(extract(row)))
     assert r._scan_completed_prompts_by_content() == set()
     assert compared <= len(r.dataset)
+
+
+@pytest.mark.parametrize("prompt", ["plain", "<tool_call>[1,2]</tool_call>"])
+def test_generation_requires_final_lf_but_legacy_eof_row_is_valid(tmp_path, prompt):
+    runner = _disk_runner(tmp_path, [prompt, "legacy"])
+    (tmp_path / "batch_0.jsonl").write_text(json.dumps({"prompt": "legacy"}))
+    batch = tmp_path / "batch_1_g1.jsonl"
+    _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+    batch.write_bytes(batch.read_bytes()[:-1])
+    with pytest.raises(OSError, match="fresh generation"):
+        _append_jsonl(batch, _row(prompt), original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+    assert runner._scan_completed_prompts_by_content() == {"legacy"}
+    assert runner._combine_batch_files() == (1, 2)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text()) == {"prompt": "legacy"}
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_plain_unindexed_legacy_replacement_requires_unique_input(tmp_path, ambiguous):
+    runner = _disk_runner(tmp_path, ["plain"] * (2 if ambiguous else 1))
+    (tmp_path / "batch_0.jsonl").write_text(json.dumps({"prompt": "plain"}))
+    (tmp_path / "batch_0_g1.jsonl").write_text(
+        json.dumps(dict(prompt_index=0, prompt="plain", discarded="no_reasoning")) + "\n"
+    )
+    assert runner._combine_batch_files() == (int(ambiguous), 2)
+
+
+def test_deep_journal_record_does_not_hide_later_evidence(tmp_path, monkeypatch):
+    prompts = ["<tool_call>[1,2]</tool_call>", "<tool_call>[3,4]</tool_call>"]
+    runner = _disk_runner(tmp_path, prompts)
+    batch = tmp_path / "batch_0_g1.jsonl"
+    for index, prompt in enumerate(prompts):
+        _append_jsonl(batch, dict(_row(prompt), prompt_index=index),
+                      original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+    journal = _resume_path(batch)
+    second = journal.read_bytes().splitlines(keepends=True)[1]
+    nested = b"[" * 2000 + b"]" * 2000 + b"\n"
+    journal.write_bytes(nested + second)
+    # The iterative decoder on newer interpreters can accept this depth.
+    decode = json.loads
+
+    def depth_limited(raw, **kwargs):
+        if raw == nested:
+            raise RecursionError("maximum decoding depth")
+        return decode(raw, **kwargs)
+
+    monkeypatch.setattr(json, "loads", depth_limited)
+    assert runner._scan_completed_prompts_by_content() == {prompts[1]}
+    assert runner._combine_batch_files() == (2, 1)
+
+
+def test_unverified_fallback_is_visible_once_and_never_completes_the_prompt(tmp_path):
+    prompt = "<tool_call>[1,2]</tool_call>"
+    runner = _disk_runner(tmp_path, [prompt])
+    for version in (1, 10, 11):
+        batch = tmp_path / f"batch_0_g{version}.jsonl"
+        row = _row(prompt, version) if version != 11 else dict(
+            prompt=prompt, prompt_index=0, discarded="no_reasoning",
+        )
+        _append_jsonl(batch, row, original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+        _resume_path(batch).unlink()
+    assert runner._apply_resume()
+    assert runner._combine_batch_files() == (1, 3)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text())["version"] == 10
+
+
+def test_export_derives_transitional_identities_only_for_competing_rows(tmp_path, monkeypatch):
+    prompts = [f"use api_key={SECRET}{i}" for i in range(257)]
+    runner = _disk_runner(tmp_path, prompts)
+    row = redact_trajectory_value(_row(prompts[0]))
+    row["prompt_fingerprint"] = "0"
+    (tmp_path / "batch_0.jsonl").write_text(json.dumps(row) + "\n")
+    calls = []
+
+    def digest(text, *, purpose):
+        calls.append(text)
+        return str(prompts.index(text))
+
+    monkeypatch.setattr("agent.fingerprints.persistent_digest", digest)
+    assert runner._combine_batch_files() == (1, 1)
+    assert calls == []
+    assert runner._scan_completed_prompts_by_content() == {prompts[0]}
+    assert len(calls) == len(prompts)
+    calls.clear()
+    competing = tmp_path / "batch_1_g1.jsonl"
+    _append_jsonl(competing, _row(prompts[0], "later"), original_prompt=prompts[0],
+                  dataset_stamp=runner._dataset_stamp)
+    _resume_path(competing).unlink()
+    assert runner._combine_batch_files() == (1, 2)
+    assert len(calls) == len(prompts)
+    assert json.loads((tmp_path / "trajectories.jsonl").read_text())["version"] == "first"
+
+
+def test_unreadable_batch_aborts_resume_before_any_dispatch(tmp_path, monkeypatch):
+    dataset = tmp_path / "input.jsonl"
+    dataset.write_text(json.dumps({"prompt": "first"}) + "\n")
+    monkeypatch.chdir(tmp_path)
+    runner = BatchRunner(str(dataset), batch_size=1, run_name="unreadable", num_workers=1)
+    (runner.output_dir / "batch_0_g1.jsonl").write_text(json.dumps(_row("first")) + "\n")
+    runner._save_checkpoint(dict(runner._empty_checkpoint(), completed_prompts=[0]))
+    runner._combine_batch_files()
+    export = runner.output_dir / "trajectories.jsonl"
+    before = export.read_bytes()
+    # A directory is unreadable as a batch file even when running as root.
+    blocked = runner.output_dir / "batch_1_g1.jsonl"
+    blocked.mkdir()
+    monkeypatch.setattr(runner, "_run_pool", lambda *args: pytest.fail("unnecessary dispatch"))
+    with pytest.raises(OSError, match="resume"):
+        runner.run(resume=True)
+    assert runner._load_checkpoint()["completed_prompts"] == [0]
+    assert export.read_bytes() == before
+    blocked.rmdir()
+    runner.run(resume=True)
+    assert export.read_bytes() == before
+
+
+def test_interrupted_export_keeps_previous_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    runner = _disk_runner(tmp_path, ["plain"])
+    source = tmp_path / "batch_0_g1.jsonl"
+    source.write_text(json.dumps(_row("plain")) + "\n")
+    output = tmp_path / "trajectories.jsonl"
+    output.write_text("previous\n")
+    real_open = Path.open
+    reads = 0
+
+    def interrupt(path, *args, **kwargs):
+        nonlocal reads
+        if path == source:
+            reads += 1
+            if reads == 2:
+                raise OSError("second pass interrupted")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", interrupt)
+    with pytest.raises(OSError, match="second pass"):
+        runner._combine_batch_files()
+    assert output.read_text() == "previous\n"
+    assert not list(tmp_path.glob(".trajectories-*.tmp"))
+    assert runner._combine_batch_files() == (1, 1)
+    assert json.loads(output.read_text()) == _row("plain")
+
+
+def test_unverified_fallback_does_not_override_verified_discard(tmp_path):
+    prompt = "<tool_call>[1,2]</tool_call>"
+    runner = _disk_runner(tmp_path, [prompt])
+    _append_jsonl(tmp_path / "batch_0_g1.jsonl", dict(prompt=prompt, prompt_index=0, discarded="no_reasoning"),
+                  original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+    later = tmp_path / "batch_0_g2.jsonl"
+    _append_jsonl(later, _row(prompt), original_prompt=prompt, dataset_stamp=runner._dataset_stamp)
+    _resume_path(later).unlink()
+    assert runner._apply_resume()
+    assert runner._combine_batch_files() == (0, 2)

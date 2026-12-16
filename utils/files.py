@@ -7,8 +7,10 @@ import json
 import logging
 import os
 import random
+import re
 import shutil
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -138,23 +140,33 @@ def default_new_file_mode() -> int | None:
     """
     if os.name != "posix":
         return None
-    # Linux exposes the mask read-only. This avoids creating a probe for
-    # every write and works with read-only temporary directories.
+
+    def mode_from_mask(raw: bytes) -> int | None:
+        digits = raw.strip()
+        if re.fullmatch(rb"0?[0-7]{3}", digits):
+            return 0o666 & ~int(digits, 8)
+        return None
+
+    # Linux exposes the mask read-only. Never infer it from a temporary
+    # file, whose permissions could instead reflect a default ACL.
     try:
         with open("/proc/self/status", "rb") as status:
             for line in status:
                 if line.startswith(b"Umask:"):
-                    return 0o666 & ~int(line.partition(b":")[2], 8)
-    except (OSError, ValueError):
-        pass
-    # Other POSIX hosts can measure creation permissions on an empty file.
-    # The probe is exclusive and its directory is accessible only to us.
-    try:
-        with tempfile.TemporaryDirectory() as directory:
-            with (Path(directory) / "mode").open("xb") as probe:
-                return os.fstat(probe.fileno()).st_mode & 0o666
+                    return mode_from_mask(line.partition(b":")[2])
     except OSError:
+        pass
+    # A POSIX child inherits the mask. Ask the fixed system shell's builtin
+    # with no user arguments, environment, working directory or input.
+    try:
+        result = subprocess.run(
+            ["/bin/sh", "-c", "umask"], env={}, cwd="/", close_fds=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=2, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
         return None
+    return mode_from_mask(result.stdout)
 
 
 def restore_file_owner(path: Path, owner: tuple[int, int] | None) -> None:

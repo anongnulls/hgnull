@@ -46,10 +46,10 @@ class ZaiProfile(ProviderProfile):
     """Z.AI / GLM — extra_body.thinking on/off + GLM-5.2 reasoning_effort."""
 
     def runtime_base_url(self, *, api_key: str, default: str, env_url: str) -> str:
+        from hermes_cli.auth_zai_kimi import detect_cached_zai_base_url, validate_zai_endpoint
         if env_url or not api_key:
-            return env_url or default
-        from hermes_cli.auth_zai_kimi import detect_cached_zai_base_url
-        return detect_cached_zai_base_url(api_key, default)
+            return validate_zai_endpoint(env_url or default)
+        return validate_zai_endpoint(detect_cached_zai_base_url(api_key, default))
 
     def build_api_kwargs_extras(
         self, *, reasoning_config: dict | None = None, model: str | None = None, **context

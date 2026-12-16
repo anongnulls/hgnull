@@ -2085,6 +2085,10 @@ def _resolve_api_key_provider() -> tuple[Optional[OpenAI], Optional[str]]:
             raw_base_url = runtime["base_url"].rstrip("/")
             if isinstance(runtime.get("api_key"), str) and runtime["api_key"]:
                 api_key = runtime["api_key"]
+        if provider_id == "zai":
+            # A stored pool row or session can replace the profile's validated URL.
+            from hermes_cli.auth_zai_kimi import validate_zai_endpoint
+            validate_zai_endpoint(raw_base_url)
         logger.debug("Initialized the auxiliary text client from the provider configuration")
         # Provider-owned native transport (e.g. Gemini), else OpenAI-wire + Anthropic rewrap.
         base_url = _to_openai_base_url(raw_base_url)

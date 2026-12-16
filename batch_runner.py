@@ -20,6 +20,7 @@ import contextlib
 import os
 import re
 import time
+import tempfile
 import traceback
 from datetime import datetime
 from multiprocessing import Lock, Pool
@@ -326,7 +327,7 @@ def _resume_records(path: Path) -> dict[int, dict]:
             for line in journal.buffer:
                 try:
                     record = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(record, dict) and type(record.get("offset")) is int:
                     records[record["offset"]] = record
@@ -344,11 +345,13 @@ def _write_all(fd: int, data: bytes) -> None:
         remaining = remaining[written:]
 
 
-def _next_row_offset(fd: int) -> int:
+def _next_row_offset(fd: int, *, generated: bool = False) -> int:
     """Keep the next row separate from a torn write or a legacy unterminated line."""
     if os.fstat(fd).st_size:
         os.lseek(fd, -1, os.SEEK_END)
         if os.read(fd, 1) != b"\n":
+            if generated:
+                raise OSError("Unfinished batch record. Resume in a fresh generation.")
             _write_all(fd, b"\n")
     return os.fstat(fd).st_size
 
@@ -370,7 +373,7 @@ def _append_jsonl(path: Path, row: dict[str, Any], *, original_prompt: str, data
     """Commit a redacted row before acknowledging it, with one writer per batch."""
     safe_row = redact_trajectory_value(row)
     with open_private_text(path, "a+") as f:
-        offset = _next_row_offset(f.fileno())
+        offset = _next_row_offset(f.fileno(), generated=bool(_batch_generation(path)))
         if original_prompt and redact_trajectory_value(original_prompt) != original_prompt:
             # Even old mergers can copy the row verbatim. Keep only a schema flag
             # here, so a missing journal can never pass as an old completion.
@@ -498,8 +501,12 @@ def _entry_prompt_text(entry: dict) -> str:
     return ""
 
 
-def _decode_batch_row(raw: bytes) -> dict | None:
+def _decode_batch_row(raw: bytes, generation: int) -> dict | None:
     """One strict UTF-8 JSONL decoder for resume, replacement selection and export."""
+    # A worker may die after the JSON value but before the record terminator.
+    # Older, unversioned writers also produced valid files without a final LF.
+    if generation and not raw.endswith(b"\n"):
+        return None
     try:
         entry = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
@@ -542,7 +549,7 @@ class _PromptIndex:
             if self.prompts[index] != text:
                 self.masked.add(text)
         self.unique = {
-            text: self.candidates[text][0] for text in self.masked if len(self.candidates[text]) == 1
+            text: indices[0] for text, indices in self.candidates.items() if len(indices) == 1
         }
 
     def key(self, row):
@@ -571,16 +578,7 @@ class _PromptIndex:
                 return None
             return self.prompts[index]
         if "prompt_fingerprint" in row:
-            # Transitional records used an expensive verifier. Derive each
-            # distinct input once across all files in this scan.
-            from agent.fingerprints import persistent_digest
-            if text not in self.fingerprints:
-                originals = {self.prompts[i] for i in self.candidates.get(text, ())}
-                self.fingerprints[text] = {
-                    persistent_digest(original, purpose="batch-resume-v1"): original for original in originals
-                }
-            fingerprint = row["prompt_fingerprint"]
-            return self.fingerprints[text].get(fingerprint) if isinstance(fingerprint, str) else None
+            return self.transitional(text, row["prompt_fingerprint"])
         if text not in self.masked:
             return text
         if generation:
@@ -595,12 +593,27 @@ class _PromptIndex:
             return None
         return self.prompts[inferred]
 
+    def transitional(self, text, fingerprint):
+        """Derive each distinct candidate once across all files in this scan."""
+        from agent.fingerprints import persistent_digest
+        if not isinstance(fingerprint, str):
+            return None
+        if text not in self.fingerprints:
+            originals = {self.prompts[i] for i in self.candidates.get(text, ())}
+            self.fingerprints[text] = {
+                persistent_digest(original, purpose="batch-resume-v1"): original for original in originals
+            }
+        return self.fingerprints[text].get(fingerprint)
 
-def _batch_selection(paths: list[Path], inputs: _PromptIndex) -> tuple[set, dict]:
-    """Retry a newer unproven attempt, retaining the last verified export until it succeeds."""
+
+def _batch_selection(paths: list[Path], inputs: _PromptIndex, *, exporting=False) -> tuple[set, dict]:
+    """Retry unproven attempts. Export verified results first, with at most one visible fallback per key."""
     completed = set()
     published = {}
     pending = {}
+    fallback = {}
+    seen = set()
+    deferred = {}
     for path in paths:
         generation = _batch_generation(path)
         records = _resume_records(path)
@@ -610,32 +623,73 @@ def _batch_selection(paths: list[Path], inputs: _PromptIndex) -> tuple[set, dict
             end = 0
             for number, raw in enumerate(source):
                 offset, end = end, end + len(raw)
-                row = _decode_batch_row(raw)
+                row = _decode_batch_row(raw, generation)
                 if row is None:
                     continue
                 key = inputs.key(row)
+                visible = not row.get("discarded")
+                position = (generation, path, number)
+                if exporting:
+                    if key is None:
+                        continue
+                    if visible:
+                        fallback[key] = max(fallback.get(key, ()), position)
+                    # An isolated transitional row needs no costly verifier for
+                    # export. Keep only the proof and position until it competes.
+                    if key not in seen:
+                        seen.add(key)
+                        if "prompt_fingerprint" in row and "prompt_redacted" not in row:
+                            deferred[key] = (position, visible, row["prompt_fingerprint"])
+                            continue
+                    elif key in deferred:
+                        (gen, file, line), shown, fingerprint = deferred.pop(key)
+                        previous = inputs.transitional(key[1], fingerprint)
+                        if previous:
+                            target = per_file if file == path else published
+                            target[key] = (gen, True, shown, file, line, previous)
+
                 original = inputs.resolve(row, path, generation, modified, records.get(offset, {}), offset)
                 if key is None:
                     if original:
                         completed.add(original)
                     continue
                 if not original:
-                    if generation:
-                        pending[key] = max(pending.get(key, ()), (generation, path, number))
+                    if generation and not exporting:
+                        pending[key] = max(pending.get(key, ()), position)
                     continue
                 # File order is stable, but unversioned files have no reliable
                 # cross-file chronology. Favor recorded proof, then visible output.
                 evidence = bool(row.get("prompt_fingerprint") or row.get("prompt_redacted"))
-                per_file[key] = (generation, evidence, not row.get("discarded"), path, number, original)
+                per_file[key] = (generation, evidence, visible, path, number, original)
         for key, rank in per_file.items():
             published[key] = max(rank, published.get(key, rank))
 
-    winners = {}
+    winners = {key: position[1:] for key, position in fallback.items()}
     for key, (generation, _, _, path, number, original) in published.items():
         winners[key] = (path, number)
-        if pending.get(key, ()) < (generation, path, number):
+        if not exporting and pending.get(key, ()) < (generation, path, number):
             completed.add(original)
     return completed, winners
+
+
+@contextlib.contextmanager
+def _publish_export(path: Path):
+    """Keep the previous export intact if the second pass or a write fails."""
+    if os.path.lexists(path):
+        # Validate existing outputs without following or truncating aliases.
+        with open_private_text(path, "a"):
+            pass
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".trajectories-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            yield output
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
 
 
 def _banner(title: str) -> None:
@@ -772,20 +826,23 @@ class BatchRunner:
         else:
             atomic_json_write(self.checkpoint_file, checkpoint_data)
 
+    def _batch_files(self) -> list[Path]:
+        # glob suppresses directory read errors, which would make an unknown
+        # completion state look like an empty run.
+        return sorted(path for path in self.output_dir.iterdir() if path.match("batch_*.jsonl"))
+
     def _scan_completed_prompts_by_content(self) -> set:
         """Match public text directly, but resolve masked items to their original inputs first."""
-        completed_prompts = set()
-        batch_files = sorted(self.output_dir.glob("batch_*.jsonl"))
-        if not batch_files:
-            return completed_prompts
-        print(f"📂 Scanning {len(batch_files)} batch files for completed prompts...")
-        inputs = _PromptIndex(getattr(self, "dataset", ()), getattr(self, "_dataset_stamp", None))
         try:
+            batch_files = self._batch_files()
+            if not batch_files:
+                return set()
+            print(f"📂 Scanning {len(batch_files)} batch files for completed prompts...")
+            inputs = _PromptIndex(getattr(self, "dataset", ()), getattr(self, "_dataset_stamp", None))
             completed, _ = _batch_selection(batch_files, inputs)
             return completed
-        except OSError:
-            print("  ⚠️  Warning: Unable to establish batch completion order. Retrying.")
-            return set()
+        except OSError as exc:
+            raise OSError("Cannot resume until all batch files are readable. Restore access and retry --resume.") from exc
 
     def _filter_dataset_by_completed(self, completed_prompts: set) -> tuple[list[tuple[int, dict[str, Any]]], list[int]]:
         """Return ``([(index, entry)] not yet completed, [skipped indices])``."""
@@ -845,7 +902,7 @@ class BatchRunner:
         config = {key: getattr(self, key) for key in _AGENT_PASSTHROUGH}
         config["api_key"] = worker_api_key
         config["batch_generation"] = 1 + max(
-            (_batch_generation(path) for path in self.output_dir.glob("batch_*.jsonl")), default=0,
+            (_batch_generation(path) for path in self._batch_files()), default=0,
         )
         config["dataset_stamp"] = getattr(self, "_dataset_stamp", None)
         for key in ("distribution", "model", "max_iterations", "verbose", "log_prefix_chars"):
@@ -928,18 +985,19 @@ class BatchRunner:
         filtered_entries = 0
         tombstone_entries = 0
         batch_files_found = 0
-        all_batch_files = sorted(self.output_dir.glob("batch_*.jsonl"))
+        all_batch_files = self._batch_files()
 
         inputs = _PromptIndex(getattr(self, "dataset", ()), getattr(self, "_dataset_stamp", None))
-        _, replacements = _batch_selection(all_batch_files, inputs)
+        _, replacements = _batch_selection(all_batch_files, inputs, exporting=True)
         superseded = 0
-        with open_private_text(combined_file, "w") as outfile:
+        with _publish_export(combined_file) as outfile:
             for batch_file in all_batch_files:
                 batch_files_found += 1
+                generation = _batch_generation(batch_file)
                 with batch_file.open("rb") as infile:
                     for number, raw in enumerate(infile):
                         total_entries += 1
-                        data = _decode_batch_row(raw)
+                        data = _decode_batch_row(raw, generation)
                         if data is None:
                             filtered_entries += 1
                             continue
@@ -1125,8 +1183,10 @@ def main(
             input and skips it only for one matching prompt on an older input
             with no conflicting index. Missing proof or collisions can repeat
             provider calls. A newer verified result or discard replaces an
-            earlier match. A failed retry keeps the last verified export. Old
-            files have no reliable cross-file order. The runner favors recorded
+            earlier match. A failed retry keeps the last verified export. If
+            none is verified, the latest visible match remains in the export
+            and the prompt stays pending. Restore access to unreadable batch
+            files before resuming. Old files have no reliable cross-file order. The runner favors recorded
             completions, then visible results. Unindexed legacy rows with
             multiple possible matches may remain as duplicates.
         verbose (bool): Enable verbose logging (default: False)

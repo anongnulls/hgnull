@@ -615,6 +615,10 @@ def _finalize_base_url(provider: str, api_mode: str, base_url: str) -> str:
         base_url = resolve_provider_base_url("lmstudio", "", base_url, base_url, bundled_only=True)
     if provider == "actual":
         base_url = normalize_actual_base_url(base_url)
+    if provider == "zai":
+        # Pool and model configuration can replace the provider profile's endpoint.
+        from hermes_cli.auth_zai_kimi import validate_zai_endpoint
+        validate_zai_endpoint(base_url)
     return base_url
 
 

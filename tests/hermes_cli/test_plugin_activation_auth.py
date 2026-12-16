@@ -319,3 +319,58 @@ def test_notifier_never_rebinds_a_same_named_foreign_profile(backend, tmp_path):
     result = plugins_activation.notify_serve_backend("activation-probe", foreign)
     assert result == {"ok": False, "error": "HTTP 400"}
     assert not any((path / "activation-marker").exists() for path in (root, secondary, foreign))
+
+
+@pytest.mark.platforms("linux", "macos")
+@pytest.mark.require_symlinks
+def test_launch_parent_cannot_redirect_activation_to_another_named_profile(backend, monkeypatch, tmp_path):
+    from hermes_constants import get_default_hermes_root, profile_layout_name
+
+    _client, original, secondary, token = backend
+    parent = tmp_path / "profiles"
+    parent.mkdir()
+    root = original.rename(parent / "install")
+    target = root / "target"
+    target.mkdir()
+    (target / "config.yaml").write_text("{}", encoding="utf-8")
+    (parent / secondary.name).symlink_to(target, target_is_directory=True)
+    launch = tmp_path / "launch"
+    launch.symlink_to(root, target_is_directory=True)
+    selected = launch / ".." / secondary.name
+    monkeypatch.setattr("hermes_constants._get_platform_default_hermes_home", lambda: root)
+    monkeypatch.setenv("HGNULL_HOME", str(selected))
+    registered = root / "profiles" / secondary.name
+    assert selected.samefile(target) and not selected.samefile(registered)
+    assert profile_layout_name(selected) == secondary.name
+    assert get_default_hermes_root() == root
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    monkeypatch.setattr(plugins_activation, "reload_running_gateway", lambda: {"reloaded": True})
+
+    result = plugins_activation.activate_plugin_now("activation-probe", in_process=False)
+    assert not any((path / "activation-marker").exists() for path in (root, target, registered))
+    assert result.get("backend_error") == "HTTP 400"
+
+
+def test_named_profile_with_parent_step_still_activates_selected_home(backend):
+    _client, root, secondary, token = backend
+    sibling = secondary.parent / "sibling"
+    sibling.mkdir()
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    result = plugins_activation.notify_serve_backend("activation-probe", sibling / ".." / secondary.name)
+    assert result and result["ok"] is True
+    assert (secondary / "activation-marker").exists()
+    assert not any((path / "activation-marker").exists() for path in (root, sibling))
+
+
+@pytest.mark.platforms("linux", "macos")
+def test_parent_step_cannot_skip_a_missing_directory(backend):
+    _client, root, secondary, token = backend
+    assert host_rendezvous.publish_record(
+        host_rendezvous.ROLE_SERVE, host="127.0.0.1", port=9231, token=token)
+    selected = secondary.parent / "missing" / ".." / secondary.name
+    result = plugins_activation.notify_serve_backend("activation-probe", selected)
+    assert result and result["ok"] is False
+    assert not (secondary / "activation-marker").exists()
+    assert not (root / "activation-marker").exists()

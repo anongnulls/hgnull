@@ -295,12 +295,17 @@ def notify_serve_backend(name: str, home: Path) -> Optional[dict[str, Any]]:
         import urllib.request
         from gateway import host_rendezvous as hr
         from hermes_cli.url_utils import format_url_host
-        from hermes_constants import profile_layout_name
+        from hermes_constants import profile_layout_home, profile_layout_name
         record = _serve_backend_record()
         if record is None:
             return None
         # Resolve a CLI home alias here, never a path from an HTTP request.
-        # Named profiles keep their registered spelling, including local aliases.
+        # Classify and compare the same spelling. A parent step after a
+        # symlink can select a different root than the lexical grandparent.
+        normalized = profile_layout_home(home)
+        if normalized != home and not home.parent.is_dir():
+            raise ValueError("Unreachable profile selector")
+        home = normalized
         profile = profile_layout_name(home)
         named_profile = profile is not None
         if profile is None:
