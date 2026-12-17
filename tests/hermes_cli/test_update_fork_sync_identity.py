@@ -77,15 +77,16 @@ def test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_o
 
     second = tmp_path / "second.git"
     _git(tmp_path, "clone", "-q", "--bare", str(origin), str(second))
-    _git(clone, "remote", "set-url", "--push", "origin", str(second))
 
     def change_destination(prompt, default):
-        assert str(second) in prompt and str(origin) not in prompt
-        _git(clone, "remote", "set-url", "--push", "origin", str(origin))
+        assert str(origin) in prompt
+        _git(clone, "remote", "set-url", "--push", "origin", str(second))
         return "yes"
 
     _push_synced_fork(["git"], clone, input_fn=change_destination)
-    _git(clone, "remote", "set-url", "--add", "--push", "origin", str(second))
+    _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("split targets"))
+    assert _git(clone, "rev-parse", "refs/remotes/origin/main") == commits[0]
+    _git(clone, "remote", "set-url", "--add", "--push", "origin", str(origin))
     _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("multiple targets"))
     assert _git(second, "rev-parse", "refs/heads/main") == commits[0]
     assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
@@ -97,8 +98,19 @@ def test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_o
         _git(clone, "commit", "--allow-empty", "-m", "concurrent work")
         return "yes"
 
+    # Simulate Git versions that do not refresh origin/main on a URL push.
+    from hermes_cli import update_cmd_git
+    publish = update_cmd_git._sync_fork_with_upstream
+
+    def legacy_push(*args):
+        assert publish(*args)
+        _git(clone, "update-ref", "refs/remotes/origin/main", commits[0])
+        return True
+
+    monkeypatch.setattr(update_cmd_git, "_sync_fork_with_upstream", legacy_push)
     _push_synced_fork(["git"], clone, input_fn=confirm)
     assert _git(origin, "rev-parse", "refs/heads/main") == commits[2]
+    assert _git(clone, "rev-parse", "refs/remotes/origin/main") == commits[2]
 
 
 def _fork_behind_upstream(tmp_path, monkeypatch):

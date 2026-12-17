@@ -43,7 +43,7 @@ For SSH, use `git@github.com:heuraxiom/hgnull.git` instead. Check both fetch and
 
 After verifying the address, run `git fetch origin main` before migrating. Migration keeps the checkout unless the last fetch confirms that official `main` contains the commits reachable from `HEAD`, local branches and tags. Use `--keep-checkout` if you need custom refs or other local history.
 
-Fork updates require separate confirmation of the commit and push destination. With `--yes`, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
+Fork updates require separate confirmation of the commit and push destination. With `--yes`, different fetch and push URLs, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
 
 ### Fresh clones
 

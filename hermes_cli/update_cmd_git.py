@@ -341,6 +341,10 @@ def _fork_push_target(git_cmd: list[str], cwd: Path) -> Optional[str]:
         if result.returncode:
             return None
         target, = result.stdout.splitlines()
+        # Git may advance origin/main even for a literal URL push. Leave
+        # split fetch/push configurations to the operator.
+        if _get_origin_url(git_cmd, cwd) != target:
+            return None
         # Never echo URLs with user credentials, query strings or control characters.
         if re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
                         r"[A-Za-z0-9-]+/[\w.-]+/?", target, re.ASCII):
@@ -527,6 +531,13 @@ def _push_synced_fork(git_cmd: list[str], cwd: Path, *, assume_yes: bool = False
     print("→ Syncing fork...")
     if _sync_fork_with_upstream(git_cmd, cwd, head, target):
         print("  ✓ Fork synced with upstream")
+        # Older Git versions leave the tracking ref behind on a URL push.
+        # Compare and swap so a concurrent fetch wins.
+        ref = "refs/remotes/origin/main"
+        if (origin and _get_origin_url(git_cmd, cwd) == target
+                and _git_stdout(git_cmd, ["rev-parse", "--verify", ref], cwd) == origin
+                and not _git_ok(git_cmd, ["update-ref", "--no-deref", ref, head, origin], cwd)):
+            print("  Run git fetch origin main to refresh the tracking branch.")
     else:
         print(
             "  ℹ Got updates from upstream but couldn't push to fork (no write access?)\n"
