@@ -357,7 +357,8 @@ def _migrate_from_source_locked(
         re_register_service=re_register_service,
         clear_failures=clear_failures,
     )
-    if handoff_failures:
+
+    def refuse_after_handoff(error: str) -> MigrationResult:
         return MigrationResult(
             ok=False,
             status="refused",
@@ -367,7 +368,12 @@ def _migrate_from_source_locked(
             removed_services=tuple(removed_services),
             reregistered_services=tuple(reregistered),
             warnings=tuple(warnings),
-            error="Preserved source checkout because handoff did not complete: " + "; ".join(handoff_failures),
+            error=error,
+        )
+
+    if handoff_failures:
+        return refuse_after_handoff(
+            "Preserved source checkout because handoff did not complete: " + "; ".join(handoff_failures)
         )
 
     if delete_checkout and inspection.can_delete_checkout:
@@ -380,15 +386,11 @@ def _migrate_from_source_locked(
             bundle_commit=bundle_commit, bundle_commit_date=bundle_commit_date, git_cmd=git_cmd,
         )
         if risk.reasons:
-            return MigrationResult(
-                ok=False, status="refused", source_root=str(target_root), deleted_checkout=False,
-                error=f"Source checkout retained. {risk.warning}",
-            )
+            if risk.warning:
+                warnings.append(risk.warning)
+            return refuse_after_handoff(f"Source checkout retained. {risk.warning or ', '.join(risk.reasons)}")
         if not current.safe_to_delete or not inspection.git or current.commit != inspection.git.commit:
-            return MigrationResult(
-                ok=False, status="refused", source_root=str(target_root), deleted_checkout=False,
-                error="Source checkout changed during migration. The checkout has been kept.",
-            )
+            return refuse_after_handoff("Source checkout changed during migration. The checkout has been kept.")
 
     # Revalidate ownership immediately before unlinking the previewed artifacts.
     from hermes_cli.bundle_migration.launchers import find_source_cli_shims, find_source_gui_leftovers

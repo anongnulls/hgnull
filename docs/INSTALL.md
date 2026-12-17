@@ -51,7 +51,7 @@ If Git refuses the fetch, preserve the checkout and investigate the branch histo
 
 Migration keeps the checkout unless the last fetch confirms that official `main` contains the commits reachable from `HEAD`, local branches and tags. Before allowing deletion, close editors and stop Git jobs, builds and other writers until migration finishes. The migration lock only coordinates migrations. This requirement also applies to `--yes` and scripted migrations. Use `--keep-checkout` if the checkout cannot stay idle or you need custom refs or other local history.
 
-A downgrade warning blocks checkout deletion, including with `--yes`. Keep the source installation until the replacement has started and successfully opened each affected profile.
+A downgrade warning blocks checkout deletion, including with `--yes`. If a profile has a state database, automatic deletion also requires a matching source and bundle commit and a readable, matching schema. Equal schema versions alone cannot establish support for all session operations. Keep the source installation as a fallback until you have verified the operations you use in each affected profile.
 
 Branch updates and checks use `origin` by default. An existing `upstream` remote does not authorize updates from a second repository. On a fork, verify the upstream URL, then use `hgnull update --sync-upstream` to allow a fast-forward from `upstream/main` for that run. Check both sources first. Run `hgnull update --check --branch main` for `origin/main` and `hgnull update --check --branch main --sync-upstream` for `upstream/main`. Each check reports on one remote.
 

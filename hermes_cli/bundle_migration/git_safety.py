@@ -445,14 +445,33 @@ def assess_downgrade_risk(
 
     bundle_schema = _bundle_schema_version()
     max_db_schema: int | None = None
+    # Equal schema versions do not imply support for the same session operations.
+    same_runtime = bool(
+        source_git and source_git.commit and bundle_commit
+        and re.fullmatch(r"[0-9a-f]{40}", bundle_commit, re.IGNORECASE)
+        and source_git.commit.lower() == bundle_commit.lower()
+    )
+    unverified_profile = False
     for _, home in _profile_homes(hermes_home):
-        ver = _read_state_db_schema_version(home / "state.db")
+        db = home / "state.db"
+        try:
+            db.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            unverified_profile = True
+            continue
+        ver = _read_state_db_schema_version(db)
+        if not same_runtime or ver is None or ver != bundle_schema:
+            unverified_profile = True
         if ver is not None and (max_db_schema is None or ver > max_db_schema):
             max_db_schema = ver
 
     schema_newer = bundle_schema is not None and max_db_schema is not None and max_db_schema > bundle_schema
     if schema_newer:
         reasons.append("state_db_schema_newer")
+    elif source_root is not None and unverified_profile:
+        reasons.append("profile_compatibility_unverified")
 
     warning: str | None = None
     if schema_newer:
@@ -467,6 +486,8 @@ def assess_downgrade_risk(
             f"Your existing source checkout ({src_label}) appears newer than this bundled release "
             f"({bnd_label}). Switching may cause data or schema incompatibility."
         )
+    elif "profile_compatibility_unverified" in reasons:
+        warning = "Profile compatibility is unverified. Keep the source checkout as a fallback."
 
     return DowngradeRisk(
         newer_than_bundle=newer_than_bundle,
