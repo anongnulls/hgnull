@@ -261,6 +261,9 @@ def test_other_home_roots_skip_retired_profiles_and_keep_linked_homes(tmp_path, 
     external = tmp_path / "external-profile"
     external.mkdir()
     (external / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    deep = external / "child"
+    deep.mkdir()
+    (deep / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
     (profiles / "linked").symlink_to(external)
     nested = home / "nested-home"
     nested.mkdir()
@@ -286,6 +289,18 @@ def test_other_home_roots_skip_retired_profiles_and_keep_linked_homes(tmp_path, 
         lambda: install_state.Places(
             markers=(tmp_path / "machine-marker",),
             sources=(lambda: iter((home, profiles / "linked")),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, profiles / "linked" / "child")),),
         ),
     )
     state = inspect_git_state(source, hermes_home=home, git_cmd="git")

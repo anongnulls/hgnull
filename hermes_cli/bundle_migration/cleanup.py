@@ -408,13 +408,24 @@ def _migrate_from_source_locked(
         if not current.safe_to_delete or not inspection.git or current.commit != inspection.git.commit:
             return refuse_after_handoff("Source checkout changed during migration. The checkout has been kept.")
 
-    # Revalidate ownership immediately before unlinking the previewed artifacts.
+    # Revalidate ownership immediately before unlinking the previewed artifacts. A checkout kept because
+    # another hgnull home may use it keeps its checkout-wide launchers and app copies too.
     from hermes_cli.bundle_migration.launchers import find_source_cli_shims, find_source_gui_leftovers
 
-    links = find_source_cli_shims(target_root, home, platform=plat)
+    shared_checkout_keep = bool(
+        inspection.git and "shared_checkout" in inspection.git.keep_reasons
+    )
+    if shared_checkout_keep:
+        warnings.append(
+            "Preserved CLI launchers and app copies because the source checkout may be shared with another hgnull home."
+        )
+        links: tuple[Path, ...] = ()
+        apps: tuple[Path, ...] = ()
+    else:
+        links = tuple(find_source_cli_shims(target_root, home, platform=plat))
+        apps = tuple(find_source_gui_leftovers(target_root, home, running_app_path=running_app_path, platform=plat))
     all_shims = tuple(str(path) for path in links if str(path) in inspection.cli_shims)
     removed_shims = _remove_source_shims(all_shims, platform=plat, warnings=warnings)
-    apps = find_source_gui_leftovers(target_root, home, running_app_path=running_app_path, platform=plat)
     # 4. Remove source-built GUI leftovers (never Electron userData or running bundled app).
     removed_gui = _remove_gui_leftovers(
         tuple(str(app) for app in apps if str(app) in inspection.gui_leftovers),

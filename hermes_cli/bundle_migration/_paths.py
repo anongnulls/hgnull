@@ -108,11 +108,11 @@ def _live_profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
     return homes
 
 
-def _path_key_within(key: str, root_key: str) -> bool:
-    if key == root_key:
-        return True
-    prefix = root_key if root_key.endswith(os.sep) else root_key + os.sep
-    return key.startswith(prefix)
+def _is_immediate_profile_home(
+    candidate: Path, key: str, profile_root: Path, profile_root_key: str
+) -> bool:
+    """True only for a direct child of the profiles directory (not a deeper home via a link)."""
+    return candidate.parent == profile_root or os.path.dirname(key) == profile_root_key
 
 
 def _other_home_roots(hermes_home: Path) -> list[Path]:
@@ -154,7 +154,7 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
                 seen.add(key)
                 found.append(candidate)
                 continue
-            if candidate.is_relative_to(profile_root) or _path_key_within(key, profile_root_key):
+            if _is_immediate_profile_home(candidate, key, profile_root, profile_root_key):
                 continue
             if not stat.S_ISDIR(info.st_mode):
                 continue
