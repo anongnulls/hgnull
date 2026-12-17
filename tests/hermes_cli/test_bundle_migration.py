@@ -195,6 +195,7 @@ def test_inaccessible_profiles_blocks_checkout_deletion(tmp_path, monkeypatch):
         inspection = inspect_source_install(home, bundle_commit=tip)
         assert not inspection.can_delete_checkout
         assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
+        assert "shared_checkout" not in inspection.git.keep_reasons
         result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
         assert result.status == "refused"
         assert "profile_compatibility_unverified" in (result.error or "")
@@ -246,6 +247,50 @@ def test_other_home_keeps_shared_checkout_until_retired(tmp_path, monkeypatch):
     (other / "config.yaml").unlink()
     other.rmdir()
     assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+
+
+def test_other_home_roots_skip_profiles_but_detect_nested_homes(tmp_path, monkeypatch):
+    from hermes_cli import install_state
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / ".hgnull"
+    profiles = home / "profiles"
+    retired = profiles / "retired"
+    retired.mkdir(parents=True)
+    (retired / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    external = tmp_path / "external-profile"
+    external.mkdir()
+    (external / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    (profiles / "linked").symlink_to(external)
+    nested = home / "nested-home"
+    nested.mkdir()
+    (nested / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    source, _tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, retired, profiles / "linked")),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" not in state.keep_reasons
+    assert state.safe_to_delete
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, nested)),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
 
 
 def test_cli_reports_stopped_gateway_and_recovery_after_refusal(tmp_path, monkeypatch, capsys):

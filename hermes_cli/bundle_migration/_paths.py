@@ -108,6 +108,13 @@ def _live_profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
     return homes
 
 
+def _path_key_within(key: str, root_key: str) -> bool:
+    if key == root_key:
+        return True
+    prefix = root_key if root_key.endswith(os.sep) else root_key + os.sep
+    return key.startswith(prefix)
+
+
 def _other_home_roots(hermes_home: Path) -> list[Path]:
     """Independent hgnull home roots named for this account, excluding this home and its profiles.
 
@@ -115,11 +122,9 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
     """
     from hermes_cli import install_state
 
-    profile_homes, profiles_complete = _profile_homes(hermes_home)
-    if not profiles_complete:
-        return [hermes_home]
-    profile_keys = {_norm_path_key(path) for name, path in profile_homes if name != "default"}
     selected = _norm_path_key(hermes_home)
+    profile_root = Path(os.path.abspath(os.path.expanduser(str(hermes_home)))) / "profiles"
+    profile_root_key = _norm_path_key(profile_root)
     found: list[Path] = []
     seen: set[str] = set()
     try:
@@ -135,7 +140,12 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
             candidate = Path(os.path.abspath(os.path.expanduser(str(raw))))
             try:
                 key = _norm_path_key(candidate)
-                if key == selected or key in seen or key in profile_keys:
+                if (
+                    key == selected
+                    or key in seen
+                    or candidate.is_relative_to(profile_root)
+                    or _path_key_within(key, profile_root_key)
+                ):
                     continue
                 info = candidate.lstat()
             except FileNotFoundError:
