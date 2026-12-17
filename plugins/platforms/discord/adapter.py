@@ -431,7 +431,7 @@ def _format_privileged_intents_guidance(*, needs_members: bool) -> str:
             "Fix: https://discord.com/developers/applications → your application "
             "→ Bot → Privileged Gateway Intents → enable the intent(s) listed "
             "above → Save Changes, then restart the gateway.",
-            "Docs: https://github.com/tenignull/hgnull",
+            "Docs: https://github.com/heuraxiom/hgnull",
         ]
     )
     return "\n".join(lines)

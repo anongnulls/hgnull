@@ -1802,7 +1802,7 @@ def register(ctx) -> None:
     ctx.register_platform(
         name="google_chat",
         dashboard_description="Connect the assistant to Google Chat via Cloud Pub/Sub.",
-        docs_url="https://github.com/tenignull/hgnull",
+        docs_url="https://github.com/heuraxiom/hgnull",
         label="Google Chat",
         adapter_factory=lambda cfg: GoogleChatAdapter(cfg),
         check_fn=_check_for_registry,

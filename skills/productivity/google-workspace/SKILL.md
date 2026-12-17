@@ -13,7 +13,7 @@ required_credential_files:
 metadata:
   hermes:
     tags: [Google, Gmail, Calendar, Drive, Sheets, Docs, Contacts, Email, OAuth]
-    homepage: https://github.com/tenignull/hgnull
+    homepage: https://github.com/heuraxiom/hgnull
     related_skills: [himalaya]
 ---
 

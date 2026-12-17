@@ -89,7 +89,7 @@ def test_release_link_requires_matching_source_tag_on_this_commit(tmp_path):
         lookup.assert_called_once_with(["tag", "--points-at", "HEAD"], cwd=tmp_path, timeout=3)
         lookup.return_value = "v1.2.3\nv1.2.3-hgnull.1"
         assert banner.get_latest_release_tag(tmp_path) == (
-            "v1.2.3-hgnull.1", "https://github.com/tenignull/hgnull/tree/v1.2.3-hgnull.1"
+            "v1.2.3-hgnull.1", "https://github.com/heuraxiom/hgnull/tree/v1.2.3-hgnull.1"
         )
 
 

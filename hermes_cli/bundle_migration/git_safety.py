@@ -15,7 +15,7 @@ from hermes_cli.bundle_migration._paths import _norm_path_key, _profile_homes
 from hermes_cli.bundle_migration.models import DowngradeRisk, SourceGitState
 from hermes_platform.resolver.git import resolve_usable_git
 
-_OFFICIAL_ORIGIN_SLUGS = frozenset({"tenignull/hgnull"})
+_OFFICIAL_ORIGIN_SLUGS = frozenset({"heuraxiom/hgnull"})
 _SEMVER_RE = re.compile(
     r"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
@@ -82,7 +82,7 @@ def _parse_porcelain_status(status_out: str) -> tuple[bool, bool]:
 
 
 def is_official_origin_url(url: str | None) -> bool:
-    """True only when *url* points at ``tenignull/hgnull`` on github.com."""
+    """True only when *url* points at ``heuraxiom/hgnull`` on github.com."""
     if not url or not isinstance(url, str):
         return False
     raw = url.strip()
@@ -345,7 +345,7 @@ def inspect_git_state(
         is_worktree=is_worktree,
         is_clean=is_clean,
         has_unpushed_commits=has_unpushed,
-        origin_url="https://github.com/tenignull/hgnull" if official_origin else None,
+        origin_url="https://github.com/heuraxiom/hgnull" if official_origin else None,
         is_official_origin=official_origin,
         branch=branch,
         commit=commit,

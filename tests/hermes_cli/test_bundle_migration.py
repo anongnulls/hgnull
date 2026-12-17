@@ -29,12 +29,12 @@ from tests.hermes_cli.bundle_migration_test_support import (
 
 
 def test_official_origin_url_matching() -> None:
-    assert is_official_origin_url("https://github.com/NousResearch/hermes-agent")
-    assert is_official_origin_url("https://github.com/NousResearch/hermes-agent.git")
-    assert is_official_origin_url("git@github.com:NousResearch/hermes-agent.git")
-    assert is_official_origin_url("ssh://git@github.com/nousresearch/hermes-agent.git")
-    assert not is_official_origin_url("https://github.com/someone-else/hermes-agent.git")
-    assert not is_official_origin_url("git@gitlab.com:NousResearch/hermes-agent.git")
+    assert is_official_origin_url("https://github.com/heuraxiom/hgnull")
+    assert is_official_origin_url("https://github.com/heuraxiom/hgnull.git")
+    assert is_official_origin_url("git@github.com:heuraxiom/hgnull.git")
+    assert is_official_origin_url("ssh://git@github.com/Heuraxiom/Hgnull.git")
+    assert not is_official_origin_url("https://github.com/someone-else/hgnull.git")
+    assert not is_official_origin_url("git@gitlab.com:heuraxiom/hgnull.git")
     assert not is_official_origin_url("")
     assert not is_official_origin_url(None)
 
@@ -181,9 +181,9 @@ def test_unsafe_source_checkouts_refuse_deletion_but_allow_switch_over(
     else:
         source_root = hermes_home / "hermes-agent"
         origin = (
-            "https://github.com/alice/hermes-agent.git"
+            "https://github.com/alice/hgnull.git"
             if dirty_kind == "fork_remote"
-            else "https://github.com/NousResearch/hermes-agent.git"
+            else "https://github.com/heuraxiom/hgnull.git"
         )
         _init_source_repo(source_root, origin_url=origin)
         if dirty_kind == "dirty_file":

@@ -1794,7 +1794,7 @@ def cmd_gui(args: argparse.Namespace):
             print(
                 "  This hgnull came from Homebrew, which does not ship the desktop app's\n"
                 "  source tree, so it cannot be built from this install.\n"
-                "  Install the desktop app from https://github.com/tenignull/hgnull,\n"
+                "  Install the desktop app from https://github.com/heuraxiom/hgnull,\n"
                 "  or run `hgnull desktop` from a source checkout."
             )
         sys.exit(1)

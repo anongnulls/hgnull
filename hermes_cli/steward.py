@@ -41,7 +41,7 @@ STEWARD_UPDATE_MESSAGES = {
         "\n"
         "Manage updates from within the desktop app.\n"
         "Prefer a self-managed source install? See:\n"
-        "  https://github.com/tenignull/hgnull"
+        "  https://github.com/heuraxiom/hgnull"
     ),
     STEWARD_NIX: (
         "✗ This hgnull runs from the Nix store.\n"

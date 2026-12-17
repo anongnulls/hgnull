@@ -24,7 +24,7 @@ BACKEND_SCHEMA = "persistence/sqlite/_schema_ddl.py"
 SCHEMA_SOURCES = (*STATE_MODULES, BACKEND_SCHEMA)  # the state-store modules and the SQLite backend's schema
 # What a clone holds of a target: not its commit, the commit but not every schema object, or all of it.
 Presence = Literal["absent", "partial", "complete"]
-_DOCS = "https://github.com/tenignull/hgnull"
+_DOCS = "https://github.com/heuraxiom/hgnull"
 
 
 def _updater_git(git_cmd, root: Path) -> Callable[..., int]:

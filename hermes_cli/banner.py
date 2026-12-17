@@ -168,7 +168,7 @@ def get_latest_release_tag(repo_dir: Optional[Path] = None) -> Optional[tuple]:
         tags = source_check._git_stdout(["tag", "--points-at", "HEAD"], cwd=rd, timeout=3)
         for tag in (tags or "").splitlines():
             if re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2}-hgnull\.[0-9]+", tag):
-                return tag, f"https://github.com/tenignull/hgnull/tree/{tag}"
+                return tag, f"https://github.com/heuraxiom/hgnull/tree/{tag}"
         return None
     return _memo("_latest_release_cache", _compute) if repo_dir is None else _compute()
 

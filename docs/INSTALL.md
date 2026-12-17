@@ -33,7 +33,7 @@ A local build produces the Python CLI and FastAPI server (`.venv`), the Node/Ink
 Clone the repository and run the install and verification recipes from the repository root:
 
 ```sh
-git clone https://github.com/tenignull/hgnull.git
+git clone https://github.com/heuraxiom/hgnull.git
 cd hgnull
 just install
 just check

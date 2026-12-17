@@ -362,7 +362,7 @@ def register(ctx) -> None:
         target_ref_syntax_fn=parse_nonempty,
         name="ntfy", label="ntfy", adapter_factory=lambda cfg: NtfyAdapter(cfg),
         dashboard_description="Chat with the assistant over ntfy push topics (ntfy.sh or self-hosted).",
-        docs_url="https://github.com/tenignull/hgnull",
+        docs_url="https://github.com/heuraxiom/hgnull",
         check_fn=check_requirements, validate_config=validate_config, is_connected=is_connected,
         required_env=["NTFY_TOPIC"], install_hint="pip install httpx",
         env_enablement_fn=_env_enablement,  # env-only setups show in `gateway status`

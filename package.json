@@ -12,13 +12,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tenignull/hgnull.git"
+    "url": "git+https://github.com/heuraxiom/hgnull.git"
   },
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/tenignull/hgnull/issues"
+    "url": "https://github.com/heuraxiom/hgnull/issues"
   },
-  "homepage": "https://github.com/tenignull/hgnull#readme",
+  "homepage": "https://github.com/heuraxiom/hgnull#readme",
   "devDependencies": {
     "eslint-plugin-perfectionist": "5.12.1",
     "eslint-plugin-unused-imports": "4.4.1",

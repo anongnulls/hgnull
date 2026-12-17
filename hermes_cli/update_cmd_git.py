@@ -7,7 +7,6 @@ test patches on ``update_cmd`` stay effective).
 
 import logging
 import os
-import shlex
 from contextlib import nullcontext, suppress
 import subprocess
 import sys
@@ -29,7 +28,7 @@ _ORPHAN_RESCUE_REF_MAX_AGE_DAYS = 30
 _GIT_TEXT_KW = dict(capture_output=True, text=True, encoding="utf-8", errors="replace",
                    creationflags=windows_hide_flags())
 _BAR = "=" * 68
-_UPSTREAM_ADD_CMD = "git remote add upstream https://github.com/tenignull/hgnull.git"
+_UPSTREAM_ADD_CMD = "git remote add upstream https://github.com/heuraxiom/hgnull.git"
 
 
 def _git_ok(git_cmd, args, cwd, **kw) -> bool:
@@ -272,12 +271,12 @@ def _print_parked_branch_kept_notice(current_branch: str, target_branch: str, un
 
 
 OFFICIAL_REPO_URLS = {
-    "https://github.com/tenignull/hgnull.git",
-    "git@github.com:tenignull/hgnull.git",
-    "https://github.com/tenignull/hgnull",
-    "git@github.com:tenignull/hgnull",
+    "https://github.com/heuraxiom/hgnull.git",
+    "git@github.com:heuraxiom/hgnull.git",
+    "https://github.com/heuraxiom/hgnull",
+    "git@github.com:heuraxiom/hgnull",
 }
-OFFICIAL_REPO_URL = "https://github.com/tenignull/hgnull.git"
+OFFICIAL_REPO_URL = "https://github.com/heuraxiom/hgnull.git"
 SKIP_UPSTREAM_PROMPT_FILE = ".skip_upstream_prompt"
 
 
@@ -342,7 +341,7 @@ def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, i
     from hermes_cli.update_cmd import _add_upstream_remote, _mark_skip_upstream_prompt
     print(
         "\nℹ Your fork is not tracking the official hgnull repository.\n"
-        "  This means you may miss updates from tenignull/hgnull.\n"
+        "  This means you may miss updates from heuraxiom/hgnull.\n"
     )
     if assume_yes or (input_fn is None and not (sys.stdin.isatty() and sys.stdout.isatty())):
         print(f"  Skipping upstream setup (non-interactive run).\n  Add it later with: {_UPSTREAM_ADD_CMD}")
@@ -363,7 +362,7 @@ def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, i
     if not _add_upstream_remote(git_cmd, cwd):
         print("  ✗ Failed to add upstream remote. Skipping upstream sync.")
         return False
-    print("  ✓ Added upstream: https://github.com/tenignull/hgnull.git")
+    print("  ✓ Added upstream: https://github.com/heuraxiom/hgnull.git")
     return True
 
 
@@ -499,18 +498,13 @@ def _has_http_code(stderr: str, *codes: str) -> bool:
 
 
 def _damaged_checkout_message(root: Path) -> str:
-    """The repair for a checkout git rejects: the installer pointed at THIS checkout (a bare one-liner
-    would rebuild the default directory and leave a ``--dir`` install broken)."""
-    if sys.platform == "win32":
-        quoted = "'" + str(root).replace("'", "''") + "'"
-        repair = ("& ([scriptblock]::Create((irm https://github.com/tenignull/hgnull)))"
-                  f" -InstallDir {quoted}")
-    else:
-        repair = f"curl -fsSL https://github.com/tenignull/hgnull | bash -s -- --dir {shlex.quote(str(root))}"
-    return (f"✗ This hgnull checkout's git data is damaged (git no longer recognizes {root / '.git'}),"
-            " so it cannot be updated in place.\n"
-            "  Run the installer again to repair it; it moves the damaged checkout aside and keeps"
-            f" your config and chats:\n    {repair}")
+    """Keep local work recoverable and point to the source installation guide."""
+    return (
+        f"✗ This hgnull checkout's git data is damaged (git no longer recognizes {root / '.git'}).\n"
+        "  Keep this directory until you have recovered any local changes. "
+        "Install into a fresh directory using the source guide:\n"
+        "    https://github.com/heuraxiom/hgnull/blob/main/docs/INSTALL.md"
+    )
 
 
 def _checkout_rejected_by_git(stderr: str, git_cmd, root: Path) -> bool:
@@ -564,7 +558,7 @@ _FETCH_FAILURE_RULES = (
     # key (or lack of one) was the cause (#82169).
     (lambda s: "Permission denied (publickey)" in s or "Host key verification failed" in s,
      "✗ SSH authentication failed — check your SSH key is added to GitHub, or switch"
-     " `origin` to HTTPS: `git remote set-url origin https://github.com/tenignull/hgnull.git`."),
+     " `origin` to HTTPS: `git remote set-url origin https://github.com/heuraxiom/hgnull.git`."),
 )
 
 

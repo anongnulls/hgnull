@@ -204,7 +204,7 @@ def _setup_webhooks():
     print_warning("   internet. For security, run the gateway in a sandboxed environment")
     print_warning("   (Docker, VM, etc.) to limit blast radius from prompt injection.")
     print()
-    _info("   Full guide: https://github.com/tenignull/hgnull", None)
+    _info("   Full guide: https://github.com/heuraxiom/hgnull", None)
     _save_port("WEBHOOK_PORT", prompt_text("Webhook port (default 8644)"), "8644")
     save_prompted("WEBHOOK_SECRET", "Global HMAC secret (shared across all routes)", password=True,
                    success_msg="Webhook secret saved",
@@ -217,7 +217,7 @@ def _setup_webhooks():
           "   2. Point your service (GitHub, GitLab, etc.) at:",
           "      http://your-server:8644/webhooks/<route-name>", None,
           "   Route configuration guide:",
-          "   https://github.com/tenignull/hgnull",
+          "   https://github.com/heuraxiom/hgnull",
           None,
           # Printed twice upstream; kept verbatim for output parity.
           "   Open config in your editor:  hgnull config edit",

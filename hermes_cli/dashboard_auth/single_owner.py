@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from hermes_cli.dashboard_auth.registry import list_session_providers
 
-DOCS_URL = "https://github.com/tenignull/hgnull"
+DOCS_URL = "https://github.com/heuraxiom/hgnull"
 
 
 def multi_account_providers() -> list[str]:

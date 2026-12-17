@@ -2,7 +2,7 @@
 
 > **Independent Community Fork:** `hgnull` is an independent, [MIT-licensed](LICENSE) community fork of [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). It is **not** affiliated with, endorsed by, or sponsored by Nous Research.
 >
-> **100% Source-Only / Zero Prebuilt Binaries / No Official npm, PyPI, crates.io, or Homebrew Packages:** The ONLY canonical source for `hgnull` is `https://github.com/tenignull/hgnull`. Do not install prebuilt installers, DMGs, binaries, or third-party registry packages claiming to be `hgnull`. Always clone directly from Git and verify signed release tags with `git verify-tag` (never trust unsigned `/archive/*.tar.gz` tarballs). Maintainer SSH signing key fingerprint: `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`.
+> **100% Source-Only / Zero Prebuilt Binaries / No Official npm, PyPI, crates.io, or Homebrew Packages:** The ONLY canonical source for `hgnull` is `https://github.com/heuraxiom/hgnull`. Do not install prebuilt installers, DMGs, binaries, or third-party registry packages claiming to be `hgnull`. Always clone directly from Git and verify signed release tags with `git verify-tag` (never trust unsigned `/archive/*.tar.gz` tarballs). Maintainer SSH signing key fingerprint: `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`.
 
 Before building, [verify the baseline tag and current commit](SECURITY.md#verify-a-fresh-clone).
 
@@ -23,7 +23,7 @@ Required toolchain on macOS and Linux:
 - **Linux (`just check`):** GCC, `iproute2`, `util-linux`, `strace`, and unprivileged user/network namespaces
 
 ```sh
-git clone https://github.com/tenignull/hgnull.git
+git clone https://github.com/heuraxiom/hgnull.git
 cd hgnull
 just install
 just build

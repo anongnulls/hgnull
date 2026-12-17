@@ -264,7 +264,7 @@ def interactive_setup() -> None:
         "1. Open https://discord.com/developers/applications → New Application",
         "2. Open the Bot page → Reset Token → copy the token",
         "The setup wizard checks the token, the intents and the invite link for you next.",
-        "Guide: https://github.com/tenignull/hgnull",
+        "Guide: https://github.com/heuraxiom/hgnull",
     ):
         print_info(line)
     token, check = _prompt_checked_token(prompt)

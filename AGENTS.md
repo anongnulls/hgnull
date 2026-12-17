@@ -7,7 +7,7 @@ macOS 14+ additionally requires Xcode Command Line Tools and `sandbox-exec`.
 Linux checks require GCC, `iproute2`, `util-linux`, `strace`, and unprivileged user/network namespaces.
 
 ```sh
-git clone https://github.com/tenignull/hgnull.git
+git clone https://github.com/heuraxiom/hgnull.git
 cd hgnull
 just install
 just build

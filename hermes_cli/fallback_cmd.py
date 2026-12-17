@@ -145,7 +145,7 @@ def cmd_fallback_list(args) -> None:
     if dropped := describe_dropped_fallback_entries(config):
         print_dropped_entries(dropped, len(chain))
     print("  Tried in order when the primary fails (rate-limit, 5xx, connection errors).")
-    print("  Docs: https://github.com/tenignull/hgnull")
+    print("  Docs: https://github.com/heuraxiom/hgnull")
 
 
 def cmd_fallback_add(args) -> None:

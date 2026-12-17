@@ -414,7 +414,7 @@ stdenv.mkDerivation (finalAttrs: {
 
   meta = with lib; {
     description = "hgnull — local-first AI agent CLI, TUI, and dashboard";
-    homepage = "https://github.com/tenignull/hgnull";
+    homepage = "https://github.com/heuraxiom/hgnull";
     mainProgram = "hgnull";
     # hgnull source is MIT; runtime dependencies include weak-copyleft
     # libraries (e.g. pi-heif LGPL-3.0-or-later, certifi/pathspec MPL-2.0)

@@ -591,7 +591,7 @@ def register(ctx):
     ctx.register_platform(
         name="irc",
         dashboard_description="Relay messages between an IRC channel (or DMs) and the assistant.",
-        docs_url="https://github.com/tenignull/hgnull",
+        docs_url="https://github.com/heuraxiom/hgnull",
         label="IRC",
         adapter_factory=IRCAdapter,
         check_fn=check_requirements,
