@@ -17,6 +17,8 @@ explicit `--push` and an authenticated Docker client.
 
 ## Quick start (build from source)
 
+Already have a clone? [Check the remote address](docs/INSTALL.md#existing-clones) before updating or migrating.
+
 Required toolchain on macOS and Linux:
 - Git, Bash, `just` 1.59.0, Python 3.14.11, `uv` 0.13.15, Node.js 26.15.0, and `pnpm` 12.29.0
 - **macOS (14+):** Xcode Command Line Tools and `sandbox-exec`

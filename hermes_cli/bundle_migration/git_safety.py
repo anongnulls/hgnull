@@ -159,6 +159,7 @@ def _run_git(source_root: Path, *args: str, git_cmd: str | None = None) -> tuple
         proc = subprocess.run(
             [exe, "-C", str(source_root), *args],
             stdin=subprocess.DEVNULL,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -192,7 +193,7 @@ def read_checkout_version(source_root: Path) -> str | None:
 
 
 def _has_unpushed_commits(source_root: Path, *, git_cmd: str | None = None) -> tuple[bool, str | None]:
-    """Fail-closed check for commits not present on ``origin`` or any branch upstream."""
+    """Require local history to be covered by main fetched from the official repository."""
     rc_refs, out_refs = _run_git(
         source_root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin", git_cmd=git_cmd
     )
@@ -210,6 +211,28 @@ def _has_unpushed_commits(source_root: Path, *, git_cmd: str | None = None) -> t
         return True, "git_inspection_failed"
     if int(out_rem) > 0:
         return True, "unpushed_commits"
+    # Repointing origin leaves all its tracking refs in place. Only count the
+    # main tip recorded by a fetch from the canonical repository. Stay offline.
+    fetch_head = source_root / ".git" / "FETCH_HEAD"
+    try:
+        if fetch_head.is_symlink() or not fetch_head.is_file():
+            return True, "unverified_remote_refs"
+        with fetch_head.open(encoding="utf-8", errors="replace") as stream:
+            tip, _, description = stream.readline().rstrip("\r\n").split("\t", 2)
+    except (OSError, ValueError):
+        return True, "unverified_remote_refs"
+    prefix = "branch 'main' of "
+    if (not re.fullmatch(r"[0-9a-f]{40}", tip) or not description.startswith(prefix)
+            or not is_official_origin_url(description[len(prefix):])):
+        return True, "unverified_remote_refs"
+    rc, tracked = _run_git(source_root, "rev-parse", "--verify", "refs/remotes/origin/main", git_cmd=git_cmd)
+    if rc or tracked != tip:
+        return True, "unverified_remote_refs"
+    rc, count = _run_git(
+        source_root, "rev-list", "--count", "HEAD", "--branches", "--tags", "--not", tip, git_cmd=git_cmd
+    )
+    if rc or count != "0":
+        return True, "unverified_remote_refs"
     return False, None
 
 

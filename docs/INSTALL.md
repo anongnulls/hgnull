@@ -30,6 +30,21 @@ A local build produces the Python CLI and FastAPI server (`.venv`), the Node/Ink
 
 ## 2. Building and installing
 
+### Existing clones
+
+Git keeps the original remote URL after a repository transfer or rename. Before updating or migrating an existing checkout, run `git remote -v` in the repository. If `origin` has one fetch URL and points to a previous location of the official repository, change it to the current address. Leave personal forks and mirrors intact.
+
+```sh
+git remote set-url origin https://github.com/heuraxiom/hgnull.git
+git remote -v
+```
+
+For SSH, use `git@github.com:heuraxiom/hgnull.git` instead. Check both fetch and push URLs. If `origin` has exactly one explicit push URL and it points to the same official repository, update it with `git remote set-url --push origin <url>`. For multiple fetch or push URLs, use `git config --local --edit` to change only the affected entries. The updater and migration tool use the current repository address to recognize official checkouts. These commands leave local branches and uncommitted changes intact.
+
+After verifying the address, run `git fetch origin main` before migrating. Migration keeps the checkout if the last fetch cannot confirm that the official main branch contains all local commits. Use `--keep-checkout` to migrate without removing the source. When updating a fork, publishing changes to `origin` requires separate confirmation, even with `--yes`.
+
+### Fresh clones
+
 Clone the repository and run the install and verification recipes from the repository root:
 
 ```sh

@@ -40,6 +40,23 @@ def test_official_origin_url_matching() -> None:
 
 
 
+def test_repointed_origin_does_not_make_cached_commits_recoverable(tmp_path):
+    source = tmp_path / "hgnull"
+    tip = _init_source_repo(source, origin_url="https://github.com/example/hgnull.git")
+    record = source / ".git" / "FETCH_HEAD"
+    record.write_text(f"{tip}\t\tbranch 'main' of https://github.com/example/hgnull\n")
+    _git(source, "remote", "set-url", "origin", "https://github.com/heuraxiom/hgnull.git")
+    def inspect():
+        return inspect_git_state(source, hermes_home=tmp_path, git_cmd="git")
+
+    assert not inspect().safe_to_delete
+    record.write_text(f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
+    assert inspect().safe_to_delete
+    _git(source, "commit", "--allow-empty", "-m", "local work")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert not inspect().safe_to_delete
+
+
 def test_semver_version_comparison() -> None:
     assert compare_versions("0.25.0", "0.24.0") == 1
     assert compare_versions("0.24.0", "0.25.0") == -1
@@ -555,7 +572,7 @@ def test_gitignored_local_files_block_deletion_while_disposable_caches_allow_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, hermes_home = _seed_hermes_home(tmp_path, monkeypatch)
-    source_root = hermes_home / "hermes-agent"
+    source_root = hermes_home / "hgnull"
     _init_source_repo(source_root)
     (source_root / ".gitignore").write_text("__pycache__/\n.env\nlocal-notes/\n", encoding="utf-8")
     _git(source_root, "add", ".gitignore")
@@ -563,6 +580,9 @@ def test_gitignored_local_files_block_deletion_while_disposable_caches_allow_it(
     sha = _git(source_root, "rev-parse", "HEAD")
     _git(source_root, "update-ref", "refs/remotes/origin/main", sha)
 
+    (source_root / ".git" / "FETCH_HEAD").write_text(
+        f"{sha}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n"
+    )
     # Disposable __pycache__ alone still counts as clean & safe to delete.
     pycache = source_root / "hermes_cli" / "__pycache__"
     pycache.mkdir(parents=True)

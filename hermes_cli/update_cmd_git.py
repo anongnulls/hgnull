@@ -329,9 +329,9 @@ def _mark_skip_upstream_prompt():
         (get_hermes_home() / SKIP_UPSTREAM_PROMPT_FILE).touch()
 
 
-def _sync_fork_with_upstream(git_cmd: list[str], cwd: Path) -> bool:
+def _sync_fork_with_upstream(git_cmd: list[str], cwd: Path, head: str) -> bool:
     """Push updated main to origin (sync fork); True on success."""
-    return _git_ok(git_cmd, ["push", "origin", "main", "--force-with-lease"], cwd, network=True)
+    return _git_ok(git_cmd, ["push", "origin", f"{head}:refs/heads/main"], cwd, network=True)
 
 
 def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, input_fn) -> bool:
@@ -469,7 +469,7 @@ def _sync_with_upstream_if_needed(git_cmd: list[str], cwd: Path, *, assume_yes: 
     return True
 
 
-def _push_synced_fork(git_cmd: list[str], cwd: Path) -> None:
+def _push_synced_fork(git_cmd: list[str], cwd: Path, *, assume_yes: bool = False, input_fn=None) -> None:
     """Publish an upstream sync to the fork's main once the update is validated.
 
     Pushes only when local HEAD is upstream/main and strictly ahead of origin/main, i.e. this run
@@ -483,8 +483,20 @@ def _push_synced_fork(git_cmd: list[str], cwd: Path) -> None:
         return
     if origin and not _git_ok(git_cmd, ["merge-base", "--is-ancestor", origin, head], cwd):
         return
+    # A renamed origin can look like a fork. Local update consent never
+    # grants permission to publish, including in unattended runs.
+    if assume_yes or (input_fn is None and not (sys.stdin.isatty() and sys.stdout.isatty())):
+        print("  Local update complete. No changes were pushed to origin.")
+        return
+    prompt = f"Publish commit {head[:12]} to main on origin? [y/N]"
+    try:
+        answer = input_fn(prompt, "n") if input_fn is not None else input(prompt + " ")
+    except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
+        return
+    if not answer or answer.strip().lower() not in {"y", "yes"}:
+        return
     print("→ Syncing fork...")
-    if _sync_fork_with_upstream(git_cmd, cwd):
+    if _sync_fork_with_upstream(git_cmd, cwd, head):
         print("  ✓ Fork synced with upstream")
     else:
         print(

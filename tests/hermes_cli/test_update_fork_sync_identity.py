@@ -70,7 +70,17 @@ def test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_o
     # The tree-move marker names the merged commit: a killed merge is repaired toward it.
     assert armed == [commits[2]]
     # The deferred fork push checks HEAD against the same remote-tracking commit, not the shadow.
-    _push_synced_fork(["git"], clone)
+    _push_synced_fork(["git"], clone, assume_yes=True, input_fn=lambda *_: pytest.fail("unexpected prompt"))
+    assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+    _push_synced_fork(["git"], clone, input_fn=lambda *_: "n")
+    assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+
+    def confirm(prompt, default):
+        assert commits[2][:12] in prompt and default == "n"
+        _git(clone, "commit", "--allow-empty", "-m", "concurrent work")
+        return "yes"
+
+    _push_synced_fork(["git"], clone, input_fn=confirm)
     assert _git(origin, "rev-parse", "refs/heads/main") == commits[2]
 
 
