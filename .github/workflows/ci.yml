@@ -112,6 +112,23 @@ jobs:
           .venv/bin/python tests/test_privacy_audit.py
           .venv/bin/python tests/test_sync_upstream.py
 
+      - name: Test repository moves and source update selection
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          HGNULL_HOME: ${{ runner.temp }}/migration-test-home
+        run: |
+          uv run --locked --group dev python -m pytest -q \
+            tests/hermes_cli/test_bundle_migration.py::test_official_origin_url_matching \
+            tests/hermes_cli/test_bundle_migration.py::test_repointed_origin_does_not_make_cached_commits_recoverable \
+            tests/hermes_cli/test_bundle_migration.py::test_confirmation_cannot_upgrade_keep_to_delete \
+            tests/hermes_cli/test_bundle_migration.py::test_newer_profile_keeps_clean_canonical_checkout \
+            tests/hermes_cli/test_update_channel.py::test_canonical_source_follows_main_unless_configured \
+            tests/hermes_cli/test_update_fork_sync_identity.py::test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_or_merges \
+            tests/hermes_cli/test_update_target_identity.py::test_unavailable_upstream_check_does_not_fall_back_to_origin \
+            tests/hermes_cli/test_update_target_identity.py::test_sync_upstream_is_explicit \
+            tests/hermes_cli/test_update_target_identity.py::test_existing_upstream_requires_opt_in \
+            tests/hermes_cli/test_update_target_identity.py::test_branch_update_uses_real_refs_and_completion_request
+
       - name: Verify the managed Node runtime and optional npm tool
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/pm-tests

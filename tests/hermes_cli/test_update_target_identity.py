@@ -110,7 +110,7 @@ def test_sync_upstream_is_explicit():
 
 
 @pytest.mark.parametrize("check,behind", [(False, False), (False, True), (True, True)])
-def test_existing_upstream_requires_opt_in(update_tree, check, behind):
+def test_existing_upstream_requires_opt_in(update_tree, check, behind, monkeypatch):
     t = update_tree
     git(t.clone, "checkout", "-q", "main")
     t.args.channel = "main"
@@ -119,6 +119,17 @@ def test_existing_upstream_requires_opt_in(update_tree, check, behind):
     git(t.origin.parent, "clone", "-q", str(t.origin), str(upstream))
     git(t.clone, "remote", "add", "upstream", str(upstream))
     git(t.origin, "reset", "--hard", t.wanted if behind else t.base)
+    run = subprocess.run
+
+    def forward(command, *args, **kwargs):
+        from hermes_cli.update_custody import git_subcommand
+
+        if git_subcommand(command[1:]) in {"fetch", "ls-remote", "pull", "push"}:
+            assert "upstream" not in command and str(upstream) not in command
+            assert "--all" not in command
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", forward)
     cli_main.cmd_update(t.args)
     assert git(t.clone, "rev-parse", "HEAD") == (t.wanted if behind and not check else t.base)
     assert not git(t.clone, "for-each-ref", "refs/remotes/upstream")

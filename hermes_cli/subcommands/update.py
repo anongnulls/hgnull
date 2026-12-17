@@ -91,8 +91,8 @@ def build_update_parser(subparsers, *, cmd_update: Callable) -> None:
             "Persist the update channel for THIS install (recorded per "
             "install in config.yaml under update.installs). Names are resolved "
             "from the release archive, not a built-in list. Official source "
-            "checkouts default to 'stable' (the latest published vX.Y.Z "
-            "release, exact commit); 'main' follows the source branch. "
+            "checkouts follow 'main' by default. Use --set-channel stable "
+            "to track published releases when available. "
             "Package channels are baked into their identities."
         ),
     )

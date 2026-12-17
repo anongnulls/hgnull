@@ -91,6 +91,33 @@ def test_confirmation_cannot_upgrade_keep_to_delete(tmp_path, monkeypatch, capsy
     assert cli.cleanup_source_install_cli(SimpleNamespace(source_root=str(source))) == 0
 
 
+def test_newer_profile_keeps_clean_canonical_checkout(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source = home / "hgnull"
+    _init_source_repo(source)
+    (source / "gnull-contract.json").write_text(json.dumps({"name": "hgnull", "envPrefix": "HGNULL"}))
+    _git(source, "add", "gnull-contract.json")
+    _git(source, "commit", "-m", "managed checkout")
+    tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", tip)
+    (source / ".git" / "FETCH_HEAD").write_text(
+        f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    assert inspect_source_install(home).can_delete_checkout
+    with sqlite3.connect(home / "state.db") as db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (11)")
+    db.close()
+    inspection = inspect_source_install(home)
+    assert inspection.git.safe_to_delete and inspection.downgrade_risk.schema_newer
+    assert not inspection.can_delete_checkout
+    result = migrate_from_source(hermes_home=home, delete_checkout=True)
+    assert result.status == "refused" and "state_db_schema_newer" in result.error
+    assert (source / ".git").is_dir()
+
+
 def test_semver_version_comparison() -> None:
     assert compare_versions("0.25.0", "0.24.0") == 1
     assert compare_versions("0.24.0", "0.25.0") == -1

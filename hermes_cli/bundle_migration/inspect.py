@@ -139,7 +139,7 @@ def inspect_source_install(
         dangling_shims=tuple(str(p) for p in dangling_shims),
         gui_leftovers=gui_leftovers,
         stale_install_keys=stale_keys,
-        can_delete_checkout=git_state.safe_to_delete,
+        can_delete_checkout=git_state.safe_to_delete and not risk.reasons,
         warnings=tuple(warnings),
         running_gateway_start_times=running_start_times,
     )

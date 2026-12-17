@@ -278,7 +278,8 @@ def _migrate_from_source_locked(
         )
 
     if delete_checkout and not inspection.can_delete_checkout:
-        reasons = ", ".join(inspection.git.keep_reasons) if inspection.git else "unsafe_checkout"
+        reasons = ", ".join(inspection.downgrade_risk.reasons or
+                            (inspection.git.keep_reasons if inspection.git else ("unsafe_checkout",)))
         return MigrationResult(
             ok=False,
             status="refused",
@@ -370,9 +371,19 @@ def _migrate_from_source_locked(
         )
 
     if delete_checkout and inspection.can_delete_checkout:
-        from hermes_cli.bundle_migration.git_safety import inspect_git_state
+        from hermes_cli.bundle_migration.git_safety import assess_downgrade_risk, inspect_git_state
 
         current = inspect_git_state(target_root, hermes_home=home, git_cmd=git_cmd)
+        # A gateway may have upgraded the profile while it was shutting down.
+        risk = assess_downgrade_risk(
+            target_root, home, source_git=current, bundle_version=bundle_version,
+            bundle_commit=bundle_commit, bundle_commit_date=bundle_commit_date, git_cmd=git_cmd,
+        )
+        if risk.reasons:
+            return MigrationResult(
+                ok=False, status="refused", source_root=str(target_root), deleted_checkout=False,
+                error=f"Source checkout retained. {risk.warning}",
+            )
         if not current.safe_to_delete or not inspection.git or current.commit != inspection.git.commit:
             return MigrationResult(
                 ok=False, status="refused", source_root=str(target_root), deleted_checkout=False,
