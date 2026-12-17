@@ -478,6 +478,69 @@ def test_failed_checkout_removal_preserves_handoff_record(tmp_path, monkeypatch)
     assert source.exists()
 
 
+def test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli.bundle_migration import cleanup, service_handoff
+    from hermes_cli.bundle_migration.models import SourceServiceRef
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    source, _ = _clean_managed_checkout(home)
+    inspection = SimpleNamespace(
+        found=True,
+        source_root=str(source),
+        hermes_home=str(home),
+        services=(
+            SourceServiceRef(kind="systemd_user", profile="default", identifier="hermes-gateway", path=None),
+        ),
+        running_gateway_pids=(4242,),
+        running_gateway_start_times=((4242, 100.0),),
+        running_gateway_allowed_roots=(),
+        downgrade_risk=SimpleNamespace(reasons=(), warning=None),
+        git=None,
+        can_delete_checkout=False,
+        live_work_units=(),
+        warnings=(),
+        cli_shims=(),
+        gui_leftovers=(),
+        stale_install_keys=(),
+    )
+    monkeypatch.setattr(cleanup, "inspect_source_install", lambda *args, **kwargs: inspection)
+    monkeypatch.setattr(cleanup, "is_valid_source_checkout", lambda *args, **kwargs: True)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        gateway_status,
+        "terminate_pid",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not signal")),
+    )
+    monkeypatch.setattr(
+        service_handoff,
+        "_write_planned_stop_markers",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("profile listing denied")),
+    )
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        require_compatible_switch=True,
+        remove_service_fn=lambda *args, **kwargs: True,
+        reregister_service_fn=lambda *args, **kwargs: True,
+        platform="linux",
+    )
+    assert result.ok is False
+    assert result.status == "refused"
+    assert result.removed_services == ("systemd_user:hermes-gateway",)
+    assert result.reregistered_services == ("default",)
+    assert result.stopped_pids == ()
+    assert any("Could not enumerate hgnull profiles" in warning for warning in result.warnings)
+    assert any("refusing to signal it" in warning for warning in result.warnings)
+    assert "could not stop source gateway PID(s): 4242" in (result.error or "")
+    assert source.exists()
+
+
 def test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged(tmp_path, monkeypatch):
     from contextlib import closing
     from hermes_cli.bundle_migration import git_safety

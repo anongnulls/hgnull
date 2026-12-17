@@ -359,8 +359,15 @@ def _stop_source_gateway_pids(
             continue
         if action != "signal":
             continue
+        try:
+            _write_planned_stop_markers(pid, start_time, hermes_home)
+        except (OSError, RuntimeError) as exc:
+            warnings.append(
+                f"Could not enumerate hgnull profiles to record the planned stop for gateway PID {pid}: {exc}; "
+                "refusing to signal it."
+            )
+            break
         targets.append((pid, start_time))
-        _write_planned_stop_markers(pid, start_time, hermes_home)
         if os.name != "nt":
             try:
                 terminate_pid(pid, expected_start_time=start_time)
