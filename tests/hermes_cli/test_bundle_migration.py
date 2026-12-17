@@ -249,7 +249,7 @@ def test_other_home_keeps_shared_checkout_until_retired(tmp_path, monkeypatch):
     assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
 
 
-def test_other_home_roots_skip_profiles_but_detect_nested_homes(tmp_path, monkeypatch):
+def test_other_home_roots_skip_retired_profiles_and_keep_linked_homes(tmp_path, monkeypatch):
     from hermes_cli import install_state
     from hermes_cli.bundle_migration import git_safety
 
@@ -273,12 +273,24 @@ def test_other_home_roots_skip_profiles_but_detect_nested_homes(tmp_path, monkey
         "machine_places",
         lambda: install_state.Places(
             markers=(tmp_path / "machine-marker",),
-            sources=(lambda: iter((home, retired, profiles / "linked")),),
+            sources=(lambda: iter((home, retired)),),
         ),
     )
     state = inspect_git_state(source, hermes_home=home, git_cmd="git")
     assert "shared_checkout" not in state.keep_reasons
     assert state.safe_to_delete
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, profiles / "linked")),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
 
     monkeypatch.setattr(
         install_state,

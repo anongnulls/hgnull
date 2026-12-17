@@ -140,12 +140,7 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
             candidate = Path(os.path.abspath(os.path.expanduser(str(raw))))
             try:
                 key = _norm_path_key(candidate)
-                if (
-                    key == selected
-                    or key in seen
-                    or candidate.is_relative_to(profile_root)
-                    or _path_key_within(key, profile_root_key)
-                ):
+                if key == selected or key in seen:
                     continue
                 info = candidate.lstat()
             except FileNotFoundError:
@@ -155,8 +150,11 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
                 found.append(candidate)
                 continue
             if stat.S_ISLNK(info.st_mode):
+                # A linked profile can still be a gateway service's HGNULL_HOME, so keep linked homes.
                 seen.add(key)
                 found.append(candidate)
+                continue
+            if candidate.is_relative_to(profile_root) or _path_key_within(key, profile_root_key):
                 continue
             if not stat.S_ISDIR(info.st_mode):
                 continue
