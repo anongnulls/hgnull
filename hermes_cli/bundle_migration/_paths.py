@@ -115,6 +115,10 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
     """
     from hermes_cli import install_state
 
+    profile_homes, profiles_complete = _profile_homes(hermes_home)
+    if not profiles_complete:
+        return [hermes_home]
+    profile_keys = {_norm_path_key(path) for name, path in profile_homes if name != "default"}
     selected = _norm_path_key(hermes_home)
     found: list[Path] = []
     seen: set[str] = set()
@@ -131,7 +135,7 @@ def _other_home_roots(hermes_home: Path) -> list[Path]:
             candidate = Path(os.path.abspath(os.path.expanduser(str(raw))))
             try:
                 key = _norm_path_key(candidate)
-                if key == selected or key in seen or candidate.is_relative_to(hermes_home):
+                if key == selected or key in seen or key in profile_keys:
                     continue
                 info = candidate.lstat()
             except FileNotFoundError:

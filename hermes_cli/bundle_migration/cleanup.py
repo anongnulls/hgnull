@@ -286,7 +286,10 @@ def _migrate_from_source_locked(
             status="refused",
             source_root=str(target_root),
             deleted_checkout=False,
-            error=f"Refusing to migrate {target_root}: could not enumerate hgnull profiles under {home}.",
+            error=(
+                f"Refusing to migrate {target_root}: profile_compatibility_unverified; "
+                f"could not enumerate hgnull profiles under {home}."
+            ),
             warnings=tuple(warnings),
         )
 
