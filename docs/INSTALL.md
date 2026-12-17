@@ -41,9 +41,9 @@ git remote -v
 
 For SSH, use `git@github.com:heuraxiom/hgnull.git` instead. Check both fetch and push URLs. If `origin` has exactly one explicit push URL and it points to the same official repository, update it with `git remote set-url --push origin <url>`. For multiple fetch or push URLs, use `git config --local --edit` to change only the affected entries. The updater and migration tool use the current repository address to recognize official checkouts. These commands leave local branches and uncommitted changes intact.
 
-After verifying the address, run `git fetch origin main` before migrating. Migration keeps the checkout unless the last fetch confirms that official `main` contains the commits reachable from `HEAD`, local branches and tags. Use `--keep-checkout` if you need custom refs or other local history.
+After verifying the address, run `git fetch origin main` before migrating. Migration keeps the checkout unless the last fetch confirms that official `main` contains the commits reachable from `HEAD`, local branches and tags. Before allowing deletion, close editors and stop Git jobs, builds and other writers until migration finishes. The migration lock only coordinates migrations. This requirement also applies to `--yes` and scripted migrations. Use `--keep-checkout` if the checkout cannot stay idle or you need custom refs or other local history.
 
-Fork updates require separate confirmation of the commit and push destination. With `--yes`, different fetch and push URLs, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
+Fork updates require separate confirmation of the commit and push destination. With `--yes`, `--gateway`, a paused gateway, `GIT_CONFIG` set, different fetch and push URLs, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
 
 ### Fresh clones
 

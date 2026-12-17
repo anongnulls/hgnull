@@ -1155,9 +1155,13 @@ def _pull_updates(
         _rollback_if_pulled_syntax_error(
             git_cmd, pre_sync_sha or pre_pull_sha, rollback_branch=rollback_branch,
             _windows_gateway_resume=_windows_gateway_resume)
+        # A gateway can be paused for the update. Never relay publication
+        # prompts through it or treat a skipped prompt as permission.
         if sync_upstream:
-            # Only a validated update is published to the fork (#97052 sync, after the commit point).
-            _push_synced_fork(git_cmd, _m().PROJECT_ROOT, assume_yes=assume_yes, input_fn=gw_input_fn)
+            if gw_input_fn is not None or (_windows_gateway_resume or {}).get("resume_needed"):
+                print("  Gateway update in progress. Publish fork changes manually after restart.")
+            else:
+                _push_synced_fork(git_cmd, _m().PROJECT_ROOT, assume_yes=assume_yes)
         update_succeeded = True
     finally:
         if auto_stash_ref is not None:

@@ -63,6 +63,9 @@ def _confirm_cli_migration(
         will_delete = inspection.can_delete_checkout and not keep_checkout
         verb = "DELETE" if will_delete else "keep"
         print(f"Target source checkout: {inspection.source_root} (will {verb})")
+        if will_delete:
+            print("Close editors and stop Git jobs and other writers until migration finishes. "
+                  "If the checkout cannot stay idle, cancel and use --keep-checkout.")
     if inspection.services:
         print(f"Source services to replace: {', '.join(s.identifier for s in inspection.services)}")
     if inspection.downgrade_risk.warning:
@@ -149,6 +152,11 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
             res = MigrationResult(ok=True, status="nothing_to_migrate", source_root=None, deleted_checkout=False)
             print(json.dumps(res.to_dict()) if as_json else "Nothing to migrate.")
             return 0
+        # A fetch during confirmation may make a checkout eligible for
+        # removal. Never upgrade a displayed KEEP action to DELETE.
+        keep_checkout = keep_checkout or not inspection.source_root or not inspection.can_delete_checkout
+        if not keep_checkout:
+            explicit_src = Path(inspection.source_root)
         if not _confirm_cli_migration(inspection, keep_checkout=keep_checkout, as_json=as_json):
             return 1
 

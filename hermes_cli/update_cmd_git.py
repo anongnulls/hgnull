@@ -332,6 +332,10 @@ def _mark_skip_upstream_prompt():
 
 def _fork_push_target(git_cmd: list[str], cwd: Path) -> Optional[str]:
     """Only offer a single destination we can display and reuse verbatim."""
+    # GIT_CONFIG redirects only "git config", so it cannot tell us which
+    # rewrite rules the other Git commands will use.
+    if "GIT_CONFIG" in os.environ:
+        return None
     with suppress(Exception):
         # A literal URL passed to push can itself be rewritten a second time.
         rules = _git_run(git_cmd, ["config", "--name-only", "--get-regexp", r"^url\..*\.(push)?insteadof$"], cwd)

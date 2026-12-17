@@ -36,7 +36,7 @@ def build_uninstall_parser(subparsers, *, cmd_uninstall: Callable) -> None:
     uninstall_parser.add_argument(
         "--keep-checkout",
         action="store_true",
-        help="With --migrate-from-source: retain the source checkout after cleaning up its links",
+        help="Keep the source checkout during migration (required if editors or Git jobs can write)",
     )
     uninstall_parser.add_argument(
         "--force-stop",

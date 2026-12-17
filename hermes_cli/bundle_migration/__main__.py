@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
 
     migrate_p = sub.add_parser("migrate", help="Migrate a source install to the running bundled Desktop app")
     _add_shared_args(migrate_p)
-    migrate_p.add_argument("--keep-checkout", action="store_true", help="Switch gateway & CLI only; keep checkout folder")
+    migrate_p.add_argument("--keep-checkout", action="store_true", help="Keep checkout folder (required if editors or Git jobs can write during migration)")
     migrate_p.add_argument("--force-stop", action="store_true", help="Stop a source gateway even with active turns")
     migrate_p.add_argument(
         "--no-reregister-service",

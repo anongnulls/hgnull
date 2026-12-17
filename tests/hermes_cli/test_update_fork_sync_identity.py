@@ -75,6 +75,11 @@ def test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_o
     _push_synced_fork(["git"], clone, input_fn=lambda *_: "n")
     assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
 
+    with monkeypatch.context() as shadow:
+        shadow.setenv("GIT_CONFIG", os.devnull)
+        _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("ambiguous Git config"))
+        assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+
     second = tmp_path / "second.git"
     _git(tmp_path, "clone", "-q", "--bare", str(origin), str(second))
 

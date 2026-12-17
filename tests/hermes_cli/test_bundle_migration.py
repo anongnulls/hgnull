@@ -64,6 +64,33 @@ def test_repointed_origin_does_not_make_cached_commits_recoverable(tmp_path):
     assert not inspect().safe_to_delete
 
 
+def test_confirmation_cannot_upgrade_keep_to_delete(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+
+    source = tmp_path / "hgnull"
+    tip = _init_source_repo(source)
+    preview = SimpleNamespace(found=True, source_root=str(source), hermes_home=str(tmp_path),
+                              services=(), downgrade_risk=SimpleNamespace(warning=None),
+                              can_delete_checkout=False)
+    monkeypatch.setattr(cli, "inspect_source_install", lambda **kw: preview)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def confirm(prompt):
+        assert "will keep" in capsys.readouterr().out
+        (source / ".git" / "FETCH_HEAD").write_text(
+            f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
+        return "yes"
+
+    def migrate(**kwargs):
+        assert inspect_git_state(source, hermes_home=tmp_path, git_cmd="git").safe_to_delete
+        assert kwargs["delete_checkout"] is False
+        return SimpleNamespace(ok=True, status="switched_only")
+
+    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr(cli, "migrate_from_source", migrate)
+    assert cli.cleanup_source_install_cli(SimpleNamespace(source_root=str(source))) == 0
+
+
 def test_semver_version_comparison() -> None:
     assert compare_versions("0.25.0", "0.24.0") == 1
     assert compare_versions("0.24.0", "0.25.0") == -1

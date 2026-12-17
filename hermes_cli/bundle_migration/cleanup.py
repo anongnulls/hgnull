@@ -166,7 +166,12 @@ def migrate_from_source(
     remove_service_fn: Callable[[SourceServiceRef, str, list[str]], bool] | None = None,
     reregister_service_fn: Callable[[str, bool, Path], bool] | None = None,
 ) -> MigrationResult:
-    """Execute a scoped, bundle-safe migration off a source install (keeping all user data)."""
+    """Migrate a source install while retaining profile data.
+
+    Deletion requires exclusive use of the checkout until this call returns.
+    The migration lock does not stop editors or external Git jobs. Callers
+    unable to stop those writers must pass delete_checkout=False.
+    """
     from hermes_constants import get_hermes_home
     from hermes_cli.data_cleanup import _refuse_foreign_location
     from hermes_cli.uninstall import get_project_root
