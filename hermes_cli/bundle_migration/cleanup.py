@@ -153,6 +153,7 @@ def migrate_from_source(
     source_root: Path | None = None,
     hermes_home: Path | None = None,
     delete_checkout: bool = True,
+    require_compatible_switch: bool = False,
     force_stop: bool = False,
     re_register_service: bool = True,
     running_bundle_root: Path | None = None,
@@ -196,6 +197,7 @@ def migrate_from_source(
                 source_root=source_root,
                 hermes_home=lock_home,
                 delete_checkout=delete_checkout,
+                require_compatible_switch=require_compatible_switch,
                 force_stop=force_stop,
                 re_register_service=re_register_service,
                 running_bundle_root=running_bundle_root,
@@ -224,6 +226,7 @@ def _migrate_from_source_locked(
     source_root: Path | None,
     hermes_home: Path,
     delete_checkout: bool,
+    require_compatible_switch: bool,
     force_stop: bool,
     re_register_service: bool,
     running_bundle_root: Path | None,
@@ -302,6 +305,20 @@ def _migrate_from_source_locked(
             source_root=str(target_root),
             deleted_checkout=False,
             error=f"Refusing to delete {target_root} ({reasons}); retry with --keep-checkout to switch gateway & CLI only.",
+            warnings=tuple(warnings),
+        )
+
+    if not delete_checkout and require_compatible_switch and inspection.downgrade_risk.reasons:
+        reasons = ", ".join(inspection.downgrade_risk.reasons)
+        return MigrationResult(
+            ok=False,
+            status="refused",
+            source_root=str(target_root),
+            deleted_checkout=False,
+            error=(
+                f"Refusing to switch {target_root} without explicit --keep-checkout consent "
+                f"({reasons}); running gateways were left untouched."
+            ),
             warnings=tuple(warnings),
         )
 
@@ -457,8 +474,15 @@ def _migrate_from_source_locked(
         if not deleted_checkout:
             return MigrationResult(
                 ok=False, status="failed", source_root=str(target_root), deleted_checkout=False,
-                error="Could not remove the source checkout.", warnings=tuple(warnings),
+                stopped_pids=tuple(stopped_pids),
+                removed_services=tuple(removed_services),
+                reregistered_services=tuple(reregistered),
                 removed_shims=tuple(removed_shims), removed_gui_leftovers=tuple(removed_gui),
+                warnings=tuple(warnings),
+                error=(
+                    f"Could not remove source checkout {target_root} after gateway handoff; the remaining "
+                    "checkout may be partially removed and is not a verified fallback."
+                ),
             )
         removed_runtimes = _remove_source_runtime_trees(target_root, home, platform=plat, warnings=warnings)
 

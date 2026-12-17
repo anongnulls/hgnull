@@ -95,6 +95,7 @@ def test_confirmation_cannot_upgrade_keep_to_delete(tmp_path, monkeypatch, capsy
     def migrate(**kwargs):
         assert inspect_git_state(source, hermes_home=tmp_path, git_cmd="git").safe_to_delete
         assert kwargs["delete_checkout"] is False
+        assert kwargs["require_compatible_switch"] is True
         return SimpleNamespace(ok=True, status="switched_only")
 
     monkeypatch.setattr("builtins.input", confirm)
@@ -180,10 +181,106 @@ def test_cli_compatibility_refusal_requires_explicit_keep_checkout(tmp_path, mon
     assert cli.cleanup_source_install_cli(args) == 0
     assert len(seen) == 1
     assert seen[0]["delete_checkout"] is False
+    assert seen[0]["require_compatible_switch"] is False
     out = capsys.readouterr()
     assert "Stopped source gateway process(es): 123." in out.out
     assert "no replacement gateway service was registered" in out.out
     assert "hgnull gateway start" in out.out
+
+
+def test_cli_absent_source_root_with_compatibility_warning_does_not_crash(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+
+    invalid = tmp_path / "missing"
+    preview = SimpleNamespace(
+        found=False,
+        source_root=None,
+        hermes_home=str(tmp_path),
+        services=(),
+        downgrade_risk=SimpleNamespace(warning="newer", reasons=("state_db_schema_newer",)),
+        warnings=("newer",),
+        can_delete_checkout=False,
+        cli_shims=(),
+        dangling_shims=(),
+        gui_leftovers=(),
+        stale_install_keys=(),
+    )
+    monkeypatch.setattr(cli, "inspect_source_install", lambda **kw: preview)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "yes")
+    calls = []
+
+    def migrate(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(ok=False, status="refused", error="Refusing invalid checkout", warnings=())
+
+    monkeypatch.setattr(cli, "migrate_from_source", migrate)
+    args = SimpleNamespace(
+        source_root=str(invalid),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=False,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    out = capsys.readouterr()
+    assert calls
+    assert calls[0]["delete_checkout"] is False
+    assert calls[0]["require_compatible_switch"] is True
+    assert "Refusing invalid checkout" in out.err
+
+
+def test_cli_reports_partial_checkout_removal_after_handoff(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+    from hermes_cli.bundle_migration.models import MigrationResult
+
+    source = tmp_path / "home" / "hgnull"
+    source.mkdir(parents=True)
+    result = MigrationResult(
+        ok=False,
+        status="failed",
+        source_root=str(source),
+        deleted_checkout=False,
+        stopped_pids=(123,),
+        removed_services=("systemd_user:hermes-gateway",),
+        reregistered_services=("default",),
+        warnings=("Could not fully remove source checkout: boom",),
+        error=(
+            "Could not remove source checkout after gateway handoff; the remaining checkout may be "
+            "partially removed and is not a verified fallback."
+        ),
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: result)
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=True,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    err = capsys.readouterr().err
+    assert "not a verified fallback" in err
+    assert "re-registered service(s) target the bundled runtime" in err
+    assert "Restart a compatible gateway" not in err
 
 
 def test_cli_reports_gateway_handoff_on_success(tmp_path, monkeypatch, capsys):
@@ -311,6 +408,74 @@ def test_switch_only_refuses_if_compatibility_changes_during_stop(tmp_path, monk
     assert "schema v11" in (result.error or "")
     assert "gateway stopped" in result.warnings
     assert (source / ".git").is_dir()
+
+
+def test_inferred_keep_refuses_incompatible_switch_before_shutdown(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (11)")
+    stopped = []
+
+    def stop(pids, home_arg, warnings):
+        stopped.append(True)
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        require_compatible_switch=True,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.ok is False
+    assert result.status == "refused"
+    assert "explicit --keep-checkout" in (result.error or "")
+    assert "state_db_schema_newer" in (result.error or "")
+    assert stopped == []
+    assert (source / ".git").is_dir()
+
+
+def test_failed_checkout_removal_preserves_handoff_record(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import cleanup
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+    original_remove = cleanup._remove_path_safe
+
+    def fail_source(path):
+        if Path(path) == source:
+            raise OSError("simulated removal failure")
+        return original_remove(path)
+
+    monkeypatch.setattr(cleanup, "_remove_path_safe", fail_source)
+
+    def stop(pids, home_arg, warnings):
+        warnings.append("gateway stopped")
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=True,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.ok is False
+    assert result.status == "failed"
+    assert result.deleted_checkout is False
+    assert result.stopped_pids == (123,)
+    assert "partially removed" in (result.error or "")
+    assert "not a verified fallback" in (result.error or "")
+    assert any("simulated removal failure" in warning for warning in result.warnings)
+    assert source.exists()
 
 
 def test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged(tmp_path, monkeypatch):

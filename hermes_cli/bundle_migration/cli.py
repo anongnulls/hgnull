@@ -131,6 +131,7 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
     commit_date_raw = getattr(args, "bundle_commit_date", None)
     commit_date = int(commit_date_raw) if commit_date_raw is not None else None
     keep_checkout = bool(getattr(args, "keep_checkout", False))
+    explicit_keep_checkout = keep_checkout
 
     bundle_version = getattr(args, "bundle_version", None)
     bundle_commit = getattr(args, "bundle_commit", None)
@@ -192,7 +193,7 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
         # A fetch during confirmation may make a checkout eligible for
         # removal. Never upgrade a displayed KEEP action to DELETE. Compatibility
         # refusals require explicit --keep-checkout consent before stopping a gateway.
-        if not _compatibility_refusal(inspection):
+        if not inspection.source_root or not _compatibility_refusal(inspection):
             keep_checkout = keep_checkout or not inspection.source_root or not inspection.can_delete_checkout
         if not keep_checkout:
             explicit_src = Path(inspection.source_root)
@@ -202,6 +203,7 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
     result = migrate_from_source(
         source_root=explicit_src,
         delete_checkout=not keep_checkout,
+        require_compatible_switch=not explicit_keep_checkout,
         force_stop=bool(getattr(args, "force_stop", False)),
         re_register_service=not bool(getattr(args, "no_reregister_service", False)),
         running_app_path=running_app,
@@ -241,26 +243,42 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
                     )
         else:
             print(f"Source migration did not complete ({result.status}): {result.error or ''}", file=sys.stderr)
-            for warning in result.warnings:
+            stopped_pids = getattr(result, "stopped_pids", ())
+            removed_services = getattr(result, "removed_services", ())
+            reregistered_services = getattr(result, "reregistered_services", ())
+            for warning in getattr(result, "warnings", ()):
                 if warning and warning not in (result.error or ""):
                     print(f"Warning: {warning}", file=sys.stderr)
-            if result.stopped_pids:
+            if stopped_pids:
                 print(
-                    "Stopped source gateway process(es): " + ", ".join(str(pid) for pid in result.stopped_pids) + ".",
+                    "Stopped source gateway process(es): " + ", ".join(str(pid) for pid in stopped_pids) + ".",
                     file=sys.stderr,
                 )
-            if result.removed_services:
+            if removed_services:
                 print(
-                    "Removed source service(s): " + ", ".join(result.removed_services) + ".",
+                    "Removed source service(s): " + ", ".join(removed_services) + ".",
                     file=sys.stderr,
                 )
-            if result.reregistered_services:
+            if reregistered_services:
                 print(
-                    "Re-registered service(s): " + ", ".join(result.reregistered_services) + ".",
+                    "Re-registered service(s): " + ", ".join(reregistered_services) + ".",
                     file=sys.stderr,
                 )
-            if result.stopped_pids or result.removed_services:
-                if result.reregistered_services:
+            if stopped_pids or removed_services:
+                if result.status == "failed":
+                    if reregistered_services:
+                        print(
+                            "Checkout removal failed after gateway handoff; the remaining checkout may be partial "
+                            "and is not a verified fallback. The re-registered service(s) target the bundled runtime.",
+                            file=sys.stderr,
+                        )
+                    else:
+                        print(
+                            "Checkout removal failed after gateway handoff; the remaining checkout may be partial "
+                            "and is not a verified fallback. Start a compatible bundled gateway before continuing.",
+                            file=sys.stderr,
+                        )
+                elif reregistered_services:
                     print(
                         "The source checkout was retained. Resolve the refusal before starting a gateway; "
                         "the re-registered service(s) target the bundled runtime.",
