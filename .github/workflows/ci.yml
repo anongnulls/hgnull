@@ -115,6 +115,8 @@ jobs:
       - name: Test repository moves and source update selection
         env:
           GIT_ALLOW_PROTOCOL: file
+          # Keep the updater bound to each temporary Git fixture.
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/migration-tests
           HGNULL_HOME: ${{ runner.temp }}/migration-test-home
         run: |
           uv run --locked --group dev python -m pytest -q \
