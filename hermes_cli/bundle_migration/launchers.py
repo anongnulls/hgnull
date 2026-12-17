@@ -13,9 +13,9 @@ from hermes_cli.bundle_migration._paths import (
     _argv_references_source,
     _extract_path_candidates,
     _is_bundle_path_text,
+    _live_profile_homes,
     _norm_path_key,
     _paths_overlap,
-    _profile_homes,
     _text_references_source,
 )
 from hermes_cli.bundle_migration.models import GATEWAY_SERVICE_KINDS, SourceServiceRef
@@ -306,8 +306,7 @@ def _source_root_from_active_gateways(hermes_home: Path, platform: str) -> tuple
 
     found_root: Path | None = None
     pids: list[int] = []
-    homes, _ = _profile_homes(hermes_home)
-    for _, home in homes:
+    for _, home in _live_profile_homes(hermes_home):
         try:
             payload = query_identify(home, timeout=1.5)
         except (OSError, ValueError, TypeError, DiscoveryError):
@@ -463,7 +462,7 @@ def _dangling_roots_by_home(
     gateways = [s for s in dangling_services if s.kind in GATEWAY_SERVICE_KINDS]
     if not gateways:
         return [], {}
-    homes, _ = _profile_homes(hermes_home)
+    homes = _live_profile_homes(hermes_home)
     matched_homes: list[tuple[str, Path]] = []
     roots_by_home: dict[str, list[Path]] = {}
     seen_homes: set[str] = set()
@@ -659,8 +658,7 @@ def collect_live_work_units(
     from hermes_cli.update_cmd_drain_report import describe_active_work_unit
 
     descriptions: list[str] = []
-    homes, _ = _profile_homes(hermes_home)
-    for profile, home in homes:
+    for profile, home in _live_profile_homes(hermes_home):
         if profiles is not None and profile not in profiles:
             continue
         work = live_work(home)

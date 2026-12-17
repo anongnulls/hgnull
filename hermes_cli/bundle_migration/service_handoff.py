@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 
-from hermes_cli.bundle_migration._paths import _argv_references_source, _profile_homes, _text_references_source
+from hermes_cli.bundle_migration._paths import _argv_references_source, _live_profile_homes, _text_references_source
 from hermes_cli.bundle_migration.launchers import _process_argv, _process_cmdline
 from hermes_cli.bundle_migration.models import GATEWAY_SERVICE_KINDS, SourceInstallInspection, SourceServiceRef
 from hermes_cli.bundle_migration.pending_state import (
@@ -248,8 +248,7 @@ def _remove_windows_service(svc: SourceServiceRef, warnings: list[str]) -> bool:
 def _write_planned_stop_markers(pid: int, start_time: float | None, hermes_home: Path) -> None:
     from gateway.status import _PLANNED_STOP_MARKER_FILENAME, _utc_now_iso, _write_marker
 
-    homes, _ = _profile_homes(hermes_home)
-    for _, home in homes:
+    for _, home in _live_profile_homes(hermes_home):
         if (home / "gateway.lock").exists() or (home / "gateway.pid").exists():
             with suppress(OSError):
                 _write_marker(

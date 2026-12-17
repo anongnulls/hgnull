@@ -193,10 +193,22 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
                     "Removed source service(s): " + ", ".join(result.removed_services) + ".",
                     file=sys.stderr,
                 )
-            if result.stopped_pids or result.removed_services:
+            if result.reregistered_services:
                 print(
-                    "The source checkout was retained. Restart a compatible gateway from it "
-                    "(for example, run `.venv/bin/hgnull gateway start` in the checkout) before continuing.",
+                    "Re-registered service(s): " + ", ".join(result.reregistered_services) + ".",
                     file=sys.stderr,
                 )
+            if result.stopped_pids or result.removed_services:
+                if result.reregistered_services:
+                    print(
+                        "The source checkout was retained. Resolve the refusal before starting a gateway; "
+                        "the re-registered service(s) target the bundled runtime.",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(
+                        "The source checkout was retained. Restart a compatible gateway from it "
+                        "(for example, run `.venv/bin/hgnull gateway start` in the checkout) before continuing.",
+                        file=sys.stderr,
+                    )
     return 0 if result.ok else 1

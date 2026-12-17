@@ -28,6 +28,17 @@ from tests.hermes_cli.bundle_migration_test_support import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_machine_homes(tmp_path, monkeypatch):
+    from hermes_cli import install_state
+
+    places = install_state.Places(
+        markers=(tmp_path / "machine-marker",),
+        sources=(install_state._active_root,),
+    )
+    monkeypatch.setattr(install_state, "machine_places", lambda: places)
+
+
 def test_official_origin_url_matching() -> None:
     assert is_official_origin_url("https://github.com/heuraxiom/hgnull")
     assert is_official_origin_url("https://github.com/heuraxiom/hgnull.git")
@@ -179,28 +190,47 @@ def test_inaccessible_profiles_blocks_checkout_deletion(tmp_path, monkeypatch):
             raise PermissionError("profile listing denied")
         return original_iterdir(self)
 
-    monkeypatch.setattr(Path, "iterdir", deny_profiles)
-    inspection = inspect_source_install(home, bundle_commit=tip)
-    assert not inspection.can_delete_checkout
-    assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
-    result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
-    assert result.status == "refused"
-    assert "profile_compatibility_unverified" in (result.error or "")
-    assert source.exists()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", deny_profiles)
+        inspection = inspect_source_install(home, bundle_commit=tip)
+        assert not inspection.can_delete_checkout
+        assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
+        result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
+        assert result.status == "refused"
+        assert "profile_compatibility_unverified" in (result.error or "")
+        assert source.exists()
+
+    # An unreadable profile identity marker must also leave enumeration incomplete.
+    original_lstat = os.lstat
+    denied_marker = work / "state.db"
+
+    def deny_marker(path, *args, **kwargs):
+        if Path(path) == denied_marker:
+            raise PermissionError("profile marker denied")
+        return original_lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", deny_marker)
+        inspection = inspect_source_install(home, bundle_commit=tip)
+        assert not inspection.can_delete_checkout
+        assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
 
 
 def test_other_home_keeps_shared_checkout_until_retired(tmp_path, monkeypatch):
+    from hermes_cli import install_state
     from hermes_cli.bundle_migration import git_safety
 
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.delenv("HGNULL_HOME", raising=False)
     home = tmp_path / ".hgnull"
-    source, tip = _clean_managed_checkout(home)
-    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
     other = tmp_path / ".hgnull-work"
     other.mkdir()
     (other / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    places = install_state.Places(
+        markers=(tmp_path / "machine-marker",),
+        sources=(lambda: iter((home, other)),),
+    )
+    monkeypatch.setattr(install_state, "machine_places", lambda: places)
 
     state = inspect_git_state(source, hermes_home=home, git_cmd="git")
     assert "shared_checkout" in state.keep_reasons
@@ -256,6 +286,23 @@ def test_cli_reports_stopped_gateway_and_recovery_after_refusal(tmp_path, monkey
     assert "Removed source service(s): systemd_user:hermes-gateway." in err
     assert "Restart a compatible gateway" in err
     assert ".venv/bin/hgnull gateway start" in err
+
+    reregistered = MigrationResult(
+        ok=False,
+        status="refused",
+        source_root=str(source),
+        deleted_checkout=False,
+        stopped_pids=(456,),
+        removed_services=("systemd_user:hermes-gateway",),
+        reregistered_services=("default",),
+        error="Source checkout retained. profile_compatibility_unverified",
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: reregistered)
+    assert cli.cleanup_source_install_cli(args) == 1
+    err = capsys.readouterr().err
+    assert "Re-registered service(s): default." in err
+    assert "re-registered service(s) target the bundled runtime" in err
+    assert ".venv/bin/hgnull gateway start" not in err
 
 
 def test_semver_version_comparison() -> None:

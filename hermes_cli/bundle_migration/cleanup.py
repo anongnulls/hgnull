@@ -277,6 +277,19 @@ def _migrate_from_source_locked(
             warnings=tuple(warnings),
         )
 
+    from hermes_cli.bundle_migration._paths import _profile_homes
+
+    _, profiles_complete = _profile_homes(home)
+    if not profiles_complete:
+        return MigrationResult(
+            ok=False,
+            status="refused",
+            source_root=str(target_root),
+            deleted_checkout=False,
+            error=f"Refusing to migrate {target_root}: could not enumerate hgnull profiles under {home}.",
+            warnings=tuple(warnings),
+        )
+
     if delete_checkout and not inspection.can_delete_checkout:
         reasons = ", ".join(inspection.downgrade_risk.reasons or
                             (inspection.git.keep_reasons if inspection.git else ("unsafe_checkout",)))
