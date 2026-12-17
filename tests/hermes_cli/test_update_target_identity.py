@@ -88,6 +88,42 @@ def update_tree(tmp_path, monkeypatch):
                            args=args, resumed=resumed, requests=requests, plans=plans)
 
 
+def test_unavailable_upstream_check_does_not_fall_back_to_origin(update_tree, capsys):
+    t = update_tree
+    t.args.channel = "main"
+    t.args.check = t.args.sync_upstream = True
+    git(t.clone, "remote", "add", "upstream", str(t.origin.parent / "missing"))
+    with pytest.raises(SystemExit) as exc:
+        cli_main.cmd_update(t.args)
+    assert exc.value.code == 1
+    assert "Could not check upstream/main" in capsys.readouterr().out
+
+
+def test_sync_upstream_is_explicit():
+    import argparse
+    from hermes_cli.subcommands.update import build_update_parser
+
+    parser = argparse.ArgumentParser()
+    build_update_parser(parser.add_subparsers(), cmd_update=cli_main.cmd_update)
+    assert not parser.parse_args(["update", "--yes"]).sync_upstream
+    assert parser.parse_args(["update", "--sync-upstream"]).sync_upstream
+
+
+@pytest.mark.parametrize("check,behind", [(False, False), (False, True), (True, True)])
+def test_existing_upstream_requires_opt_in(update_tree, check, behind):
+    t = update_tree
+    git(t.clone, "checkout", "-q", "main")
+    t.args.channel = "main"
+    t.args.check = check
+    upstream = t.origin.parent / "upstream"
+    git(t.origin.parent, "clone", "-q", str(t.origin), str(upstream))
+    git(t.clone, "remote", "add", "upstream", str(upstream))
+    git(t.origin, "reset", "--hard", t.wanted if behind else t.base)
+    cli_main.cmd_update(t.args)
+    assert git(t.clone, "rev-parse", "HEAD") == (t.wanted if behind and not check else t.base)
+    assert not git(t.clone, "for-each-ref", "refs/remotes/upstream")
+
+
 def _publish_stable(monkeypatch, t):
     """stable = the latest published GitHub release; its resolver pins t.wanted (v1.1.0)."""
     from hermes_cli import source_releases
@@ -108,6 +144,7 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
     t.args.channel = 'main'
     t.args.gateway = True
     t.args.check = case.startswith('check-')
+    t.args.sync_upstream = case.startswith('fork-') or case == 'check-upstream'
     monkeypatch.setattr(cli_main, '_sync_with_upstream_if_needed', _sync_with_upstream_if_needed)
     if case in {'explicit', 'check-explicit'}:
         git(t.origin, 'branch', 'chosen', t.wanted)
@@ -160,7 +197,8 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
                 run(['git', 'checkout', '-qb', 'wrong'], cwd=t.clone, check=True, capture_output=True)
             if case.endswith('reverted'):
                 run(['git', 'reset', '--hard', t.base], cwd=t.clone, check=True, capture_output=True)
-        if 'push' in command and 'origin' in command:
+        from hermes_cli.update_custody import git_subcommand
+        if git_subcommand(command[1:]) == 'push':
             pushes.append(result.returncode)
         return result
 
@@ -185,6 +223,7 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
             assert ('absent' if case == 'check-missing' else 'update') in output.lower()
             if case == 'check-upstream':
                 assert git(t.clone, 'rev-parse', 'upstream/main') == t.newer
+                assert '--sync-upstream' in output
         else:
             request, = t.requests
             assert request['assume_yes'] is True
@@ -198,8 +237,9 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
                 assert 'Code did not move' not in output
                 assert 'Already up to date' not in output
                 origin_before = t.wanted if case.startswith('fork-late') else t.base
-                assert git(t.origin, 'rev-parse', 'HEAD') == (t.newer if case.endswith('push-ok') else origin_before)
-                assert pushes and all((rc == 0) is case.endswith('push-ok') for rc in pushes)
+                # Neither gateway mode nor --yes authorizes publication.
+                assert git(t.origin, 'rev-parse', 'HEAD') == origin_before
+                assert not pushes
                 if case.startswith('fork-late'):
                     assert local.read_bytes() == local_work
                     assert not git(t.clone, 'stash', 'list')
@@ -403,6 +443,7 @@ def test_update_syntax_failure_restores_pre_update_head(update_tree, monkeypatch
     git(t.clone, 'checkout', '-q', 'main')
     t.args.channel = 'main'
     monkeypatch.setattr(cli_main, '_sync_with_upstream_if_needed', _sync_with_upstream_if_needed)
+    t.args.sync_upstream = sync_phase != 'origin'
     if sync_phase != 'origin':
         upstream = t.origin.parent / 'upstream'
         git(t.origin.parent, 'clone', '-q', str(t.origin), str(upstream))

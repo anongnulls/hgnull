@@ -43,7 +43,9 @@ For SSH, use `git@github.com:heuraxiom/hgnull.git` instead. Check both fetch and
 
 After verifying the address, run `git fetch origin main` before migrating. Migration keeps the checkout unless the last fetch confirms that official `main` contains the commits reachable from `HEAD`, local branches and tags. Before allowing deletion, close editors and stop Git jobs, builds and other writers until migration finishes. The migration lock only coordinates migrations. This requirement also applies to `--yes` and scripted migrations. Use `--keep-checkout` if the checkout cannot stay idle or you need custom refs or other local history.
 
-Fork updates require separate confirmation of the commit and push destination. With `--yes`, `--gateway`, a paused gateway, `GIT_CONFIG` set, different fetch and push URLs, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
+Branch updates and checks use `origin` by default. An existing `upstream` remote does not authorize updates from a second repository. On a fork, verify the upstream URL, then use `hgnull update --sync-upstream` to allow a fast-forward from `upstream/main` for that run. Use `hgnull update --check --sync-upstream` to check it first.
+
+Publishing fork changes requires separate confirmation of the commit and push destination. With `--yes`, `--gateway`, a paused gateway, `GIT_CONFIG` set, different fetch and push URLs, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
 
 ### Fresh clones
 

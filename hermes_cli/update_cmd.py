@@ -603,7 +603,7 @@ def _source_update_channel(args=None, *, channel=None, branch_explicit=False) ->
     return resolve_update_channel(read_channel_config(), _m().PROJECT_ROOT)
 
 
-def _cmd_update_check(branch: str = "main", *, branch_explicit: bool = False, channel=None):
+def _cmd_update_check(branch: str = "main", *, branch_explicit: bool = False, channel=None, sync_upstream=False):
     """Implement ``hgnull update --check``: fetch and report without installing.
 
     ``branch`` selects which branch the check compares against. Default is
@@ -653,8 +653,12 @@ def _cmd_update_check(branch: str = "main", *, branch_explicit: bool = False, ch
     is_shallow = _check.is_shallow_repository(git_cmd, root)
     fetch_result, compare_branch = _check.fetch_compare_branch(
         git_cmd, root, branch, ["--depth", "1"] if is_shallow else [],
+        sync_upstream=sync_upstream and _is_fork(_get_origin_url(git_cmd, root)),
     )
     if fetch_result.returncode != 0:
+        if compare_branch.startswith("refs/remotes/upstream/"):
+            print("Could not check upstream/main. Verify the upstream remote and try again.")
+            sys.exit(1)
         _print_fetch_failure(fetch_result.stderr, git_cmd=git_cmd, root=root)
         sys.exit(1)
     if is_shallow:
@@ -1624,9 +1628,7 @@ def _prepare_git_command(*, checkout_move=None) -> tuple[bool, list, bool]:
     is_fork = _is_fork(origin_url)
 
     if is_fork:
-        print("⚠ Updating from fork:")
-        print(f"  {origin_url}")
-        print()
+        print("Updating from origin. Verify its address if the repository has moved.")
     return use_zip_update, git_cmd, is_fork
 
 
@@ -1944,8 +1946,12 @@ def _cmd_update_impl(args, gateway_mode: bool):
                 target_ref = held
                 held_message = f"✓ Holding at this build until a newer {channel} release ships."
         _refuse_before_commit_point(git_cmd, target_ref, _windows_gateway_resume)
+        # A renamed origin can look like a fork. Both the no-change path
+        # and the post-pull path need explicit consent for a second source.
+        sync_upstream = (is_fork and branch == "main" and not release_sha
+                         and getattr(args, "sync_upstream", False))
         _plan = _prepare_checkout_for_update(
-            git_cmd, branch, current_branch, is_fork=is_fork, assume_yes=assume_yes,
+            git_cmd, branch, current_branch, is_fork=sync_upstream, assume_yes=assume_yes,
             gateway_mode=gateway_mode, gw_input_fn=gw_input_fn, switch_branch=opts.switch_branch,
             target_ref=target_ref, _windows_gateway_resume=_windows_gateway_resume)
         commit_count = _plan.commit_count
@@ -1973,7 +1979,7 @@ def _cmd_update_impl(args, gateway_mode: bool):
             gw_input_fn=gw_input_fn, discard_local_changes=opts.discard_local_changes,
             keep_stash=opts.keep_stash, target_ref=target_ref, pre_sync_sha=_plan.pre_sync_sha,
             rollback_branch=_plan.rollback_branch,
-            sync_upstream=is_fork and branch == "main" and not release_sha, assume_yes=assume_yes,
+            sync_upstream=sync_upstream, assume_yes=assume_yes,
             in_place_update=_plan.in_place_update, _windows_gateway_resume=_windows_gateway_resume,
             expected_sha=completion_request.get("expected_sha"))
         _apply_pulled_update(

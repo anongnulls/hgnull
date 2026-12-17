@@ -2009,6 +2009,7 @@ def _update_preflight_handled(args) -> bool:
 
         _cmd_update_check(
             branch=branch,
+            **({"sync_upstream": True} if getattr(args, "sync_upstream", False) else {}),
             branch_explicit=bool(getattr(args, "branch", None)),
             **({"channel": args.channel} if getattr(args, "channel", None) else {}),
         )

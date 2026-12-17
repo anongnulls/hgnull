@@ -154,19 +154,17 @@ def _fetch(git_cmd: list[str], root: Path, depth_args: list[str], remote: str, b
         **_uc()._no_prompt_git_kwargs())
 
 
-def fetch_compare_branch(git_cmd: list[str], root: Path, branch: str, depth_args: list[str]):
+def fetch_compare_branch(git_cmd: list[str], root: Path, branch: str, depth_args: list[str], *, sync_upstream=False):
     """Fetch only ``branch`` and return ``(fetch_result, compare_ref)``.
 
     A bare ``git fetch <remote>`` pulls every ref, and this repo has thousands of auto-generated
-    branches. ``main`` prefers upstream as the canonical reference; other branches go straight
-    to origin, because a fork's branch usually has no upstream counterpart.
+    branches. Only an explicit fork sync on main should consult upstream.
     """
-    if branch == "main":
-        # A local probe (~6 ms) spares non-fork installs a failed network fetch (~0.3-1 s).
-        if _git(git_cmd, root, ["remote", "get-url", "upstream"]).returncode == 0:
-            fetch_result = _fetch(git_cmd, root, depth_args, "upstream", branch)
-            if fetch_result.returncode == 0:
-                return fetch_result, f"upstream/{branch}"
+    if sync_upstream and branch == "main":
+        # Do not silently substitute origin for an explicit upstream check.
+        probe = _git(git_cmd, root, ["remote", "get-url", "upstream"])
+        result = _fetch(git_cmd, root, depth_args, "upstream", branch) if probe.returncode == 0 else probe
+        return result, f"refs/remotes/upstream/{branch}"
     from hermes_cli.gitlock import fetch_with_partial_clone_recovery
     # Marking the unmarked packs clears the git 2.53+ partial-clone pack-objects crash (#124272).
     print("→ Fetching from origin...")
@@ -207,7 +205,6 @@ def report_shallow_verdict(git_cmd: list[str], root: Path, compare_branch: str) 
     if head_sha and target_sha and head_sha == target_sha:
         print("✓ Already up to date.")
         return
-    from hermes_cli.config import recommended_update_command
     from hermes_cli.source_check import _github_compare_behind
 
     counted = _github_compare_behind(head_sha, target_sha)
@@ -220,7 +217,7 @@ def report_shallow_verdict(git_cmd: list[str], root: Path, compare_branch: str) 
         print(f"⚕ Update available: {counted} {commits_word} behind {compare_branch}.")
     else:
         print(f"⚕ Update available (behind {compare_branch}).")
-    print(f"  Run '{recommended_update_command()}' to install.")
+    _print_install_hint(compare_branch)
 
 
 def report_rev_list_verdict(git_cmd: list[str], root: Path, compare_branch: str) -> None:
@@ -231,9 +228,15 @@ def report_rev_list_verdict(git_cmd: list[str], root: Path, compare_branch: str)
         return
     commits_word = "commit" if behind == 1 else "commits"
     print(f"⚕ Update available: {behind} {commits_word} behind {compare_branch}.")
+    _print_install_hint(compare_branch)
+
+
+def _print_install_hint(compare_branch: str) -> None:
     from hermes_cli.config import recommended_update_command
 
-    print(f"  Run '{recommended_update_command()}' to install.")
+    command = ("hgnull update --branch main --sync-upstream" if compare_branch == "refs/remotes/upstream/main"
+               else recommended_update_command())
+    print(f"  Run '{command}' to install.")
 
 
 def select_apply_target(args, branch: str, request: dict, *, git_cmd, stop) -> tuple:
