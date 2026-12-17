@@ -119,18 +119,25 @@ def test_existing_upstream_requires_opt_in(update_tree, check, behind, monkeypat
     git(t.origin.parent, "clone", "-q", str(t.origin), str(upstream))
     git(t.clone, "remote", "add", "upstream", str(upstream))
     git(t.origin, "reset", "--hard", t.wanted if behind else t.base)
-    run = subprocess.run
+    # Git uses Popen directly on macOS and subprocess.run on Linux.
+    from hermes_cli.update_custody import git_subcommand
+    popen = subprocess.Popen
+    contacts = []
 
     def forward(command, *args, **kwargs):
-        from hermes_cli.update_custody import git_subcommand
+        if Path(command[0]).name.lower() in {"git", "git.exe"} and git_subcommand(command[1:]) in {
+            "fetch", "ls-remote", "pull", "push",
+        }:
+            contacts.append(command)
+        return popen(command, *args, **kwargs)
 
-        if git_subcommand(command[1:]) in {"fetch", "ls-remote", "pull", "push"}:
-            assert "upstream" not in command and str(upstream) not in command
-            assert "--all" not in command
-        return run(command, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", forward)
+    monkeypatch.setattr(subprocess, "Popen", forward)
+    t.args.no_gateway_restart = True
     cli_main.cmd_update(t.args)
+    assert any("origin" in command for command in contacts)
+    for command in contacts:
+        assert "upstream" not in command and str(upstream) not in command
+        assert "--all" not in command
     assert git(t.clone, "rev-parse", "HEAD") == (t.wanted if behind and not check else t.base)
     assert not git(t.clone, "for-each-ref", "refs/remotes/upstream")
 
@@ -176,7 +183,11 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
     local_work = local.read_bytes() + b'# local work\n'
     if case.startswith('fork-late'):
         local.write_bytes(local_work)
+    from hermes_cli import update_custody
+
+    t.args.no_gateway_restart = True
     run = subprocess.run
+    real_git = update_custody.run_git
     pushes = []
 
     def _upstream_sha():
@@ -185,9 +196,10 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
                     capture_output=True, text=True, encoding='utf-8')
         return found.stdout.strip() or '<no upstream>'
 
-    def fault(command, *args, **kwargs):
+    def fault(git_cmd, args, **kwargs):
+        command = [*git_cmd, *args]
         assert Path(command[0]).name.lower() in {'git', 'git.exe'} or command[0] == sys.executable, command
-        assert Path(kwargs['cwd']).resolve() in {t.clone, t.origin}, command
+        assert Path(kwargs['cwd']).resolve() in {t.clone.resolve(), t.origin.resolve()}, command
         # The upstream sync's tree move (`pull upstream main` on older updaters, a local merge of
         # the commit resolved from `refs/remotes/upstream/main` now, m2) vs the origin fast-forward.
         upstream_move = ('pull' in command or 'merge' in command) and (
@@ -196,24 +208,23 @@ def test_branch_update_uses_real_refs_and_completion_request(update_tree, monkey
         if 'merge' in command and '--ff-only' in command and not upstream_move:
             if case == 'no-move':
                 return subprocess.CompletedProcess(command, 0, stdout='', stderr='')
-            result = run(command, *args, **kwargs)
+            result = real_git(git_cmd, args, **kwargs)
             if case in {'wrong-branch', 'fork-upstream-wrong-branch'}:
                 run(['git', 'checkout', '-qb', 'wrong'], cwd=t.clone, check=True, capture_output=True)
             if case == 'fork-upstream-reverted':
                 run(['git', 'reset', '--hard', t.base], cwd=t.clone, check=True, capture_output=True)
             return result
-        result = run(command, *args, **kwargs)
+        result = real_git(git_cmd, args, **kwargs)
         if upstream_move and case.startswith('fork-late'):
             if case.endswith('wrong-branch'):
                 run(['git', 'checkout', '-qb', 'wrong'], cwd=t.clone, check=True, capture_output=True)
             if case.endswith('reverted'):
                 run(['git', 'reset', '--hard', t.base], cwd=t.clone, check=True, capture_output=True)
-        from hermes_cli.update_custody import git_subcommand
-        if git_subcommand(command[1:]) == 'push':
+        if update_custody.git_subcommand(args) == 'push':
             pushes.append(result.returncode)
         return result
 
-    monkeypatch.setattr(subprocess, 'run', fault)
+    monkeypatch.setattr(update_custody, 'run_git', fault)
     fails = case in {'missing', 'check-missing', 'no-move', 'wrong-branch',
                      'fork-upstream-wrong-branch', 'fork-upstream-reverted',
                      'fork-late-wrong-branch', 'fork-late-reverted'}
