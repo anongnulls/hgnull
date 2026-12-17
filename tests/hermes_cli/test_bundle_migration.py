@@ -102,6 +102,133 @@ def test_confirmation_cannot_upgrade_keep_to_delete(tmp_path, monkeypatch, capsy
     assert cli.cleanup_source_install_cli(SimpleNamespace(source_root=str(source))) == 0
 
 
+def test_cli_compatibility_refusal_requires_explicit_keep_checkout(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+
+    source = tmp_path / "hgnull"
+    _init_source_repo(source)
+    warning = "Your existing hgnull data uses database schema v11, which is newer than this bundled release."
+    preview = SimpleNamespace(
+        found=True,
+        source_root=str(source),
+        hermes_home=str(tmp_path),
+        services=(),
+        downgrade_risk=SimpleNamespace(warning=warning, reasons=("state_db_schema_newer",)),
+        warnings=(warning,),
+        can_delete_checkout=False,
+        cli_shims=(),
+        dangling_shims=(),
+        gui_leftovers=(),
+        stale_install_keys=(),
+    )
+    monkeypatch.setattr(cli, "inspect_source_install", lambda **kw: preview)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def unexpected_input(_prompt=""):
+        raise AssertionError("compatibility refusal must happen before interactive confirmation")
+
+    monkeypatch.setattr("builtins.input", unexpected_input)
+    calls = []
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: calls.append(kwargs))
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=False,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    out = capsys.readouterr()
+    assert calls == []
+    assert "Refusing to switch" in out.err
+    assert "--keep-checkout" in out.err
+    assert "state_db_schema_newer" in out.err
+
+    # Explicit --keep-checkout is the separate consent to switch the gateway without deleting files.
+    args.keep_checkout = True
+    seen = []
+
+    def confirm(_prompt=""):
+        rendered = capsys.readouterr().out
+        assert "will keep" in rendered
+        assert "WARNING: " + warning in rendered
+        return "yes"
+
+    def migrate(**kwargs):
+        seen.append(kwargs)
+        return SimpleNamespace(
+            ok=True,
+            status="switched_only",
+            stopped_pids=(123,),
+            removed_services=(),
+            reregistered_services=(),
+            warnings=(),
+            deleted_checkout=False,
+        )
+
+    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr(cli, "migrate_from_source", migrate)
+    assert cli.cleanup_source_install_cli(args) == 0
+    assert len(seen) == 1
+    assert seen[0]["delete_checkout"] is False
+    out = capsys.readouterr()
+    assert "Stopped source gateway process(es): 123." in out.out
+    assert "no replacement gateway service was registered" in out.out
+    assert "hgnull gateway start" in out.out
+
+
+def test_cli_reports_gateway_handoff_on_success(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+    from hermes_cli.bundle_migration.models import MigrationResult
+
+    source = tmp_path / "hgnull"
+    source.mkdir()
+    result = MigrationResult(
+        ok=True,
+        status="migrated",
+        source_root=str(source),
+        deleted_checkout=True,
+        stopped_pids=(123,),
+        removed_services=("systemd_user:hermes-gateway",),
+        reregistered_services=("default",),
+        warnings=("gateway stopped",),
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: result)
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=True,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 0
+    captured = capsys.readouterr()
+    assert "Source migration complete (migrated)." in captured.out
+    assert "Stopped source gateway process(es): 123." in captured.out
+    assert "Removed source service(s): systemd_user:hermes-gateway." in captured.out
+    assert "Re-registered service(s): default." in captured.out
+    assert "hgnull gateway start" in captured.out
+    assert "gateway stopped" in captured.err
+
+
 @pytest.mark.parametrize("case", ["newer", "same-schema", "during-stop", "unreadable"])
 def test_newer_profile_keeps_clean_canonical_checkout(tmp_path, monkeypatch, case):
     from hermes_cli.bundle_migration import git_safety
@@ -152,6 +279,64 @@ def test_newer_profile_keeps_clean_canonical_checkout(tmp_path, monkeypatch, cas
         result = migrate_from_source(hermes_home=home, delete_checkout=True)
         assert result.status == "refused" and reason in result.error
     assert (source / ".git").is_dir()
+
+
+def test_switch_only_refuses_if_compatibility_changes_during_stop(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+
+    def seed_upgraded_profile():
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("CREATE TABLE schema_version (version INTEGER)")
+            db.execute("INSERT INTO schema_version VALUES (11)")
+
+    def stop(pids, home_arg, warnings):
+        seed_upgraded_profile()
+        warnings.append("gateway stopped")
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.status == "refused"
+    assert result.stopped_pids == (123,)
+    assert "schema v11" in (result.error or "")
+    assert "gateway stopped" in result.warnings
+    assert (source / ".git").is_dir()
+
+
+def test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (11)")
+
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert "state_db_schema_newer" in inspection.downgrade_risk.reasons
+    assert source.exists()
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        bundle_commit=tip,
+        platform="linux",
+    )
+    assert result.ok is True
+    assert result.status == "switched_only"
+    assert source.exists()
 
 
 def _clean_managed_checkout(home: Path) -> tuple[Path, str]:

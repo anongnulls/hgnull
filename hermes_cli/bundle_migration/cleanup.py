@@ -392,21 +392,35 @@ def _migrate_from_source_locked(
             "Preserved source checkout because handoff did not complete: " + "; ".join(handoff_failures)
         )
 
-    if delete_checkout and inspection.can_delete_checkout:
-        from hermes_cli.bundle_migration.git_safety import assess_downgrade_risk, inspect_git_state
+    from hermes_cli.bundle_migration.git_safety import assess_downgrade_risk, inspect_git_state
 
-        current = inspect_git_state(target_root, hermes_home=home, git_cmd=git_cmd)
-        # A gateway may have upgraded the profile while it was shutting down.
-        risk = assess_downgrade_risk(
-            target_root, home, source_git=current, bundle_version=bundle_version,
-            bundle_commit=bundle_commit, bundle_commit_date=bundle_commit_date, git_cmd=git_cmd,
-        )
+    current = inspect_git_state(target_root, hermes_home=home, git_cmd=git_cmd)
+    # A gateway may have upgraded the profile while it was shutting down.
+    risk = assess_downgrade_risk(
+        target_root, home, source_git=current, bundle_version=bundle_version,
+        bundle_commit=bundle_commit, bundle_commit_date=bundle_commit_date, git_cmd=git_cmd,
+    )
+    if delete_checkout and inspection.can_delete_checkout:
         if risk.reasons:
             if risk.warning:
                 warnings.append(risk.warning)
             return refuse_after_handoff(f"Source checkout retained. {risk.warning or ', '.join(risk.reasons)}")
         if not current.safe_to_delete or not inspection.git or current.commit != inspection.git.commit:
             return refuse_after_handoff("Source checkout changed during migration. The checkout has been kept.")
+    elif risk.reasons and (
+        set(risk.reasons) != set(inspection.downgrade_risk.reasons)
+        or risk.warning != inspection.downgrade_risk.warning
+        or risk.source_schema_version != inspection.downgrade_risk.source_schema_version
+        or risk.bundle_schema_version != inspection.downgrade_risk.bundle_schema_version
+        or risk.newer_than_bundle != inspection.downgrade_risk.newer_than_bundle
+        or risk.schema_newer != inspection.downgrade_risk.schema_newer
+    ):
+        if risk.warning:
+            warnings.append(risk.warning)
+        return refuse_after_handoff(
+            "Source checkout retained. Compatibility changed during migration. "
+            f"{risk.warning or ', '.join(risk.reasons)}"
+        )
 
     # Revalidate ownership immediately before unlinking the previewed artifacts. A checkout kept because
     # another hgnull home may use it keeps its checkout-wide launchers and app copies too.

@@ -85,6 +85,11 @@ def _confirm_cli_migration(
     return True
 
 
+def _compatibility_refusal(inspection: SourceInstallInspection) -> bool:
+    risk = getattr(inspection, "downgrade_risk", None)
+    return bool(getattr(risk, "reasons", ()) or getattr(risk, "warning", None))
+
+
 def cleanup_source_install_cli(args) -> int:
     """Handler shared by ``hgnull uninstall --migrate-from-source`` and ``python -m hermes_cli.bundle_migration``."""
     as_json = bool(getattr(args, "json", False))
@@ -155,9 +160,40 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
             res = MigrationResult(ok=True, status="nothing_to_migrate", source_root=None, deleted_checkout=False)
             print(json.dumps(res.to_dict()) if as_json else "Nothing to migrate.")
             return 0
+        if (
+            inspection.found
+            and inspection.source_root
+            and not keep_checkout
+            and not inspection.can_delete_checkout
+            and _compatibility_refusal(inspection)
+        ):
+            reasons = ", ".join(getattr(inspection.downgrade_risk, "reasons", ()) or ())
+            error = (
+                f"Refusing to switch {inspection.source_root} without explicit consent "
+                f"({reasons or 'compatibility checks failed'}). Rerun with --keep-checkout to stop the "
+                "source gateway and switch gateway & CLI only while keeping the checkout."
+            )
+            res = MigrationResult(
+                ok=False,
+                status="refused",
+                source_root=inspection.source_root,
+                deleted_checkout=False,
+                warnings=tuple(getattr(inspection, "warnings", ()) or ()),
+                error=error,
+            )
+            if as_json:
+                print(json.dumps(res.to_dict()))
+            else:
+                print(f"Source migration did not complete (refused): {res.error}", file=sys.stderr)
+                for warning in res.warnings:
+                    if warning and warning != error:
+                        print(f"Warning: {warning}", file=sys.stderr)
+            return 1
         # A fetch during confirmation may make a checkout eligible for
-        # removal. Never upgrade a displayed KEEP action to DELETE.
-        keep_checkout = keep_checkout or not inspection.source_root or not inspection.can_delete_checkout
+        # removal. Never upgrade a displayed KEEP action to DELETE. Compatibility
+        # refusals require explicit --keep-checkout consent before stopping a gateway.
+        if not _compatibility_refusal(inspection):
+            keep_checkout = keep_checkout or not inspection.source_root or not inspection.can_delete_checkout
         if not keep_checkout:
             explicit_src = Path(inspection.source_root)
         if not _confirm_cli_migration(inspection, keep_checkout=keep_checkout, as_json=as_json):
@@ -178,6 +214,31 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
     else:
         if result.ok:
             print(f"Source migration complete ({result.status}).")
+            stopped_pids = getattr(result, "stopped_pids", ())
+            removed_services = getattr(result, "removed_services", ())
+            reregistered_services = getattr(result, "reregistered_services", ())
+            for warning in getattr(result, "warnings", ()):
+                if warning:
+                    print(f"Warning: {warning}", file=sys.stderr)
+            if stopped_pids:
+                print(
+                    "Stopped source gateway process(es): " + ", ".join(str(pid) for pid in stopped_pids) + "."
+                )
+            if removed_services:
+                print("Removed source service(s): " + ", ".join(removed_services) + ".")
+            if reregistered_services:
+                print("Re-registered service(s): " + ", ".join(reregistered_services) + ".")
+            if stopped_pids or removed_services:
+                if reregistered_services:
+                    print(
+                        "Gateway handoff: source gateway service(s) now target the bundled runtime but were not "
+                        "started. Start the gateway with `hgnull gateway start`."
+                    )
+                else:
+                    print(
+                        "Gateway handoff: no replacement gateway service was registered. Start the gateway "
+                        "from the installed bundle with `hgnull gateway start`."
+                    )
         else:
             print(f"Source migration did not complete ({result.status}): {result.error or ''}", file=sys.stderr)
             for warning in result.warnings:
