@@ -143,6 +143,121 @@ def test_newer_profile_keeps_clean_canonical_checkout(tmp_path, monkeypatch, cas
     assert (source / ".git").is_dir()
 
 
+def _clean_managed_checkout(home: Path) -> tuple[Path, str]:
+    source = home / "hgnull"
+    _init_source_repo(source)
+    (source / "gnull-contract.json").write_text(json.dumps({"name": "hgnull", "envPrefix": "HGNULL"}))
+    _git(source, "add", "gnull-contract.json")
+    _git(source, "commit", "-m", "managed checkout")
+    tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", tip)
+    (source / ".git" / "FETCH_HEAD").write_text(
+        f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n"
+    )
+    return source, tip
+
+
+def test_inaccessible_profiles_blocks_checkout_deletion(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    profiles_dir = home / "profiles"
+    work = profiles_dir / "work"
+    work.mkdir(parents=True)
+    with closing(sqlite3.connect(work / "state.db")) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (10)")
+    assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+
+    original_iterdir = Path.iterdir
+
+    def deny_profiles(self):
+        if self == profiles_dir:
+            raise PermissionError("profile listing denied")
+        return original_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", deny_profiles)
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert not inspection.can_delete_checkout
+    assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
+    result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
+    assert result.status == "refused"
+    assert "profile_compatibility_unverified" in (result.error or "")
+    assert source.exists()
+
+
+def test_other_home_keeps_shared_checkout_until_retired(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import git_safety
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("HGNULL_HOME", raising=False)
+    home = tmp_path / ".hgnull"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    other = tmp_path / ".hgnull-work"
+    other.mkdir()
+    (other / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert not inspection.can_delete_checkout
+    assert any("shared with another hgnull home" in warning for warning in inspection.warnings)
+    result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
+    assert result.status == "refused"
+    assert "shared_checkout" in (result.error or "")
+    assert source.exists()
+
+    (other / "config.yaml").unlink()
+    other.rmdir()
+    assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+
+
+def test_cli_reports_stopped_gateway_and_recovery_after_refusal(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+    from hermes_cli.bundle_migration.models import MigrationResult
+
+    source = tmp_path / "home" / "hgnull"
+    source.mkdir(parents=True)
+    result = MigrationResult(
+        ok=False,
+        status="refused",
+        source_root=str(source),
+        deleted_checkout=False,
+        stopped_pids=(123,),
+        removed_services=("systemd_user:hermes-gateway",),
+        error="Source checkout retained. state_db_schema_newer",
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: result)
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=True,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    err = capsys.readouterr().err
+    assert "Stopped source gateway process(es): 123." in err
+    assert "Removed source service(s): systemd_user:hermes-gateway." in err
+    assert "Restart a compatible gateway" in err
+    assert ".venv/bin/hgnull gateway start" in err
+
+
 def test_semver_version_comparison() -> None:
     assert compare_versions("0.25.0", "0.24.0") == 1
     assert compare_versions("0.24.0", "0.25.0") == -1

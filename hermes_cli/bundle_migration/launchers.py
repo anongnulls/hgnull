@@ -306,7 +306,8 @@ def _source_root_from_active_gateways(hermes_home: Path, platform: str) -> tuple
 
     found_root: Path | None = None
     pids: list[int] = []
-    for _, home in _profile_homes(hermes_home):
+    homes, _ = _profile_homes(hermes_home)
+    for _, home in homes:
         try:
             payload = query_identify(home, timeout=1.5)
         except (OSError, ValueError, TypeError, DiscoveryError):
@@ -462,7 +463,7 @@ def _dangling_roots_by_home(
     gateways = [s for s in dangling_services if s.kind in GATEWAY_SERVICE_KINDS]
     if not gateways:
         return [], {}
-    homes = _profile_homes(hermes_home)
+    homes, _ = _profile_homes(hermes_home)
     matched_homes: list[tuple[str, Path]] = []
     roots_by_home: dict[str, list[Path]] = {}
     seen_homes: set[str] = set()
@@ -658,7 +659,8 @@ def collect_live_work_units(
     from hermes_cli.update_cmd_drain_report import describe_active_work_unit
 
     descriptions: list[str] = []
-    for profile, home in _profile_homes(hermes_home):
+    homes, _ = _profile_homes(hermes_home)
+    for profile, home in homes:
         if profiles is not None and profile not in profiles:
             continue
         work = live_work(home)

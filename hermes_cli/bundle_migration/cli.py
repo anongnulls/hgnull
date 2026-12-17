@@ -31,6 +31,9 @@ def _print_dry_run_preview(inspection: SourceInstallInspection, *, keep_checkout
         print(f"  CLI shims to remove: {', '.join(shims)}")
     if inspection.downgrade_risk.warning:
         print(f"  Warning: {inspection.downgrade_risk.warning}")
+    for warning in inspection.warnings:
+        if warning != inspection.downgrade_risk.warning:
+            print(f"  Warning: {warning}")
     print(f"  User data preserved: {inspection.hermes_home}")
 
 
@@ -177,4 +180,23 @@ def _run_migration_cli(args, *, as_json: bool) -> int:
             print(f"Source migration complete ({result.status}).")
         else:
             print(f"Source migration did not complete ({result.status}): {result.error or ''}", file=sys.stderr)
+            for warning in result.warnings:
+                if warning and warning not in (result.error or ""):
+                    print(f"Warning: {warning}", file=sys.stderr)
+            if result.stopped_pids:
+                print(
+                    "Stopped source gateway process(es): " + ", ".join(str(pid) for pid in result.stopped_pids) + ".",
+                    file=sys.stderr,
+                )
+            if result.removed_services:
+                print(
+                    "Removed source service(s): " + ", ".join(result.removed_services) + ".",
+                    file=sys.stderr,
+                )
+            if result.stopped_pids or result.removed_services:
+                print(
+                    "The source checkout was retained. Restart a compatible gateway from it "
+                    "(for example, run `.venv/bin/hgnull gateway start` in the checkout) before continuing.",
+                    file=sys.stderr,
+                )
     return 0 if result.ok else 1

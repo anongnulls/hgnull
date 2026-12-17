@@ -248,7 +248,8 @@ def _remove_windows_service(svc: SourceServiceRef, warnings: list[str]) -> bool:
 def _write_planned_stop_markers(pid: int, start_time: float | None, hermes_home: Path) -> None:
     from gateway.status import _PLANNED_STOP_MARKER_FILENAME, _utc_now_iso, _write_marker
 
-    for _, home in _profile_homes(hermes_home):
+    homes, _ = _profile_homes(hermes_home)
+    for _, home in homes:
         if (home / "gateway.lock").exists() or (home / "gateway.pid").exists():
             with suppress(OSError):
                 _write_marker(

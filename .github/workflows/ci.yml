@@ -124,6 +124,9 @@ jobs:
             tests/hermes_cli/test_bundle_migration.py::test_repointed_origin_does_not_make_cached_commits_recoverable \
             tests/hermes_cli/test_bundle_migration.py::test_confirmation_cannot_upgrade_keep_to_delete \
             tests/hermes_cli/test_bundle_migration.py::test_newer_profile_keeps_clean_canonical_checkout \
+            tests/hermes_cli/test_bundle_migration.py::test_inaccessible_profiles_blocks_checkout_deletion \
+            tests/hermes_cli/test_bundle_migration.py::test_other_home_keeps_shared_checkout_until_retired \
+            tests/hermes_cli/test_bundle_migration.py::test_cli_reports_stopped_gateway_and_recovery_after_refusal \
             tests/hermes_cli/test_update_channel.py::test_canonical_source_follows_main_unless_configured \
             tests/hermes_cli/test_update_fork_sync_identity.py::test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_or_merges \
             tests/hermes_cli/test_update_target_identity.py::test_unavailable_upstream_check_does_not_fall_back_to_origin \

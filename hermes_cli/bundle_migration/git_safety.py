@@ -11,7 +11,7 @@ import subprocess
 import tomllib
 from urllib.parse import urlsplit
 
-from hermes_cli.bundle_migration._paths import _norm_path_key, _profile_homes
+from hermes_cli.bundle_migration._paths import _norm_path_key, _other_home_roots, _profile_homes
 from hermes_cli.bundle_migration.models import DowngradeRisk, SourceGitState
 from hermes_platform.resolver.git import resolve_usable_git
 
@@ -339,6 +339,8 @@ def inspect_git_state(
     official_origin = is_official_origin_url(origin_url)
     if not official_origin:
         keep_reasons.append("non_official_remote")
+    if _other_home_roots(hermes_home):
+        keep_reasons.append("shared_checkout")
 
     has_unpushed, unpushed_reason = _has_unpushed_commits(source_root, git_cmd=git_cmd)
     if unpushed_reason:
@@ -451,8 +453,9 @@ def assess_downgrade_risk(
         and re.fullmatch(r"[0-9a-f]{40}", bundle_commit, re.IGNORECASE)
         and source_git.commit.lower() == bundle_commit.lower()
     )
-    unverified_profile = False
-    for _, home in _profile_homes(hermes_home):
+    profile_homes, profiles_complete = _profile_homes(hermes_home)
+    unverified_profile = not profiles_complete
+    for _, home in profile_homes:
         db = home / "state.db"
         try:
             db.lstat()

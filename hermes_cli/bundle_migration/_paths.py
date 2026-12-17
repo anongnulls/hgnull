@@ -32,26 +32,65 @@ def _is_bundle_path_text(text: str) -> bool:
     return _BUNDLE_PAYLOAD_MARKER in lowered or "/windowsapps/" in lowered
 
 
-def _profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
-    """Return ``(profile_name, home_path)`` for the default root and live named profiles."""
+def _profile_homes(hermes_home: Path) -> tuple[list[tuple[str, Path]], bool]:
+    """Return ``((profile_name, home_path), ...)`` and whether enumeration completed."""
     homes: list[tuple[str, Path]] = [("default", hermes_home)]
     profiles_dir = hermes_home / "profiles"
     from pm.filesystem import is_junction
 
-    if profiles_dir.is_symlink() or is_junction(profiles_dir) or not profiles_dir.is_dir():
-        return homes
+    try:
+        if profiles_dir.is_symlink() or is_junction(profiles_dir):
+            return homes, False
+        if not profiles_dir.exists():
+            return homes, True
+        if not profiles_dir.is_dir():
+            return homes, True
+    except OSError:
+        return homes, False
     from hermes_constants import PROFILE_ID_RE, named_profile_has_identity, named_profile_is_deleted
 
     try:
         entries = sorted(profiles_dir.iterdir(), key=lambda p: p.name)
     except OSError:
-        return homes
+        return homes, False
     for entry in entries:
-        if entry.is_symlink() or is_junction(entry) or entry.name == "default" or not PROFILE_ID_RE.match(entry.name):
+        try:
+            if (
+                entry.is_symlink()
+                or is_junction(entry)
+                or entry.name == "default"
+                or not PROFILE_ID_RE.match(entry.name)
+            ):
+                continue
+            if entry.is_dir() and named_profile_has_identity(entry) and not named_profile_is_deleted(entry):
+                homes.append((entry.name, entry))
+        except OSError:
+            return homes, False
+    return homes, True
+
+
+def _other_home_roots(hermes_home: Path) -> list[Path]:
+    """Independent hgnull home roots named for this account, excluding this home and its profiles."""
+    from hermes_cli import install_state
+
+    selected = _norm_path_key(hermes_home)
+    found: list[Path] = []
+    seen: set[str] = set()
+    for candidate in install_state.candidate_roots(install_state.machine_places()):
+        try:
+            if candidate.is_symlink() or not candidate.is_dir():
+                continue
+            key = _norm_path_key(candidate)
+            if key == selected or key in seen or candidate.is_relative_to(hermes_home):
+                continue
+            # Only an actual hgnull data root counts, not an unrelated named directory.
+            if not any((candidate / name).exists() for name in ("config.yaml", "state.db", "auth.json", "profiles")):
+                continue
+        except OSError:
             continue
-        if entry.is_dir() and named_profile_has_identity(entry) and not named_profile_is_deleted(entry):
-            homes.append((entry.name, entry))
-    return homes
+        seen.add(key)
+        found.append(candidate)
+    return found
 
 
 def _extract_path_candidates(text: str) -> list[str]:
