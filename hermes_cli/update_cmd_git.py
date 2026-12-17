@@ -7,6 +7,7 @@ test patches on ``update_cmd`` stay effective).
 
 import logging
 import os
+import re
 from contextlib import nullcontext, suppress
 import subprocess
 import sys
@@ -329,9 +330,30 @@ def _mark_skip_upstream_prompt():
         (get_hermes_home() / SKIP_UPSTREAM_PROMPT_FILE).touch()
 
 
-def _sync_fork_with_upstream(git_cmd: list[str], cwd: Path, head: str) -> bool:
-    """Push updated main to origin (sync fork); True on success."""
-    return _git_ok(git_cmd, ["push", "origin", f"{head}:refs/heads/main"], cwd, network=True)
+def _fork_push_target(git_cmd: list[str], cwd: Path) -> Optional[str]:
+    """Only offer a single destination we can display and reuse verbatim."""
+    with suppress(Exception):
+        # A literal URL passed to push can itself be rewritten a second time.
+        rules = _git_run(git_cmd, ["config", "--name-only", "--get-regexp", r"^url\..*\.(push)?insteadof$"], cwd)
+        if rules.returncode != 1:  # no matching rules
+            return None
+        result = _git_run(git_cmd, ["remote", "get-url", "--push", "--all", "origin"], cwd)
+        if result.returncode:
+            return None
+        target, = result.stdout.splitlines()
+        # Never echo URLs with user credentials, query strings or control characters.
+        if re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                        r"[A-Za-z0-9-]+/[\w.-]+/?", target, re.ASCII):
+            return target
+        if Path(target).is_absolute() and target.isprintable() and "\ufffd" not in target:
+            return target
+    return None
+
+
+def _sync_fork_with_upstream(git_cmd: list[str], cwd: Path, head: str, target: str) -> bool:
+    """Publish only the confirmed commit to the confirmed destination."""
+    return _git_ok(git_cmd, ["push", "--no-follow-tags", "--recurse-submodules=no", "--",
+                             target, f"{head}:refs/heads/main"], cwd, network=True)
 
 
 def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, input_fn) -> bool:
@@ -488,15 +510,22 @@ def _push_synced_fork(git_cmd: list[str], cwd: Path, *, assume_yes: bool = False
     if assume_yes or (input_fn is None and not (sys.stdin.isatty() and sys.stdout.isatty())):
         print("  Local update complete. No changes were pushed to origin.")
         return
-    prompt = f"Publish commit {head[:12]} to main on origin? [y/N]"
+    target = _fork_push_target(git_cmd, cwd)
+    if not target:
+        print("  Local update complete. Check origin's push URLs and publish manually.")
+        return
+    prompt = f"Publish commit {head[:12]} to main on origin ({target})? [y/N]"
     try:
         answer = input_fn(prompt, "n") if input_fn is not None else input(prompt + " ")
     except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
         return
     if not answer or answer.strip().lower() not in {"y", "yes"}:
         return
+    if _fork_push_target(git_cmd, cwd) != target:
+        print("  Push destination changed. No changes were published.")
+        return
     print("→ Syncing fork...")
-    if _sync_fork_with_upstream(git_cmd, cwd, head):
+    if _sync_fork_with_upstream(git_cmd, cwd, head, target):
         print("  ✓ Fork synced with upstream")
     else:
         print(

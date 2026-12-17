@@ -52,8 +52,15 @@ def test_repointed_origin_does_not_make_cached_commits_recoverable(tmp_path):
     assert not inspect().safe_to_delete
     record.write_text(f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
     assert inspect().safe_to_delete
+    _git(source, "checkout", "-b", "feature")
     _git(source, "commit", "--allow-empty", "-m", "local work")
-    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "checkout", "main")
+    # Only the stale tracking branch covers feature. Both main refs match FETCH_HEAD.
+    state = inspect()
+    assert not state.safe_to_delete
+    assert "unverified_remote_refs" in state.keep_reasons
+    _git(source, "update-ref", "refs/remotes/origin/main", "refs/heads/feature")
     assert not inspect().safe_to_delete
 
 

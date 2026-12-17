@@ -75,7 +75,24 @@ def test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_o
     _push_synced_fork(["git"], clone, input_fn=lambda *_: "n")
     assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
 
+    second = tmp_path / "second.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(origin), str(second))
+    _git(clone, "remote", "set-url", "--push", "origin", str(second))
+
+    def change_destination(prompt, default):
+        assert str(second) in prompt and str(origin) not in prompt
+        _git(clone, "remote", "set-url", "--push", "origin", str(origin))
+        return "yes"
+
+    _push_synced_fork(["git"], clone, input_fn=change_destination)
+    _git(clone, "remote", "set-url", "--add", "--push", "origin", str(second))
+    _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("multiple targets"))
+    assert _git(second, "rev-parse", "refs/heads/main") == commits[0]
+    assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+    _git(clone, "config", "--unset-all", "remote.origin.pushurl")
+
     def confirm(prompt, default):
+        assert str(origin) in prompt
         assert commits[2][:12] in prompt and default == "n"
         _git(clone, "commit", "--allow-empty", "-m", "concurrent work")
         return "yes"
