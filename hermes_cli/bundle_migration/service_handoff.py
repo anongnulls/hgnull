@@ -335,12 +335,12 @@ def _stop_source_gateway_pids(
     """Stop running source-owned gateway processes cleanly (planned-stop marker + SIGTERM + bounded kill)."""
     if not pids:
         return []
-    from gateway.status import _pid_exists, terminate_pid
+    from gateway.status import _pid_exists, get_process_start_time, terminate_pid
 
     plat = platform or sys.platform
     default_roots: tuple[Path, ...] = (source_root,) if source_root is not None else tuple(allowed_source_roots)
     stopped: list[int] = []
-    targets: list[tuple[int, float | None]] = []
+    candidates: list[tuple[int, float | None]] = []
     for pid in pids:
         if not _pid_exists(pid):
             # Already exited (e.g. stopped cleanly by systemctl/launchctl/schtasks in step 1).
@@ -364,22 +364,33 @@ def _stop_source_gateway_pids(
             continue
         if action != "signal":
             continue
-        targets.append((pid, start_time))
+        candidates.append((pid, start_time))
 
-    if targets:
+    targets: list[tuple[int, float | None]] = []
+    if candidates:
         # Resolve every marker destination before the first signal so a later profile-discovery
         # failure cannot stop scheduling signals after some gateways have already been stopped.
         try:
             marker_homes = _live_profile_homes(hermes_home)
         except (OSError, RuntimeError) as exc:
-            target_pids = ", ".join(str(pid) for pid, _ in targets)
+            target_pids = ", ".join(str(pid) for pid, _ in candidates)
             warnings.append(
                 f"Could not enumerate hgnull profiles to record planned stop markers for gateway PID(s) "
                 f"{target_pids}: {exc}; refusing to signal them."
             )
             return sorted(set(stopped))
-        for pid, start_time in targets:
+        for pid, start_time in candidates:
+            # Recheck process identity immediately before the graceful SIGTERM; the graceful path in
+            # terminate_pid does not apply the expected start-time check itself.
+            if start_time is not None:
+                latest_start = get_process_start_time(pid)
+                if latest_start is None or abs(latest_start - start_time) > 1.0:
+                    warnings.append(
+                        f"Gateway PID {pid} start time changed before stop; refusing to signal it."
+                    )
+                    continue
             _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
+            targets.append((pid, start_time))
             if os.name != "nt":
                 try:
                     terminate_pid(pid, expected_start_time=start_time)
@@ -463,7 +474,7 @@ def _default_reregister_service(
         return False
 
 
-def _default_enable_service(profile: str, *, system: bool, hermes_home: Path) -> bool:
+def _default_enable_service(profile: str, system: bool, hermes_home: Path) -> bool:
     return _default_reregister_service(profile, system=system, hermes_home=hermes_home, start_on_login=True)
 
 

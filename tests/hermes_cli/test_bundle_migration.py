@@ -406,6 +406,7 @@ def test_switch_only_refuses_if_compatibility_changes_during_stop(tmp_path, monk
     assert result.status == "refused"
     assert result.stopped_pids == (123,)
     assert "schema v11" in (result.error or "")
+    assert "Restart a compatible source gateway from the retained checkout" in (result.error or "")
     assert "gateway stopped" in result.warnings
     assert (source / ".git").is_dir()
 
@@ -583,6 +584,33 @@ def test_stop_source_gateway_pids_resolves_marker_destinations_before_signaling(
     assert warnings == []
 
 
+def test_stop_source_gateway_pids_refuses_if_start_time_changes_before_signal(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    starts = iter([100.0, 200.0])
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: next(starts))
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == []
+    assert stopped == []
+    assert any("start time changed before stop" in warning for warning in warnings)
+
+
 def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_path, monkeypatch):
     from hermes_cli.bundle_migration import service_handoff
 
@@ -600,7 +628,7 @@ def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_p
     assert "--no-start-on-login" in commands[-1]
     assert "--no-start-now" in commands[-1]
     assert "--start-on-login" not in commands[-1]
-    assert service_handoff._default_enable_service("default", system=False, hermes_home=tmp_path)
+    assert service_handoff._default_enable_service("default", False, tmp_path)
     assert "--start-on-login" in commands[-1]
     assert "--no-start-on-login" not in commands[-1]
 

@@ -135,6 +135,7 @@ jobs:
             tests/hermes_cli/test_bundle_migration.py::test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly \
             tests/hermes_cli/test_bundle_migration.py::test_default_reregister_service_disables_boot_activation_until_enabled \
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_resolves_marker_destinations_before_signaling \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_refuses_if_start_time_changes_before_signal \
             tests/hermes_cli/test_bundle_migration.py::test_failed_checkout_removal_preserves_handoff_record \
             tests/hermes_cli/test_bundle_migration.py::test_cli_absent_source_root_with_compatibility_warning_does_not_crash \
             tests/hermes_cli/test_bundle_migration.py::test_cli_reports_partial_checkout_removal_after_handoff \

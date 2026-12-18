@@ -439,7 +439,10 @@ def _migrate_from_source_locked(
             warnings.append(risk.warning)
         return refuse_after_handoff(
             "Source checkout retained. Compatibility changed during migration. "
-            f"{risk.warning or ', '.join(risk.reasons)}"
+            f"{risk.warning or ', '.join(risk.reasons)} "
+            "Restart a compatible source gateway from the retained checkout "
+            "(for example, run `.venv/bin/hgnull gateway start` there) or retry with a compatible bundle "
+            "before continuing."
         )
 
     # Revalidate ownership immediately before unlinking the previewed artifacts. A checkout kept because
@@ -505,7 +508,11 @@ def _migrate_from_source_locked(
                 name = f"{profile}{':system' if is_system else ''}"
                 if name not in reregistered:
                     continue
-                if not enable(profile, is_system, home):
+                try:
+                    enabled = bool(enable(profile, is_system, home))
+                except Exception:
+                    enabled = False
+                if not enabled:
                     warnings.append(
                         f"Could not enable automatic startup for the re-registered gateway service for profile '{profile}'."
                     )
