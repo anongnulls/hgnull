@@ -382,13 +382,26 @@ def _stop_source_gateway_pids(
         for pid, start_time in candidates:
             # Recheck process identity immediately before the graceful SIGTERM; the graceful path in
             # terminate_pid does not apply the expected start-time check itself.
-            if start_time is not None:
-                latest_start = get_process_start_time(pid)
-                if latest_start is None or abs(latest_start - start_time) > 1.0:
-                    warnings.append(
-                        f"Gateway PID {pid} start time changed before stop; refusing to signal it."
-                    )
+            if start_time is None:
+                if not _pid_exists(pid):
+                    stopped.append(pid)
                     continue
+                warnings.append(
+                    f"Could not verify process start time of gateway PID {pid}; refusing to signal it."
+                )
+                continue
+            latest_start = get_process_start_time(pid)
+            if latest_start is None:
+                if not _pid_exists(pid):
+                    stopped.append(pid)
+                    continue
+                warnings.append(
+                    f"Could not verify process start time of gateway PID {pid}; refusing to signal it."
+                )
+                continue
+            if abs(latest_start - start_time) > 1.0:
+                warnings.append(f"Gateway PID {pid} start time changed before stop; refusing to signal it.")
+                continue
             _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
             targets.append((pid, start_time))
             if os.name != "nt":
