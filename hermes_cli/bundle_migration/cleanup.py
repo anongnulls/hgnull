@@ -156,6 +156,7 @@ def migrate_from_source(
     require_compatible_switch: bool = False,
     force_stop: bool = False,
     re_register_service: bool = True,
+    enable_service_fn: Callable[[str, bool, Path], bool] | None = None,
     running_bundle_root: Path | None = None,
     running_app_path: Path | None = None,
     bundle_version: str | None = None,
@@ -200,6 +201,7 @@ def migrate_from_source(
                 require_compatible_switch=require_compatible_switch,
                 force_stop=force_stop,
                 re_register_service=re_register_service,
+                enable_service_fn=enable_service_fn,
                 running_bundle_root=running_bundle_root,
                 running_app_path=running_app_path,
                 bundle_version=bundle_version,
@@ -229,6 +231,7 @@ def _migrate_from_source_locked(
     require_compatible_switch: bool,
     force_stop: bool,
     re_register_service: bool,
+    enable_service_fn: Callable[[str, bool, Path], bool] | None,
     running_bundle_root: Path | None,
     running_app_path: Path | None,
     bundle_version: str | None,
@@ -487,6 +490,25 @@ def _migrate_from_source_locked(
         removed_runtimes = _remove_source_runtime_trees(target_root, home, platform=plat, warnings=warnings)
 
     pruned_keys = _prune_stale_update_installs(home, inspection.stale_install_keys, warnings)
+
+    # The replacement was installed disabled so a refused handoff can never be started at boot/login.
+    # Only now that every handoff check and cleanup step succeeded do we restore automatic startup.
+    if reregistered and re_register_service:
+        from hermes_cli.bundle_migration.service_handoff import _default_enable_service
+
+        enable = enable_service_fn
+        if enable is None:
+            # Custom re-registration callbacks own their own lifecycle unless they provide an enable hook.
+            enable = _default_enable_service if reregister_service_fn is None else None
+        if enable is not None:
+            for profile, is_system in services_to_reregister:
+                name = f"{profile}{':system' if is_system else ''}"
+                if name not in reregistered:
+                    continue
+                if not enable(profile, is_system, home):
+                    warnings.append(
+                        f"Could not enable automatic startup for the re-registered gateway service for profile '{profile}'."
+                    )
 
     return MigrationResult(
         ok=True,

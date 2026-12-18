@@ -516,18 +516,21 @@ def test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly(tmp_path,
         "terminate_pid",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not signal")),
     )
-    monkeypatch.setattr(
-        service_handoff,
-        "_write_planned_stop_markers",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("profile listing denied")),
-    )
+    home.mkdir(parents=True, exist_ok=True)
+    enabled: list[tuple[str, bool]] = []
+
+    def remove_service_and_break_profiles(_svc, _platform, _warnings):
+        # Cause the real profile enumeration in _write_planned_stop_markers to fail closed.
+        (home / "profiles").symlink_to(tmp_path / "elsewhere")
+        return True
 
     result = migrate_from_source(
         hermes_home=home,
         delete_checkout=False,
         require_compatible_switch=True,
-        remove_service_fn=lambda *args, **kwargs: True,
+        remove_service_fn=remove_service_and_break_profiles,
         reregister_service_fn=lambda *args, **kwargs: True,
+        enable_service_fn=lambda profile, is_system, _home: (enabled.append((profile, is_system)) or True),
         platform="linux",
     )
     assert result.ok is False
@@ -538,7 +541,30 @@ def test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly(tmp_path,
     assert any("Could not enumerate hgnull profiles" in warning for warning in result.warnings)
     assert any("refusing to signal it" in warning for warning in result.warnings)
     assert "could not stop source gateway PID(s): 4242" in (result.error or "")
+    assert enabled == []
     assert source.exists()
+
+
+def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+
+    commands: list[list[str]] = []
+
+    class Completed:
+        returncode = 0
+
+    monkeypatch.setattr(
+        service_handoff.subprocess,
+        "run",
+        lambda cmd, **kwargs: (commands.append(list(cmd)), Completed())[1],
+    )
+    assert service_handoff._default_reregister_service("default", system=False, hermes_home=tmp_path)
+    assert "--no-start-on-login" in commands[-1]
+    assert "--no-start-now" in commands[-1]
+    assert "--start-on-login" not in commands[-1]
+    assert service_handoff._default_enable_service("default", system=False, hermes_home=tmp_path)
+    assert "--start-on-login" in commands[-1]
+    assert "--no-start-on-login" not in commands[-1]
 
 
 def test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged(tmp_path, monkeypatch):

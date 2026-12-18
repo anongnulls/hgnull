@@ -405,12 +405,16 @@ def _stop_source_gateway_pids(
     return sorted(set(stopped))
 
 
-def _default_reregister_service(profile: str, *, system: bool, hermes_home: Path) -> bool:
+def _default_reregister_service(
+    profile: str, *, system: bool, hermes_home: Path, start_on_login: bool = False
+) -> bool:
     """Re-register a gateway service using the currently running bundled runtime.
 
     Explicitly passes ``--profile <profile>`` (including ``default``) so a sticky
     ``active_profile`` cannot redirect the install, and uses ``--force`` (never
     ``--force-unit-path``) so ``gateway_service_owner`` still refuses foreign-owned services.
+    The replacement stays disabled for boot/login activation until the migration succeeds, so a
+    refused handoff cannot let the service manager start it before the operator resolves the refusal.
     """
     target_profile = (profile or "default").strip() or "default"
     cmd = [
@@ -423,6 +427,7 @@ def _default_reregister_service(profile: str, *, system: bool, hermes_home: Path
         "gateway",
         "install",
         "--no-start-now",
+        "--start-on-login" if start_on_login else "--no-start-on-login",
         "--force",
     ]
     if system:
@@ -444,6 +449,10 @@ def _default_reregister_service(profile: str, *, system: bool, hermes_home: Path
         return proc.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _default_enable_service(profile: str, *, system: bool, hermes_home: Path) -> bool:
+    return _default_reregister_service(profile, system=system, hermes_home=hermes_home, start_on_login=True)
 
 
 def _service_still_present_after_failed_remove(svc: SourceServiceRef, platform: str) -> bool:
