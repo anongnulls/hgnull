@@ -245,10 +245,15 @@ def _remove_windows_service(svc: SourceServiceRef, warnings: list[str]) -> bool:
     return removed_ok
 
 
-def _write_planned_stop_markers(pid: int, start_time: float | None, hermes_home: Path) -> None:
+def _write_planned_stop_markers(
+    pid: int,
+    start_time: float | None,
+    hermes_home: Path,
+    homes: Sequence[tuple[str, Path]] | None = None,
+) -> None:
     from gateway.status import _PLANNED_STOP_MARKER_FILENAME, _utc_now_iso, _write_marker
 
-    for _, home in _live_profile_homes(hermes_home):
+    for _, home in (homes if homes is not None else _live_profile_homes(hermes_home)):
         if (home / "gateway.lock").exists() or (home / "gateway.pid").exists():
             with suppress(OSError):
                 _write_marker(
@@ -359,22 +364,29 @@ def _stop_source_gateway_pids(
             continue
         if action != "signal":
             continue
-        try:
-            _write_planned_stop_markers(pid, start_time, hermes_home)
-        except (OSError, RuntimeError) as exc:
-            warnings.append(
-                f"Could not enumerate hgnull profiles to record the planned stop for gateway PID {pid}: {exc}; "
-                "refusing to signal it."
-            )
-            break
         targets.append((pid, start_time))
-        if os.name != "nt":
-            try:
-                terminate_pid(pid, expected_start_time=start_time)
-            except ProcessLookupError:
-                stopped.append(pid)
-            except (PermissionError, OSError) as exc:
-                warnings.append(f"Could not terminate gateway PID {pid}: {exc}")
+
+    if targets:
+        # Resolve every marker destination before the first signal so a later profile-discovery
+        # failure cannot stop scheduling signals after some gateways have already been stopped.
+        try:
+            marker_homes = _live_profile_homes(hermes_home)
+        except (OSError, RuntimeError) as exc:
+            target_pids = ", ".join(str(pid) for pid, _ in targets)
+            warnings.append(
+                f"Could not enumerate hgnull profiles to record planned stop markers for gateway PID(s) "
+                f"{target_pids}: {exc}; refusing to signal them."
+            )
+            return sorted(set(stopped))
+        for pid, start_time in targets:
+            _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
+            if os.name != "nt":
+                try:
+                    terminate_pid(pid, expected_start_time=start_time)
+                except ProcessLookupError:
+                    stopped.append(pid)
+                except (PermissionError, OSError) as exc:
+                    warnings.append(f"Could not terminate gateway PID {pid}: {exc}")
 
     grace_end = time.monotonic() + _STOP_GRACE_S
     while time.monotonic() < grace_end:

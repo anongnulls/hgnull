@@ -539,10 +539,48 @@ def test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly(tmp_path,
     assert result.reregistered_services == ("default",)
     assert result.stopped_pids == ()
     assert any("Could not enumerate hgnull profiles" in warning for warning in result.warnings)
-    assert any("refusing to signal it" in warning for warning in result.warnings)
+    assert any("refusing to signal them" in warning for warning in result.warnings)
     assert "could not stop source gateway PID(s): 4242" in (result.error or "")
     assert enabled == []
     assert source.exists()
+
+
+def test_stop_source_gateway_pids_resolves_marker_destinations_before_signaling(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    alive = {501, 502}
+    terminate_calls: list[int] = []
+    home_calls: list[Path] = []
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: pid in alive)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        service_handoff,
+        "_live_profile_homes",
+        lambda hermes_home: (home_calls.append(hermes_home), [("default", home)])[1],
+    )
+
+    def terminate(pid, **kwargs):
+        terminate_calls.append(pid)
+        alive.discard(pid)
+
+    monkeypatch.setattr(gateway_status, "terminate_pid", terminate)
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501, 502),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0, 502: 100.0},
+    )
+    assert home_calls == [home]
+    assert terminate_calls == [501, 502]
+    assert stopped == [501, 502]
+    assert warnings == []
 
 
 def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_path, monkeypatch):
