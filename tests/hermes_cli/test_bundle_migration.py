@@ -736,21 +736,54 @@ def test_stop_source_gateway_pids_observes_exit_after_partial_marker_failure(tmp
     monkeypatch.setattr(gateway_status, "_write_marker", fail_work_marker)
     monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
     warnings: list[str] = []
-    failures: list[str] = []
     stopped = service_handoff._stop_source_gateway_pids(
         (501,),
         home,
         warnings,
         platform="linux",
         expected_start_times={501: 100.0},
-        stop_failures=failures,
     )
     assert (home / marker_name).exists()
     assert not (work / marker_name).exists()
     assert terminate_calls == []
     assert stopped == [501]
-    assert failures == ["could not record planned-stop marker for gateway PID 501"]
     assert any("Could not record planned-stop marker for gateway PID 501" in warning for warning in warnings)
+
+
+def test_stop_source_gateway_pids_force_stops_after_successful_marker_publication(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    alive = {501}
+    terminate_calls: list[tuple[int, bool]] = []
+    monkeypatch.setattr(service_handoff, "_STOP_GRACE_S", 0.01)
+    monkeypatch.setattr(service_handoff, "_STOP_FORCE_S", 0.05)
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: pid in alive)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+
+    def terminate(pid, **kwargs):
+        force = bool(kwargs.get("force"))
+        terminate_calls.append((pid, force))
+        if force:
+            alive.discard(pid)
+
+    monkeypatch.setattr(gateway_status, "terminate_pid", terminate)
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == [(501, False), (501, True)]
+    assert stopped == [501]
+    assert warnings == []
 
 
 def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_path, monkeypatch):

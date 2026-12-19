@@ -336,7 +336,6 @@ def _stop_source_gateway_pids(
     allowed_roots_by_pid: Mapping[int, Sequence[Path]] | None = None,
     expected_start_times: Mapping[int, float | None] | None = None,
     platform: str | None = None,
-    stop_failures: list[str] | None = None,
 ) -> list[int]:
     """Stop running source-owned gateway processes cleanly (planned-stop marker + SIGTERM + bounded kill)."""
     if not pids:
@@ -410,16 +409,14 @@ def _stop_source_gateway_pids(
                 warnings.append(f"Gateway PID {pid} start time changed before stop; refusing to signal it.")
                 continue
             all_written, any_written = _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
-            if any_written:
-                # A published watcher marker can initiate shutdown without SIGTERM; observe the exit
-                # while still withholding our signal when another marker write failed.
-                observed.append((pid, start_time))
             if not all_written:
                 warnings.append(
                     f"Could not record planned-stop marker for gateway PID {pid}; refusing to signal it."
                 )
-                if stop_failures is not None:
-                    stop_failures.append(f"could not record planned-stop marker for gateway PID {pid}")
+                if any_written:
+                    # A published watcher marker can initiate shutdown without SIGTERM; observe the exit
+                    # while still withholding our signal when another marker write failed.
+                    observed.append((pid, start_time))
                 continue
             targets.append((pid, start_time))
             if os.name != "nt":
@@ -443,7 +440,8 @@ def _stop_source_gateway_pids(
                 stopped.append(pid)
         else:
             warnings.append(
-                f"Gateway PID {pid} did not exit after a partial planned-stop marker publication; it was not signaled."
+                f"Gateway PID {pid} did not exit after a partial planned-stop marker publication; it was not "
+                "signaled and may still stop after this refusal."
             )
 
     for pid, start_time in targets:
@@ -639,7 +637,6 @@ def _collect_handoff_failures(
     reregistered: list[str],
     re_register_service: bool,
     clear_failures: Sequence[str] = (),
-    stop_failures: Sequence[str] = (),
 ) -> list[str]:
     """Return handoff failures that must block deleting the source checkout or marking cleanup done."""
     failures: list[str] = []
@@ -648,7 +645,6 @@ def _collect_handoff_failures(
     remaining_pids = [pid for pid in inspection.running_gateway_pids if pid not in stopped_pids]
     if remaining_pids:
         failures.append(f"could not stop source gateway PID(s): {', '.join(str(p) for p in remaining_pids)}")
-    failures.extend(stop_failures)
     if re_register_service and len(reregistered) < len(services_to_reregister):
         failures.append("could not re-register bundled gateway service")
     failures.extend(clear_failures)

@@ -140,6 +140,7 @@ jobs:
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_counts_gateway_exit_during_recheck_as_stopped \
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_withholds_signal_if_planned_stop_marker_write_fails \
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_observes_exit_after_partial_marker_failure \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_force_stops_after_successful_marker_publication \
             tests/hermes_cli/test_bundle_migration.py::test_failed_checkout_removal_preserves_handoff_record \
             tests/hermes_cli/test_bundle_migration.py::test_cli_absent_source_root_with_compatibility_warning_does_not_crash \
             tests/hermes_cli/test_bundle_migration.py::test_cli_reports_partial_checkout_removal_after_handoff \
