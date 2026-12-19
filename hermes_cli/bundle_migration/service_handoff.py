@@ -250,21 +250,23 @@ def _write_planned_stop_markers(
     start_time: float | None,
     hermes_home: Path,
     homes: Sequence[tuple[str, Path]] | None = None,
-) -> None:
+) -> bool:
     from gateway.status import _PLANNED_STOP_MARKER_FILENAME, _utc_now_iso, _write_marker
 
+    all_written = True
     for _, home in (homes if homes is not None else _live_profile_homes(hermes_home)):
         if (home / "gateway.lock").exists() or (home / "gateway.pid").exists():
-            with suppress(OSError):
-                _write_marker(
-                    home / _PLANNED_STOP_MARKER_FILENAME,
-                    {
-                        "target_pid": pid,
-                        "target_start_time": start_time,
-                        "stopper_pid": os.getpid(),
-                        "written_at": _utc_now_iso(),
-                    },
-                )
+            if not _write_marker(
+                home / _PLANNED_STOP_MARKER_FILENAME,
+                {
+                    "target_pid": pid,
+                    "target_start_time": start_time,
+                    "stopper_pid": os.getpid(),
+                    "written_at": _utc_now_iso(),
+                },
+            ):
+                all_written = False
+    return all_written
 
 
 def _verify_live_pid_matches_any_source(
@@ -402,7 +404,11 @@ def _stop_source_gateway_pids(
             if abs(latest_start - start_time) > 1.0:
                 warnings.append(f"Gateway PID {pid} start time changed before stop; refusing to signal it.")
                 continue
-            _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
+            if not _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes):
+                warnings.append(
+                    f"Could not record planned-stop marker for gateway PID {pid}; refusing to signal it."
+                )
+                continue
             targets.append((pid, start_time))
             if os.name != "nt":
                 try:

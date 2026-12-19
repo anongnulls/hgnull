@@ -411,6 +411,46 @@ def test_switch_only_refuses_if_compatibility_changes_during_stop(tmp_path, monk
     assert (source / ".git").is_dir()
 
 
+def test_switch_only_refuses_when_second_profile_becomes_incompatible_during_stop(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+
+    def seed_schema(path: Path, version: int):
+        path.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path / "state.db")) as db, db:
+            db.execute("CREATE TABLE schema_version (version INTEGER)")
+            db.execute("INSERT INTO schema_version VALUES (?)", (version,))
+
+    seed_schema(home / "profiles" / "work", 11)
+    seed_schema(home / "profiles" / "ops", 10)
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert "state_db_schema_newer" in inspection.downgrade_risk.reasons
+    assert inspection.downgrade_risk.source_schema_version == 11
+
+    def stop(pids, home_arg, warnings):
+        with closing(sqlite3.connect(home_arg / "profiles" / "ops" / "state.db")) as db, db:
+            db.execute("UPDATE schema_version SET version = 11")
+        warnings.append("gateway stopped")
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.status == "refused"
+    assert result.stopped_pids == (123,)
+    assert "Compatibility changed during migration" in (result.error or "")
+    assert "Restart a compatible source gateway from the retained checkout" in (result.error or "")
+    assert source.exists()
+
+
 def test_inferred_keep_refuses_incompatible_switch_before_shutdown(tmp_path, monkeypatch):
     from contextlib import closing
     from hermes_cli.bundle_migration import git_safety
@@ -637,6 +677,33 @@ def test_stop_source_gateway_pids_counts_gateway_exit_during_recheck_as_stopped(
     assert terminate_calls == []
     assert stopped == [501]
     assert warnings == []
+
+
+def test_stop_source_gateway_pids_withholds_signal_if_planned_stop_marker_write_fails(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+    monkeypatch.setattr(gateway_status, "_write_marker", lambda *args, **kwargs: False)
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == []
+    assert stopped == []
+    assert any("Could not record planned-stop marker for gateway PID 501" in warning for warning in warnings)
 
 
 def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_path, monkeypatch):

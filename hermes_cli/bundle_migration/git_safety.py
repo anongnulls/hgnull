@@ -455,20 +455,32 @@ def assess_downgrade_risk(
     )
     profile_homes, profiles_complete = _profile_homes(hermes_home)
     unverified_profile = not profiles_complete
-    for _, home in profile_homes:
+    profile_compatibility: list[tuple[str, str]] = []
+    for profile, home in profile_homes:
         db = home / "state.db"
         try:
             db.lstat()
         except FileNotFoundError:
+            profile_compatibility.append((profile, "ok"))
             continue
         except OSError:
             unverified_profile = True
+            profile_compatibility.append((profile, "unreadable"))
             continue
         ver = _read_state_db_schema_version(db)
         if not same_runtime or ver is None or ver != bundle_schema:
             unverified_profile = True
         if ver is not None and (max_db_schema is None or ver > max_db_schema):
             max_db_schema = ver
+        if ver is None:
+            status = "unverified"
+        elif bundle_schema is not None and ver > bundle_schema:
+            status = "newer"
+        elif not same_runtime or ver != bundle_schema:
+            status = "unverified"
+        else:
+            status = "ok"
+        profile_compatibility.append((profile, status))
 
     schema_newer = bundle_schema is not None and max_db_schema is not None and max_db_schema > bundle_schema
     if schema_newer:
@@ -501,4 +513,6 @@ def assess_downgrade_risk(
         bundle_schema_version=bundle_schema,
         reasons=tuple(dict.fromkeys(reasons)),
         warning=warning,
+        profile_compatibility=tuple(profile_compatibility),
+        profiles_complete=profiles_complete,
     )

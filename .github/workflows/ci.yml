@@ -130,6 +130,7 @@ jobs:
             tests/hermes_cli/test_bundle_migration.py::test_cli_compatibility_refusal_requires_explicit_keep_checkout \
             tests/hermes_cli/test_bundle_migration.py::test_cli_reports_gateway_handoff_on_success \
             tests/hermes_cli/test_bundle_migration.py::test_switch_only_refuses_if_compatibility_changes_during_stop \
+            tests/hermes_cli/test_bundle_migration.py::test_switch_only_refuses_when_second_profile_becomes_incompatible_during_stop \
             tests/hermes_cli/test_bundle_migration.py::test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged \
             tests/hermes_cli/test_bundle_migration.py::test_inferred_keep_refuses_incompatible_switch_before_shutdown \
             tests/hermes_cli/test_bundle_migration.py::test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly \
@@ -137,6 +138,7 @@ jobs:
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_resolves_marker_destinations_before_signaling \
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_refuses_if_start_time_changes_before_signal \
             tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_counts_gateway_exit_during_recheck_as_stopped \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_withholds_signal_if_planned_stop_marker_write_fails \
             tests/hermes_cli/test_bundle_migration.py::test_failed_checkout_removal_preserves_handoff_record \
             tests/hermes_cli/test_bundle_migration.py::test_cli_absent_source_root_with_compatibility_warning_does_not_crash \
             tests/hermes_cli/test_bundle_migration.py::test_cli_reports_partial_checkout_removal_after_handoff \

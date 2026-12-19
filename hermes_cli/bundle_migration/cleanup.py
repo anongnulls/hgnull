@@ -434,6 +434,14 @@ def _migrate_from_source_locked(
         or risk.bundle_schema_version != inspection.downgrade_risk.bundle_schema_version
         or risk.newer_than_bundle != inspection.downgrade_risk.newer_than_bundle
         or risk.schema_newer != inspection.downgrade_risk.schema_newer
+        or (
+            getattr(inspection.downgrade_risk, "profile_compatibility", None) is not None
+            and (
+                tuple(getattr(inspection.downgrade_risk, "profile_compatibility", ()))
+                != risk.profile_compatibility
+                or getattr(inspection.downgrade_risk, "profiles_complete", True) != risk.profiles_complete
+            )
+        )
     ):
         if risk.warning:
             warnings.append(risk.warning)
