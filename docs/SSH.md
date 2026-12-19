@@ -17,7 +17,7 @@ You can run `hgnull` on a remote Linux or macOS machine over OpenSSH in three wa
 On the remote host:
 
 ```sh
-git clone https://github.com/tenignull/hgnull.git
+git clone https://github.com/heuraxiom/hgnull.git
 cd hgnull
 HGNULL_BIN_DIR="$HOME/.local/bin" just install
 ```

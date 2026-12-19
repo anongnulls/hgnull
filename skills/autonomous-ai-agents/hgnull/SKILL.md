@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [hgnull, setup, configuration, multi-agent, spawning, cli, gateway, bots, bot-mode, features, themes, skins, desktop-plugins, tui-widgets, development]
-    homepage: https://github.com/tenignull/hgnull
+    homepage: https://github.com/heuraxiom/hgnull
     related_skills: [claude-code, codex, opencode]
 ---
 
@@ -38,7 +38,7 @@ Good verification targets, cheapest first:
 
 - **Every shipped feature, one line each: README.md / ARCHITECTURE.md.** Start here for any "can hgnull do X?" or "how do I do X?" — it indexes the repository layout and documentation.
 - CLI commands: `hgnull --help`, `hgnull <command> --help`, and `hermes_cli/main.py`
-- Source tree: https://github.com/tenignull/hgnull
+- Source tree: https://github.com/heuraxiom/hgnull
 
 Never answer "hgnull can't do that" from memory. Check the live source tree and CLI help first.
 

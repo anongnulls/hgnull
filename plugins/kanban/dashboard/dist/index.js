@@ -267,8 +267,8 @@
   // Docs link — surfaced as a `?` icon next to the board switcher and as
   // `title=` hints on unlabelled controls. Kept in one place so rebrands or
   // path changes are a single edit.
-  const DOCS_URL = "https://github.com/tenignull/hgnull";
-  const DOCS_TUTORIAL_URL = "https://github.com/tenignull/hgnull";
+  const DOCS_URL = "https://github.com/heuraxiom/hgnull";
+  const DOCS_TUTORIAL_URL = "https://github.com/heuraxiom/hgnull";
 
   // localStorage key for the user's selected board. Independent of the
   // CLI's on-disk ``<root>/kanban/current`` pointer so browser users

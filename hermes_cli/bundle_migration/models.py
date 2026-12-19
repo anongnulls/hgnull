@@ -42,10 +42,13 @@ class DowngradeRisk:
     bundle_schema_version: int | None
     reasons: tuple[str, ...] = ()
     warning: str | None = None
+    profile_compatibility: tuple[tuple[str, str], ...] = ()
+    profiles_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["reasons"] = list(self.reasons)
+        data["profile_compatibility"] = [list(item) for item in self.profile_compatibility]
         return data
 
 

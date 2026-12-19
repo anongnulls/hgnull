@@ -21,7 +21,7 @@ RATE_LIMIT_STDERR = (
     "fatal: expected flush after ref listing"
 )
 CURL_429_STDERR = (
-    "fatal: unable to access 'https://github.com/NousResearch/hermes-agent.git/':"
+    "fatal: unable to access 'https://github.com/heuraxiom/hgnull.git/':"
     " The requested URL returned error: 429"
 )
 
@@ -82,9 +82,9 @@ class TestClassifyFetchFailure:
             "fatal: Could not read from remote repository."
         )
         assert "SSH authentication failed" in msg
-        assert "https://github.com/NousResearch/hermes-agent.git" in msg
+        assert "https://github.com/heuraxiom/hgnull.git" in msg
 
-    def test_only_a_checkout_git_rejects_gets_the_installer_repair(self, tmp_path, capsys):
+    def test_only_a_checkout_git_rejects_gets_the_recovery_guide(self, tmp_path, capsys):
         # The updater fetches only when .git exists; git rejecting the checkout itself (here an
         # empty .git) cannot be retried away. A remote with a dangling `.git` file makes git print
         # the same "fatal: not a git repository" line, and reinstalling Hermes cannot fix that.
@@ -97,7 +97,7 @@ class TestClassifyFetchFailure:
         (damaged / ".git").mkdir(parents=True)
         update_cmd_git._print_fetch_failure(fetch(damaged, "origin"), git_cmd=["git"], root=damaged)
         out = capsys.readouterr().out
-        assert "damaged" in out and "hermes-agent.nousresearch.com/install." in out
+        assert "damaged" in out and "github.com/heuraxiom/hgnull/blob/main/docs/INSTALL.md" in out
         assert str(damaged) in out  # the repair targets THIS checkout, not the default directory
 
         healthy, remote = tmp_path / "healthy", tmp_path / "remote"
@@ -193,7 +193,7 @@ def test_update_and_upstream_network_calls_disable_terminal_prompts(monkeypatch,
     from hermes_cli.update_custody import git_subcommand
 
     # The fork push runs only after the update is validated (_push_synced_fork), never inside the sync.
-    update_cmd_git._sync_fork_with_upstream(["git"], tmp_path)
+    update_cmd_git._sync_fork_with_upstream(["git"], tmp_path, upstream, str(tmp_path / "fork.git"))
     # The fork's fast-forward is local (`merge --ff-only` after the fetch): no credential helper ever
     # runs under the checkout lock fd a mutator inherits (R2).
     network = [(args, kwargs) for args, kwargs in calls if git_subcommand(args) in {"fetch", "pull", "push", "merge"}]

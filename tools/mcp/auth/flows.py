@@ -508,7 +508,7 @@ _SSH_HINT_LOOPBACK = (
     "         ssh -N -L {port}:127.0.0.1:{port} <user>@<this-host>\n"
     "       then open the URL above and let it redirect normally.\n"
     "\n"
-    "  See: https://github.com/tenignull/hgnull")
+    "  See: https://github.com/heuraxiom/hgnull")
 
 
 def _announce_authorization_url(

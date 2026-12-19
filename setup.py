@@ -36,7 +36,7 @@ _IN_NIX_BUILD = os.environ.get("HGNULL_NIX_BUILD") == "1"
 _BLOCK_MESSAGE = (
     "Building standalone wheels or sdists for hgnull is not supported.\n"
     "hgnull is distributed strictly from source (use `just install` or Nix).\n"
-    "See: https://github.com/tenignull/hgnull\n"
+    "See: https://github.com/heuraxiom/hgnull\n"
     "\n"
     "If you are developing, use an editable install instead:\n"
     "  uv sync --locked --no-dev\n"

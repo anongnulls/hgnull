@@ -28,16 +28,1033 @@ from tests.hermes_cli.bundle_migration_test_support import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_machine_homes(tmp_path, monkeypatch):
+    from hermes_cli import install_state
+
+    places = install_state.Places(
+        markers=(tmp_path / "machine-marker",),
+        sources=(install_state._active_root,),
+    )
+    monkeypatch.setattr(install_state, "machine_places", lambda: places)
+
+
 def test_official_origin_url_matching() -> None:
-    assert is_official_origin_url("https://github.com/NousResearch/hermes-agent")
-    assert is_official_origin_url("https://github.com/NousResearch/hermes-agent.git")
-    assert is_official_origin_url("git@github.com:NousResearch/hermes-agent.git")
-    assert is_official_origin_url("ssh://git@github.com/nousresearch/hermes-agent.git")
-    assert not is_official_origin_url("https://github.com/someone-else/hermes-agent.git")
-    assert not is_official_origin_url("git@gitlab.com:NousResearch/hermes-agent.git")
+    assert is_official_origin_url("https://github.com/heuraxiom/hgnull")
+    assert is_official_origin_url("https://github.com/heuraxiom/hgnull.git")
+    assert is_official_origin_url("git@github.com:heuraxiom/hgnull.git")
+    assert is_official_origin_url("ssh://git@github.com/Heuraxiom/Hgnull.git")
+    assert not is_official_origin_url("https://github.com/someone-else/hgnull.git")
+    assert not is_official_origin_url("git@gitlab.com:heuraxiom/hgnull.git")
     assert not is_official_origin_url("")
     assert not is_official_origin_url(None)
 
+
+
+def test_repointed_origin_does_not_make_cached_commits_recoverable(tmp_path):
+    source = tmp_path / "hgnull"
+    tip = _init_source_repo(source, origin_url="https://github.com/example/hgnull.git")
+    record = source / ".git" / "FETCH_HEAD"
+    record.write_text(f"{tip}\t\tbranch 'main' of https://github.com/example/hgnull\n")
+    _git(source, "remote", "set-url", "origin", "https://github.com/heuraxiom/hgnull.git")
+    def inspect():
+        return inspect_git_state(source, hermes_home=tmp_path, git_cmd="git")
+
+    assert not inspect().safe_to_delete
+    record.write_text(f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
+    assert inspect().safe_to_delete
+    _git(source, "checkout", "-b", "feature")
+    _git(source, "commit", "--allow-empty", "-m", "local work")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "checkout", "main")
+    # Only the stale tracking branch covers feature. Both main refs match FETCH_HEAD.
+    state = inspect()
+    assert not state.safe_to_delete
+    assert "unverified_remote_refs" in state.keep_reasons
+    _git(source, "update-ref", "refs/remotes/origin/main", "refs/heads/feature")
+    assert not inspect().safe_to_delete
+
+
+def test_confirmation_cannot_upgrade_keep_to_delete(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+
+    source = tmp_path / "hgnull"
+    tip = _init_source_repo(source)
+    preview = SimpleNamespace(found=True, source_root=str(source), hermes_home=str(tmp_path),
+                              services=(), downgrade_risk=SimpleNamespace(warning=None),
+                              can_delete_checkout=False)
+    monkeypatch.setattr(cli, "inspect_source_install", lambda **kw: preview)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def confirm(prompt):
+        assert "will keep" in capsys.readouterr().out
+        (source / ".git" / "FETCH_HEAD").write_text(
+            f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
+        return "yes"
+
+    def migrate(**kwargs):
+        assert inspect_git_state(source, hermes_home=tmp_path, git_cmd="git").safe_to_delete
+        assert kwargs["delete_checkout"] is False
+        assert kwargs["require_compatible_switch"] is True
+        return SimpleNamespace(ok=True, status="switched_only")
+
+    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr(cli, "migrate_from_source", migrate)
+    assert cli.cleanup_source_install_cli(SimpleNamespace(source_root=str(source))) == 0
+
+
+def test_cli_compatibility_refusal_requires_explicit_keep_checkout(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+
+    source = tmp_path / "hgnull"
+    _init_source_repo(source)
+    warning = "Your existing hgnull data uses database schema v11, which is newer than this bundled release."
+    preview = SimpleNamespace(
+        found=True,
+        source_root=str(source),
+        hermes_home=str(tmp_path),
+        services=(),
+        downgrade_risk=SimpleNamespace(warning=warning, reasons=("state_db_schema_newer",)),
+        warnings=(warning,),
+        can_delete_checkout=False,
+        cli_shims=(),
+        dangling_shims=(),
+        gui_leftovers=(),
+        stale_install_keys=(),
+    )
+    monkeypatch.setattr(cli, "inspect_source_install", lambda **kw: preview)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def unexpected_input(_prompt=""):
+        raise AssertionError("compatibility refusal must happen before interactive confirmation")
+
+    monkeypatch.setattr("builtins.input", unexpected_input)
+    calls = []
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: calls.append(kwargs))
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=False,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    out = capsys.readouterr()
+    assert calls == []
+    assert "Refusing to switch" in out.err
+    assert "--keep-checkout" in out.err
+    assert "state_db_schema_newer" in out.err
+
+    # Explicit --keep-checkout is the separate consent to switch the gateway without deleting files.
+    args.keep_checkout = True
+    seen = []
+
+    def confirm(_prompt=""):
+        rendered = capsys.readouterr().out
+        assert "will keep" in rendered
+        assert "WARNING: " + warning in rendered
+        return "yes"
+
+    def migrate(**kwargs):
+        seen.append(kwargs)
+        return SimpleNamespace(
+            ok=True,
+            status="switched_only",
+            stopped_pids=(123,),
+            removed_services=(),
+            reregistered_services=(),
+            warnings=(),
+            deleted_checkout=False,
+        )
+
+    monkeypatch.setattr("builtins.input", confirm)
+    monkeypatch.setattr(cli, "migrate_from_source", migrate)
+    assert cli.cleanup_source_install_cli(args) == 0
+    assert len(seen) == 1
+    assert seen[0]["delete_checkout"] is False
+    assert seen[0]["require_compatible_switch"] is False
+    out = capsys.readouterr()
+    assert "Stopped source gateway process(es): 123." in out.out
+    assert "no replacement gateway service was registered" in out.out
+    assert "hgnull gateway start" in out.out
+
+
+def test_cli_absent_source_root_with_compatibility_warning_does_not_crash(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+
+    invalid = tmp_path / "missing"
+    preview = SimpleNamespace(
+        found=False,
+        source_root=None,
+        hermes_home=str(tmp_path),
+        services=(),
+        downgrade_risk=SimpleNamespace(warning="newer", reasons=("state_db_schema_newer",)),
+        warnings=("newer",),
+        can_delete_checkout=False,
+        cli_shims=(),
+        dangling_shims=(),
+        gui_leftovers=(),
+        stale_install_keys=(),
+    )
+    monkeypatch.setattr(cli, "inspect_source_install", lambda **kw: preview)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "yes")
+    calls = []
+
+    def migrate(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(ok=False, status="refused", error="Refusing invalid checkout", warnings=())
+
+    monkeypatch.setattr(cli, "migrate_from_source", migrate)
+    args = SimpleNamespace(
+        source_root=str(invalid),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=False,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    out = capsys.readouterr()
+    assert calls
+    assert calls[0]["delete_checkout"] is False
+    assert calls[0]["require_compatible_switch"] is True
+    assert "Refusing invalid checkout" in out.err
+
+
+def test_cli_reports_partial_checkout_removal_after_handoff(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+    from hermes_cli.bundle_migration.models import MigrationResult
+
+    source = tmp_path / "home" / "hgnull"
+    source.mkdir(parents=True)
+    result = MigrationResult(
+        ok=False,
+        status="failed",
+        source_root=str(source),
+        deleted_checkout=False,
+        stopped_pids=(123,),
+        removed_services=("systemd_user:hermes-gateway",),
+        reregistered_services=("default",),
+        warnings=("Could not fully remove source checkout: boom",),
+        error=(
+            "Could not remove source checkout after gateway handoff; the remaining checkout may be "
+            "partially removed and is not a verified fallback."
+        ),
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: result)
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=True,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    err = capsys.readouterr().err
+    assert "not a verified fallback" in err
+    assert "re-registered service(s) target the bundled runtime" in err
+    assert "Restart a compatible gateway" not in err
+
+
+def test_cli_reports_gateway_handoff_on_success(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+    from hermes_cli.bundle_migration.models import MigrationResult
+
+    source = tmp_path / "hgnull"
+    source.mkdir()
+    result = MigrationResult(
+        ok=True,
+        status="migrated",
+        source_root=str(source),
+        deleted_checkout=True,
+        stopped_pids=(123,),
+        removed_services=("systemd_user:hermes-gateway",),
+        reregistered_services=("default",),
+        warnings=("gateway stopped",),
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: result)
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=True,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 0
+    captured = capsys.readouterr()
+    assert "Source migration complete (migrated)." in captured.out
+    assert "Stopped source gateway process(es): 123." in captured.out
+    assert "Removed source service(s): systemd_user:hermes-gateway." in captured.out
+    assert "Re-registered service(s): default." in captured.out
+    assert "hgnull gateway start" in captured.out
+    assert "gateway stopped" in captured.err
+
+
+@pytest.mark.parametrize("case", ["newer", "same-schema", "during-stop", "unreadable"])
+def test_newer_profile_keeps_clean_canonical_checkout(tmp_path, monkeypatch, case):
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source = home / "hgnull"
+    _init_source_repo(source)
+    (source / "gnull-contract.json").write_text(json.dumps({"name": "hgnull", "envPrefix": "HGNULL"}))
+    _git(source, "add", "gnull-contract.json")
+    _git(source, "commit", "-m", "managed checkout")
+    tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", tip)
+    (source / ".git" / "FETCH_HEAD").write_text(
+        f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n")
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    assert inspect_source_install(home).can_delete_checkout
+
+    def seed_profile():
+        from contextlib import closing
+
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("CREATE TABLE schema_version (version INTEGER)")
+            db.execute("INSERT INTO schema_version VALUES (?)", (10 if case == "same-schema" else 11,))
+            db.execute("CREATE TABLE session_admissions (session_id TEXT)")
+            db.execute("INSERT INTO session_admissions VALUES ('example')")
+
+    if case == "during-stop":
+        def stop(pids, home, warnings):
+            seed_profile()
+            warnings.append("gateway stopped")
+            return [123]
+
+        result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip, stop_pids_fn=stop)
+        assert result.status == "refused" and "schema v11" in result.error
+        assert result.stopped_pids == (123,)
+        assert "gateway stopped" in result.warnings
+    else:
+        if case == "unreadable":
+            (home / "state.db").write_bytes(b"unreadable")
+            assert not inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+        else:
+            seed_profile()
+        if case == "same-schema":
+            assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+        inspection = inspect_source_install(home)
+        assert inspection.git.safe_to_delete and not inspection.can_delete_checkout
+        reason = "state_db_schema_newer" if case == "newer" else "profile_compatibility_unverified"
+        result = migrate_from_source(hermes_home=home, delete_checkout=True)
+        assert result.status == "refused" and reason in result.error
+    assert (source / ".git").is_dir()
+
+
+def test_switch_only_refuses_if_compatibility_changes_during_stop(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+
+    def seed_upgraded_profile():
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("CREATE TABLE schema_version (version INTEGER)")
+            db.execute("INSERT INTO schema_version VALUES (11)")
+
+    def stop(pids, home_arg, warnings):
+        seed_upgraded_profile()
+        warnings.append("gateway stopped")
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.status == "refused"
+    assert result.stopped_pids == (123,)
+    assert "schema v11" in (result.error or "")
+    assert "Restart a compatible source gateway from the retained checkout" in (result.error or "")
+    assert "gateway stopped" in result.warnings
+    assert (source / ".git").is_dir()
+
+
+def test_switch_only_refuses_when_second_profile_becomes_incompatible_during_stop(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+
+    def seed_schema(path: Path, version: int):
+        path.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path / "state.db")) as db, db:
+            db.execute("CREATE TABLE schema_version (version INTEGER)")
+            db.execute("INSERT INTO schema_version VALUES (?)", (version,))
+
+    seed_schema(home / "profiles" / "work", 12)
+    seed_schema(home / "profiles" / "ops", 11)
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert "state_db_schema_newer" in inspection.downgrade_risk.reasons
+    assert inspection.downgrade_risk.source_schema_version == 12
+
+    def stop(pids, home_arg, warnings):
+        with closing(sqlite3.connect(home_arg / "profiles" / "ops" / "state.db")) as db, db:
+            db.execute("UPDATE schema_version SET version = 12")
+        warnings.append("gateway stopped")
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.status == "refused"
+    assert result.stopped_pids == (123,)
+    assert "Compatibility changed during migration" in (result.error or "")
+    assert "Restart a compatible source gateway from the retained checkout" in (result.error or "")
+    assert source.exists()
+
+
+def test_inferred_keep_refuses_incompatible_switch_before_shutdown(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (11)")
+    stopped = []
+
+    def stop(pids, home_arg, warnings):
+        stopped.append(True)
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        require_compatible_switch=True,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.ok is False
+    assert result.status == "refused"
+    assert "explicit --keep-checkout" in (result.error or "")
+    assert "state_db_schema_newer" in (result.error or "")
+    assert stopped == []
+    assert (source / ".git").is_dir()
+
+
+def test_failed_checkout_removal_preserves_handoff_record(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import cleanup
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+    original_remove = cleanup._remove_path_safe
+
+    def fail_source(path):
+        if Path(path) == source:
+            raise OSError("simulated removal failure")
+        return original_remove(path)
+
+    monkeypatch.setattr(cleanup, "_remove_path_safe", fail_source)
+
+    def stop(pids, home_arg, warnings):
+        warnings.append("gateway stopped")
+        return [123]
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=True,
+        bundle_commit=tip,
+        platform="linux",
+        stop_pids_fn=stop,
+    )
+    assert result.ok is False
+    assert result.status == "failed"
+    assert result.deleted_checkout is False
+    assert result.stopped_pids == (123,)
+    assert "partially removed" in (result.error or "")
+    assert "not a verified fallback" in (result.error or "")
+    assert any("simulated removal failure" in warning for warning in result.warnings)
+    assert source.exists()
+
+
+def test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hermes_cli.bundle_migration import cleanup, service_handoff
+    from hermes_cli.bundle_migration.models import SourceServiceRef
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    source, _ = _clean_managed_checkout(home)
+    inspection = SimpleNamespace(
+        found=True,
+        source_root=str(source),
+        hermes_home=str(home),
+        services=(
+            SourceServiceRef(kind="systemd_user", profile="default", identifier="hermes-gateway", path=None),
+        ),
+        running_gateway_pids=(4242,),
+        running_gateway_start_times=((4242, 100.0),),
+        running_gateway_allowed_roots=(),
+        downgrade_risk=SimpleNamespace(reasons=(), warning=None),
+        git=None,
+        can_delete_checkout=False,
+        live_work_units=(),
+        warnings=(),
+        cli_shims=(),
+        gui_leftovers=(),
+        stale_install_keys=(),
+    )
+    monkeypatch.setattr(cleanup, "inspect_source_install", lambda *args, **kwargs: inspection)
+    monkeypatch.setattr(cleanup, "is_valid_source_checkout", lambda *args, **kwargs: True)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        gateway_status,
+        "terminate_pid",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not signal")),
+    )
+    home.mkdir(parents=True, exist_ok=True)
+    enabled: list[tuple[str, bool]] = []
+
+    def remove_service_and_break_profiles(_svc, _platform, _warnings):
+        # Cause the real profile enumeration in _write_planned_stop_markers to fail closed.
+        (home / "profiles").symlink_to(tmp_path / "elsewhere")
+        return True
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        require_compatible_switch=True,
+        remove_service_fn=remove_service_and_break_profiles,
+        reregister_service_fn=lambda *args, **kwargs: True,
+        enable_service_fn=lambda profile, is_system, _home: (enabled.append((profile, is_system)) or True),
+        platform="linux",
+    )
+    assert result.ok is False
+    assert result.status == "refused"
+    assert result.removed_services == ("systemd_user:hermes-gateway",)
+    assert result.reregistered_services == ("default",)
+    assert result.stopped_pids == ()
+    assert any("Could not enumerate hgnull profiles" in warning for warning in result.warnings)
+    assert any("refusing to signal them" in warning for warning in result.warnings)
+    assert "could not stop source gateway PID(s): 4242" in (result.error or "")
+    assert enabled == []
+    assert source.exists()
+
+
+def test_stop_source_gateway_pids_resolves_marker_destinations_before_signaling(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    alive = {501, 502}
+    terminate_calls: list[int] = []
+    home_calls: list[Path] = []
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: pid in alive)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        service_handoff,
+        "_live_profile_homes",
+        lambda hermes_home: (home_calls.append(hermes_home), [("default", home)])[1],
+    )
+
+    def terminate(pid, **kwargs):
+        terminate_calls.append(pid)
+        alive.discard(pid)
+
+    monkeypatch.setattr(gateway_status, "terminate_pid", terminate)
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501, 502),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0, 502: 100.0},
+    )
+    assert home_calls == [home]
+    assert terminate_calls == [501, 502]
+    assert stopped == [501, 502]
+    assert warnings == []
+
+
+def test_stop_source_gateway_pids_refuses_if_start_time_changes_before_signal(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    starts = iter([100.0, 200.0])
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: next(starts))
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == []
+    assert stopped == []
+    assert any("start time changed before stop" in warning for warning in warnings)
+
+
+def test_stop_source_gateway_pids_counts_gateway_exit_during_recheck_as_stopped(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    starts = iter([100.0, None])
+    exists = iter([True, False])
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: next(starts))
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: next(exists))
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == []
+    assert stopped == [501]
+    assert warnings == []
+
+
+def test_stop_source_gateway_pids_withholds_signal_if_planned_stop_marker_write_fails(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+    monkeypatch.setattr(gateway_status, "_write_marker", lambda *args, **kwargs: False)
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == []
+    assert stopped == []
+    assert any("Could not record planned-stop marker for gateway PID 501" in warning for warning in warnings)
+
+
+def test_stop_source_gateway_pids_observes_exit_after_partial_marker_failure(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    real_write_marker = gateway_status._write_marker
+    marker_name = gateway_status._PLANNED_STOP_MARKER_FILENAME
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(
+        gateway_status,
+        "_pid_exists",
+        lambda pid: not (home / marker_name).exists(),
+    )
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home), ("work", work)])
+
+    def fail_work_marker(path, record):
+        if path.parent == work:
+            return False
+        return real_write_marker(path, record)
+
+    monkeypatch.setattr(gateway_status, "_write_marker", fail_work_marker)
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert (home / marker_name).exists()
+    assert not (work / marker_name).exists()
+    assert terminate_calls == []
+    assert stopped == [501]
+    assert any("Could not record planned-stop marker for gateway PID 501" in warning for warning in warnings)
+
+
+def test_stop_source_gateway_pids_force_stops_after_successful_marker_publication(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    alive = {501}
+    terminate_calls: list[tuple[int, bool]] = []
+    monkeypatch.setattr(service_handoff, "_STOP_GRACE_S", 0.01)
+    monkeypatch.setattr(service_handoff, "_STOP_FORCE_S", 0.05)
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(gateway_status, "_pid_exists", lambda pid: pid in alive)
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home)])
+
+    def terminate(pid, **kwargs):
+        force = bool(kwargs.get("force"))
+        terminate_calls.append((pid, force))
+        if force:
+            alive.discard(pid)
+
+    monkeypatch.setattr(gateway_status, "terminate_pid", terminate)
+    warnings: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+    )
+    assert terminate_calls == [(501, False), (501, True)]
+    assert stopped == [501]
+    assert warnings == []
+
+
+def test_default_reregister_service_disables_boot_activation_until_enabled(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+
+    commands: list[list[str]] = []
+
+    class Completed:
+        returncode = 0
+
+    monkeypatch.setattr(
+        service_handoff.subprocess,
+        "run",
+        lambda cmd, **kwargs: (commands.append(list(cmd)), Completed())[1],
+    )
+    assert service_handoff._default_reregister_service("default", system=False, hermes_home=tmp_path)
+    assert "--no-start-on-login" in commands[-1]
+    assert "--no-start-now" in commands[-1]
+    assert "--start-on-login" not in commands[-1]
+    assert service_handoff._default_enable_service("default", False, tmp_path)
+    assert "--start-on-login" in commands[-1]
+    assert "--no-start-on-login" not in commands[-1]
+
+
+def test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (11)")
+
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert "state_db_schema_newer" in inspection.downgrade_risk.reasons
+    assert source.exists()
+
+    result = migrate_from_source(
+        hermes_home=home,
+        delete_checkout=False,
+        bundle_commit=tip,
+        platform="linux",
+    )
+    assert result.ok is True
+    assert result.status == "switched_only"
+    assert source.exists()
+
+
+def _clean_managed_checkout(home: Path) -> tuple[Path, str]:
+    source = home / "hgnull"
+    _init_source_repo(source)
+    (source / "gnull-contract.json").write_text(json.dumps({"name": "hgnull", "envPrefix": "HGNULL"}))
+    _git(source, "add", "gnull-contract.json")
+    _git(source, "commit", "-m", "managed checkout")
+    tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", tip)
+    (source / ".git" / "FETCH_HEAD").write_text(
+        f"{tip}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n"
+    )
+    return source, tip
+
+
+def test_inaccessible_profiles_blocks_checkout_deletion(tmp_path, monkeypatch):
+    from contextlib import closing
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / "home"
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    profiles_dir = home / "profiles"
+    work = profiles_dir / "work"
+    work.mkdir(parents=True)
+    with closing(sqlite3.connect(work / "state.db")) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER)")
+        db.execute("INSERT INTO schema_version VALUES (10)")
+    assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+
+    original_iterdir = Path.iterdir
+
+    def deny_profiles(self):
+        if self == profiles_dir:
+            raise PermissionError("profile listing denied")
+        return original_iterdir(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", deny_profiles)
+        inspection = inspect_source_install(home, bundle_commit=tip)
+        assert not inspection.can_delete_checkout
+        assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
+        assert "shared_checkout" not in inspection.git.keep_reasons
+        result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
+        assert result.status == "refused"
+        assert "profile_compatibility_unverified" in (result.error or "")
+        assert source.exists()
+
+    # An unreadable profile identity marker must also leave enumeration incomplete.
+    original_lstat = os.lstat
+    denied_marker = work / "state.db"
+
+    def deny_marker(path, *args, **kwargs):
+        if Path(path) == denied_marker:
+            raise PermissionError("profile marker denied")
+        return original_lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", deny_marker)
+        inspection = inspect_source_install(home, bundle_commit=tip)
+        assert not inspection.can_delete_checkout
+        assert "profile_compatibility_unverified" in inspection.downgrade_risk.reasons
+
+
+def test_other_home_keeps_shared_checkout_until_retired(tmp_path, monkeypatch):
+    from hermes_cli import install_state
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / ".hgnull"
+    other = tmp_path / ".hgnull-work"
+    other.mkdir()
+    (other / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    source, tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+    places = install_state.Places(
+        markers=(tmp_path / "machine-marker",),
+        sources=(lambda: iter((home, other)),),
+    )
+    monkeypatch.setattr(install_state, "machine_places", lambda: places)
+
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
+    inspection = inspect_source_install(home, bundle_commit=tip)
+    assert not inspection.can_delete_checkout
+    assert any("shared with another hgnull home" in warning for warning in inspection.warnings)
+    result = migrate_from_source(hermes_home=home, delete_checkout=True, bundle_commit=tip)
+    assert result.status == "refused"
+    assert "shared_checkout" in (result.error or "")
+    assert source.exists()
+
+    (other / "config.yaml").unlink()
+    other.rmdir()
+    assert inspect_source_install(home, bundle_commit=tip).can_delete_checkout
+
+
+def test_other_home_roots_skip_retired_profiles_and_keep_linked_homes(tmp_path, monkeypatch):
+    from hermes_cli import install_state
+    from hermes_cli.bundle_migration import git_safety
+
+    home = tmp_path / ".hgnull"
+    profiles = home / "profiles"
+    retired = profiles / "retired"
+    retired.mkdir(parents=True)
+    (retired / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    external = tmp_path / "external-profile"
+    external.mkdir()
+    (external / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    deep = external / "child"
+    deep.mkdir()
+    (deep / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    (profiles / "linked").symlink_to(external)
+    nested = home / "nested-home"
+    nested.mkdir()
+    (nested / "config.yaml").write_text("_config_version: 1\n", encoding="utf-8")
+    source, _tip = _clean_managed_checkout(home)
+    monkeypatch.setattr(git_safety, "_bundle_schema_version", lambda: 10)
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, retired)),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" not in state.keep_reasons
+    assert state.safe_to_delete
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, profiles / "linked")),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, profiles / "linked" / "child")),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
+
+    monkeypatch.setattr(
+        install_state,
+        "machine_places",
+        lambda: install_state.Places(
+            markers=(tmp_path / "machine-marker",),
+            sources=(lambda: iter((home, nested)),),
+        ),
+    )
+    state = inspect_git_state(source, hermes_home=home, git_cmd="git")
+    assert "shared_checkout" in state.keep_reasons
+    assert not state.safe_to_delete
+
+
+def test_cli_reports_stopped_gateway_and_recovery_after_refusal(tmp_path, monkeypatch, capsys):
+    from hermes_cli.bundle_migration import cli
+    from hermes_cli.bundle_migration.models import MigrationResult
+
+    source = tmp_path / "home" / "hgnull"
+    source.mkdir(parents=True)
+    result = MigrationResult(
+        ok=False,
+        status="refused",
+        source_root=str(source),
+        deleted_checkout=False,
+        stopped_pids=(123,),
+        removed_services=("systemd_user:hermes-gateway",),
+        error="Source checkout retained. state_db_schema_newer",
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: result)
+    args = SimpleNamespace(
+        source_root=str(source),
+        migrate_from_source=None,
+        keep_checkout=False,
+        force_stop=False,
+        no_reregister_service=False,
+        yes=True,
+        dry_run=False,
+        json=False,
+        running_app_path=None,
+        bundle_version=None,
+        bundle_commit=None,
+        bundle_commit_date=None,
+        command=None,
+        inspect_source_migration=False,
+    )
+    assert cli.cleanup_source_install_cli(args) == 1
+    err = capsys.readouterr().err
+    assert "Stopped source gateway process(es): 123." in err
+    assert "Removed source service(s): systemd_user:hermes-gateway." in err
+    assert "Restart a compatible gateway" in err
+    assert ".venv/bin/hgnull gateway start" in err
+
+    reregistered = MigrationResult(
+        ok=False,
+        status="refused",
+        source_root=str(source),
+        deleted_checkout=False,
+        stopped_pids=(456,),
+        removed_services=("systemd_user:hermes-gateway",),
+        reregistered_services=("default",),
+        error="Source checkout retained. profile_compatibility_unverified",
+    )
+    monkeypatch.setattr(cli, "migrate_from_source", lambda **kwargs: reregistered)
+    assert cli.cleanup_source_install_cli(args) == 1
+    err = capsys.readouterr().err
+    assert "Re-registered service(s): default." in err
+    assert "re-registered service(s) target the bundled runtime" in err
+    assert ".venv/bin/hgnull gateway start" not in err
 
 
 def test_semver_version_comparison() -> None:
@@ -181,9 +1198,9 @@ def test_unsafe_source_checkouts_refuse_deletion_but_allow_switch_over(
     else:
         source_root = hermes_home / "hermes-agent"
         origin = (
-            "https://github.com/alice/hermes-agent.git"
+            "https://github.com/alice/hgnull.git"
             if dirty_kind == "fork_remote"
-            else "https://github.com/NousResearch/hermes-agent.git"
+            else "https://github.com/heuraxiom/hgnull.git"
         )
         _init_source_repo(source_root, origin_url=origin)
         if dirty_kind == "dirty_file":
@@ -555,7 +1572,7 @@ def test_gitignored_local_files_block_deletion_while_disposable_caches_allow_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, hermes_home = _seed_hermes_home(tmp_path, monkeypatch)
-    source_root = hermes_home / "hermes-agent"
+    source_root = hermes_home / "hgnull"
     _init_source_repo(source_root)
     (source_root / ".gitignore").write_text("__pycache__/\n.env\nlocal-notes/\n", encoding="utf-8")
     _git(source_root, "add", ".gitignore")
@@ -563,6 +1580,9 @@ def test_gitignored_local_files_block_deletion_while_disposable_caches_allow_it(
     sha = _git(source_root, "rev-parse", "HEAD")
     _git(source_root, "update-ref", "refs/remotes/origin/main", sha)
 
+    (source_root / ".git" / "FETCH_HEAD").write_text(
+        f"{sha}\t\tbranch 'main' of https://github.com/heuraxiom/hgnull\n"
+    )
     # Disposable __pycache__ alone still counts as clean & safe to delete.
     pycache = source_root / "hermes_cli" / "__pycache__"
     pycache.mkdir(parents=True)

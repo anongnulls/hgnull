@@ -717,7 +717,7 @@ def tools_command(args=None, first_install: bool = False, config: dict | None = 
     print(color("Tool Configuration", Colors.CYAN, Colors.BOLD))
     print(color("  Enable or disable tools per platform.", Colors.DIM))
     print(color("  Tools that need API keys will be configured when enabled.", Colors.DIM))
-    print(color("  Guide: https://github.com/tenignull/hgnull", Colors.DIM))
+    print(color("  Guide: https://github.com/heuraxiom/hgnull", Colors.DIM))
     print()
     if first_install:
         _first_install_flow(config, enabled_platforms)

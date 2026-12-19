@@ -27,8 +27,8 @@ def _dispatch(source, **options):
 
 
 def test_ownership_requires_fork_remote():
-    assert is_official_origin_url("https://github.com/tenignull/hgnull.git")
-    assert is_official_origin_url("git@github.com:tenignull/hgnull.git")
+    assert is_official_origin_url("https://github.com/heuraxiom/hgnull.git")
+    assert is_official_origin_url("git@github.com:heuraxiom/hgnull.git")
     assert not is_official_origin_url("https://github.com/NousResearch/hermes-agent.git")
     assert not is_official_origin_url("https://github.com/someone/hgnull.git")
 

@@ -15,7 +15,7 @@
 
 [Unit]
 Description=Hermes Kanban dispatcher (DEPRECATED standalone daemon — prefer gateway-embedded dispatch)
-Documentation=https://github.com/tenignull/hgnull
+Documentation=https://github.com/heuraxiom/hgnull
 After=network.target
 
 [Service]

@@ -564,7 +564,7 @@ def register(ctx) -> None:
     ctx.register_platform(
         name="raft",
         dashboard_description="Join a Raft workspace as an external agent.",
-        docs_url="https://github.com/tenignull/hgnull",
+        docs_url="https://github.com/heuraxiom/hgnull",
         label="Raft",
         adapter_factory=RaftAdapter,
         check_fn=check_raft_requirements,

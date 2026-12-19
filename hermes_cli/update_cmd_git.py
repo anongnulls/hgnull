@@ -7,7 +7,7 @@ test patches on ``update_cmd`` stay effective).
 
 import logging
 import os
-import shlex
+import re
 from contextlib import nullcontext, suppress
 import subprocess
 import sys
@@ -29,7 +29,7 @@ _ORPHAN_RESCUE_REF_MAX_AGE_DAYS = 30
 _GIT_TEXT_KW = dict(capture_output=True, text=True, encoding="utf-8", errors="replace",
                    creationflags=windows_hide_flags())
 _BAR = "=" * 68
-_UPSTREAM_ADD_CMD = "git remote add upstream https://github.com/tenignull/hgnull.git"
+_UPSTREAM_ADD_CMD = "git remote add upstream https://github.com/heuraxiom/hgnull.git"
 
 
 def _git_ok(git_cmd, args, cwd, **kw) -> bool:
@@ -272,12 +272,12 @@ def _print_parked_branch_kept_notice(current_branch: str, target_branch: str, un
 
 
 OFFICIAL_REPO_URLS = {
-    "https://github.com/tenignull/hgnull.git",
-    "git@github.com:tenignull/hgnull.git",
-    "https://github.com/tenignull/hgnull",
-    "git@github.com:tenignull/hgnull",
+    "https://github.com/heuraxiom/hgnull.git",
+    "git@github.com:heuraxiom/hgnull.git",
+    "https://github.com/heuraxiom/hgnull",
+    "git@github.com:heuraxiom/hgnull",
 }
-OFFICIAL_REPO_URL = "https://github.com/tenignull/hgnull.git"
+OFFICIAL_REPO_URL = "https://github.com/heuraxiom/hgnull.git"
 SKIP_UPSTREAM_PROMPT_FILE = ".skip_upstream_prompt"
 
 
@@ -330,9 +330,38 @@ def _mark_skip_upstream_prompt():
         (get_hermes_home() / SKIP_UPSTREAM_PROMPT_FILE).touch()
 
 
-def _sync_fork_with_upstream(git_cmd: list[str], cwd: Path) -> bool:
-    """Push updated main to origin (sync fork); True on success."""
-    return _git_ok(git_cmd, ["push", "origin", "main", "--force-with-lease"], cwd, network=True)
+def _fork_push_target(git_cmd: list[str], cwd: Path) -> Optional[str]:
+    """Only offer a single destination we can display and reuse verbatim."""
+    # GIT_CONFIG redirects only "git config", so it cannot tell us which
+    # rewrite rules the other Git commands will use.
+    if "GIT_CONFIG" in os.environ:
+        return None
+    with suppress(Exception):
+        # A literal URL passed to push can itself be rewritten a second time.
+        rules = _git_run(git_cmd, ["config", "--name-only", "--get-regexp", r"^url\..*\.(push)?insteadof$"], cwd)
+        if rules.returncode != 1:  # no matching rules
+            return None
+        result = _git_run(git_cmd, ["remote", "get-url", "--push", "--all", "origin"], cwd)
+        if result.returncode:
+            return None
+        target, = result.stdout.splitlines()
+        # Git may advance origin/main even for a literal URL push. Leave
+        # split fetch/push configurations to the operator.
+        if _get_origin_url(git_cmd, cwd) != target:
+            return None
+        # Never echo URLs with user credentials, query strings or control characters.
+        if re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                        r"[A-Za-z0-9-]+/[\w.-]+/?", target, re.ASCII):
+            return target
+        if Path(target).is_absolute() and target.isprintable() and "\ufffd" not in target:
+            return target
+    return None
+
+
+def _sync_fork_with_upstream(git_cmd: list[str], cwd: Path, head: str, target: str) -> bool:
+    """Publish only the confirmed commit to the confirmed destination."""
+    return _git_ok(git_cmd, ["push", "--no-follow-tags", "--recurse-submodules=no", "--",
+                             target, f"{head}:refs/heads/main"], cwd, network=True)
 
 
 def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, input_fn) -> bool:
@@ -342,7 +371,7 @@ def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, i
     from hermes_cli.update_cmd import _add_upstream_remote, _mark_skip_upstream_prompt
     print(
         "\nℹ Your fork is not tracking the official hgnull repository.\n"
-        "  This means you may miss updates from tenignull/hgnull.\n"
+        "  This means you may miss updates from heuraxiom/hgnull.\n"
     )
     if assume_yes or (input_fn is None and not (sys.stdin.isatty() and sys.stdout.isatty())):
         print(f"  Skipping upstream setup (non-interactive run).\n  Add it later with: {_UPSTREAM_ADD_CMD}")
@@ -363,7 +392,7 @@ def _offer_upstream_remote(git_cmd: list[str], cwd: Path, *, assume_yes: bool, i
     if not _add_upstream_remote(git_cmd, cwd):
         print("  ✗ Failed to add upstream remote. Skipping upstream sync.")
         return False
-    print("  ✓ Added upstream: https://github.com/tenignull/hgnull.git")
+    print("  ✓ Added upstream: https://github.com/heuraxiom/hgnull.git")
     return True
 
 
@@ -470,7 +499,7 @@ def _sync_with_upstream_if_needed(git_cmd: list[str], cwd: Path, *, assume_yes: 
     return True
 
 
-def _push_synced_fork(git_cmd: list[str], cwd: Path) -> None:
+def _push_synced_fork(git_cmd: list[str], cwd: Path, *, assume_yes: bool = False, input_fn=None) -> None:
     """Publish an upstream sync to the fork's main once the update is validated.
 
     Pushes only when local HEAD is upstream/main and strictly ahead of origin/main, i.e. this run
@@ -484,9 +513,35 @@ def _push_synced_fork(git_cmd: list[str], cwd: Path) -> None:
         return
     if origin and not _git_ok(git_cmd, ["merge-base", "--is-ancestor", origin, head], cwd):
         return
+    # A renamed origin can look like a fork. Local update consent never
+    # grants permission to publish, including in unattended runs.
+    if assume_yes or (input_fn is None and not (sys.stdin.isatty() and sys.stdout.isatty())):
+        print("  Local update complete. No changes were pushed to origin.")
+        return
+    target = _fork_push_target(git_cmd, cwd)
+    if not target:
+        print("  Local update complete. Check origin's push URLs and publish manually.")
+        return
+    prompt = f"Publish commit {head[:12]} to main on origin ({target})? [y/N]"
+    try:
+        answer = input_fn(prompt, "n") if input_fn is not None else input(prompt + " ")
+    except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
+        return
+    if not answer or answer.strip().lower() not in {"y", "yes"}:
+        return
+    if _fork_push_target(git_cmd, cwd) != target:
+        print("  Push destination changed. No changes were published.")
+        return
     print("→ Syncing fork...")
-    if _sync_fork_with_upstream(git_cmd, cwd):
+    if _sync_fork_with_upstream(git_cmd, cwd, head, target):
         print("  ✓ Fork synced with upstream")
+        # Older Git versions leave the tracking ref behind on a URL push.
+        # Compare and swap so a concurrent fetch wins.
+        ref = "refs/remotes/origin/main"
+        if (origin and _get_origin_url(git_cmd, cwd) == target
+                and _git_stdout(git_cmd, ["rev-parse", "--verify", ref], cwd) == origin
+                and not _git_ok(git_cmd, ["update-ref", "--no-deref", ref, head, origin], cwd)):
+            print("  Run git fetch origin main to refresh the tracking branch.")
     else:
         print(
             "  ℹ Got updates from upstream but couldn't push to fork (no write access?)\n"
@@ -499,18 +554,13 @@ def _has_http_code(stderr: str, *codes: str) -> bool:
 
 
 def _damaged_checkout_message(root: Path) -> str:
-    """The repair for a checkout git rejects: the installer pointed at THIS checkout (a bare one-liner
-    would rebuild the default directory and leave a ``--dir`` install broken)."""
-    if sys.platform == "win32":
-        quoted = "'" + str(root).replace("'", "''") + "'"
-        repair = ("& ([scriptblock]::Create((irm https://github.com/tenignull/hgnull)))"
-                  f" -InstallDir {quoted}")
-    else:
-        repair = f"curl -fsSL https://github.com/tenignull/hgnull | bash -s -- --dir {shlex.quote(str(root))}"
-    return (f"✗ This hgnull checkout's git data is damaged (git no longer recognizes {root / '.git'}),"
-            " so it cannot be updated in place.\n"
-            "  Run the installer again to repair it; it moves the damaged checkout aside and keeps"
-            f" your config and chats:\n    {repair}")
+    """Keep local work recoverable and point to the source installation guide."""
+    return (
+        f"✗ This hgnull checkout's git data is damaged (git no longer recognizes {root / '.git'}).\n"
+        "  Keep this directory until you have recovered any local changes. "
+        "Install into a fresh directory using the source guide:\n"
+        "    https://github.com/heuraxiom/hgnull/blob/main/docs/INSTALL.md"
+    )
 
 
 def _checkout_rejected_by_git(stderr: str, git_cmd, root: Path) -> bool:
@@ -564,7 +614,7 @@ _FETCH_FAILURE_RULES = (
     # key (or lack of one) was the cause (#82169).
     (lambda s: "Permission denied (publickey)" in s or "Host key verification failed" in s,
      "✗ SSH authentication failed — check your SSH key is added to GitHub, or switch"
-     " `origin` to HTTPS: `git remote set-url origin https://github.com/tenignull/hgnull.git`."),
+     " `origin` to HTTPS: `git remote set-url origin https://github.com/heuraxiom/hgnull.git`."),
 )
 
 

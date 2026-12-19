@@ -35,24 +35,14 @@ _PRE_UPDATE_SNAPSHOT_KEEP = 1
 # small hard-to-regenerate state, not a multi-GB state.db (24 GB cost ~60s + 24 GB/update).
 _PRE_UPDATE_SNAPSHOT_MAX_FILE_SIZE = 1 << 30  # 1 GiB
 
-#: Reinstalling through the official installer swaps in a Python whose SQLite is safe; the
-#: one-liner differs per OS (mirrors ``uninstall._REINSTALL_HINT``). windows -> command
-_REINSTALL_ONE_LINER = {
-    True: "iex (irm https://github.com/tenignull/hgnull)",
-    False: "curl -fsSL https://github.com/tenignull/hgnull | bash",
-}
-
-
 def _sqlite_partial_completion_lines(sqlite_version: str) -> list[str]:
-    """Shared ``⚠ Update partially complete`` wording for a vulnerable post-update SQLite, so the
-    two completion banners cannot drift. The lead names the consequence, the second line the
-    exact fix command."""
-    from hermes_cli.update_cmd import _m
+    """Keep the SQLite warning and recovery instructions consistent across banners."""
     return [
         f"⚠ Update partially complete — your Python's SQLite ({sqlite_version}) has a known "
         "corruption bug. hgnull works, but sessions could be damaged.",
-        f"  Fix: run the installer again ({_REINSTALL_ONE_LINER[bool(_m()._is_windows())]}) "
-        "which installs a safe Python, then run `hgnull doctor` to confirm.",
+        "  Use a Python build with a patched SQLite, reinstall from source following "
+        "https://github.com/heuraxiom/hgnull/blob/main/docs/INSTALL.md "
+        "and run `hgnull doctor` to confirm.",
     ]
 
 
@@ -104,7 +94,7 @@ def _print_curator_first_run_notice() -> None:
     )
     print("  Preview now:  hgnull curator run --dry-run")
     print("  Pause it:     hgnull curator pause")
-    print("  Docs:         https://github.com/tenignull/hgnull")
+    print("  Docs:         https://github.com/heuraxiom/hgnull")
 
 
 def _print_fts_optimize_available_notice() -> None:

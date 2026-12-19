@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability or unexpected network traffic
 
-Report security vulnerabilities, credential leaks, or unexpected outbound network behavior privately via [GitHub Private Vulnerability Reporting (PVR)](https://github.com/tenignull/hgnull/security).
+Report security vulnerabilities, credential leaks, or unexpected outbound network behavior privately via [GitHub Private Vulnerability Reporting (PVR)](https://github.com/heuraxiom/hgnull/security).
 
 **Text-only report policy:** Submit plain-text reports only. Do **not** include external URLs/links, images, screenshots, archives, or binary attachments — reports containing external links, images, or binaries will not be opened.
 
@@ -12,7 +12,7 @@ Report security vulnerabilities, credential leaks, or unexpected outbound networ
 
 ## Source verification
 
-`hgnull` is distributed strictly as source from `https://github.com/tenignull/hgnull` with zero prebuilt binaries or third-party registry packages. Verify signed Git tags locally with `git verify-tag` against the maintainer SSH signing key fingerprint:
+`hgnull` is distributed strictly as source from `https://github.com/heuraxiom/hgnull` with zero prebuilt binaries or third-party registry packages. Verify signed Git tags locally with `git verify-tag` against the maintainer SSH signing key fingerprint:
 
 `SHA256:yJPC2aYXhYq53vJzoT/TAvcXEIQxAEfV1hEb5jPm0Fs`
 

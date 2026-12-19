@@ -70,8 +70,52 @@ def test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_o
     # The tree-move marker names the merged commit: a killed merge is repaired toward it.
     assert armed == [commits[2]]
     # The deferred fork push checks HEAD against the same remote-tracking commit, not the shadow.
-    _push_synced_fork(["git"], clone)
+    _push_synced_fork(["git"], clone, assume_yes=True, input_fn=lambda *_: pytest.fail("unexpected prompt"))
+    assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+    _push_synced_fork(["git"], clone, input_fn=lambda *_: "n")
+    assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+
+    with monkeypatch.context() as shadow:
+        shadow.setenv("GIT_CONFIG", os.devnull)
+        _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("ambiguous Git config"))
+        assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+
+    second = tmp_path / "second.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(origin), str(second))
+
+    def change_destination(prompt, default):
+        assert str(origin) in prompt
+        _git(clone, "remote", "set-url", "--push", "origin", str(second))
+        return "yes"
+
+    _push_synced_fork(["git"], clone, input_fn=change_destination)
+    _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("split targets"))
+    assert _git(clone, "rev-parse", "refs/remotes/origin/main") == commits[0]
+    _git(clone, "remote", "set-url", "--add", "--push", "origin", str(origin))
+    _push_synced_fork(["git"], clone, input_fn=lambda *_: pytest.fail("multiple targets"))
+    assert _git(second, "rev-parse", "refs/heads/main") == commits[0]
+    assert _git(origin, "rev-parse", "refs/heads/main") == commits[0]
+    _git(clone, "config", "--unset-all", "remote.origin.pushurl")
+
+    def confirm(prompt, default):
+        assert str(origin) in prompt
+        assert commits[2][:12] in prompt and default == "n"
+        _git(clone, "commit", "--allow-empty", "-m", "concurrent work")
+        return "yes"
+
+    # Simulate Git versions that do not refresh origin/main on a URL push.
+    from hermes_cli import update_cmd_git
+    publish = update_cmd_git._sync_fork_with_upstream
+
+    def legacy_push(*args):
+        assert publish(*args)
+        _git(clone, "update-ref", "refs/remotes/origin/main", commits[0])
+        return True
+
+    monkeypatch.setattr(update_cmd_git, "_sync_fork_with_upstream", legacy_push)
+    _push_synced_fork(["git"], clone, input_fn=confirm)
     assert _git(origin, "rev-parse", "refs/heads/main") == commits[2]
+    assert _git(clone, "rev-parse", "refs/remotes/origin/main") == commits[2]
 
 
 def _fork_behind_upstream(tmp_path, monkeypatch):

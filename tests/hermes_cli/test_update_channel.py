@@ -41,6 +41,19 @@ def _config_for(root: Path, channel: str) -> dict:
     }
 
 
+def test_canonical_source_follows_main_unless_configured(tmp_path):
+    from hermes_cli.source_releases import source_repository
+
+    repo = source_repository()
+    assert repo == "heuraxiom/hgnull"
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text(
+        f'[remote "origin"]\n    url = https://github.com/{repo}.git\n', encoding="utf-8"
+    )
+    assert resolve_update_channel({}, tmp_path) == CHANNEL_MAIN
+    assert resolve_update_channel(_config_for(tmp_path, "stable"), tmp_path) == CHANNEL_STABLE
+
+
 def test_dynamic_channel_parser_and_per_install_round_trip(tmp_path, monkeypatch):
     import argparse
     import hermes_yaml as yaml

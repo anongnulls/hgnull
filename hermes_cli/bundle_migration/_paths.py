@@ -6,6 +6,7 @@ from contextlib import suppress
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 _BUNDLE_PAYLOAD_MARKER = "/agent-payload/"
@@ -32,26 +33,146 @@ def _is_bundle_path_text(text: str) -> bool:
     return _BUNDLE_PAYLOAD_MARKER in lowered or "/windowsapps/" in lowered
 
 
-def _profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
-    """Return ``(profile_name, home_path)`` for the default root and live named profiles."""
+def _profile_entry_is_live(entry: Path) -> bool:
+    """Return True for a live named profile, propagating unreadable state."""
+    from hermes_constants import _PROFILE_IDENTITY_MARKERS, profile_tombstone_path
+
+    if not stat.S_ISDIR(entry.stat().st_mode):
+        return False
+    identified = False
+    for marker in _PROFILE_IDENTITY_MARKERS:
+        try:
+            os.lstat(entry / marker)
+        except FileNotFoundError:
+            continue
+        identified = True
+        break
+    if not identified:
+        return False
+    try:
+        os.lstat(profile_tombstone_path(entry))
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _profile_homes(hermes_home: Path) -> tuple[list[tuple[str, Path]], bool]:
+    """Return ``((profile_name, home_path), ...)`` and whether enumeration completed."""
     homes: list[tuple[str, Path]] = [("default", hermes_home)]
     profiles_dir = hermes_home / "profiles"
     from pm.filesystem import is_junction
 
-    if profiles_dir.is_symlink() or is_junction(profiles_dir) or not profiles_dir.is_dir():
-        return homes
-    from hermes_constants import PROFILE_ID_RE, named_profile_has_identity, named_profile_is_deleted
+    try:
+        info = profiles_dir.lstat()
+    except FileNotFoundError:
+        return homes, True
+    except OSError:
+        return homes, False
+    if stat.S_ISLNK(info.st_mode):
+        return homes, False
+    try:
+        if is_junction(profiles_dir):
+            return homes, False
+    except OSError:
+        return homes, False
+    if not stat.S_ISDIR(info.st_mode):
+        return homes, True
+    from hermes_constants import PROFILE_ID_RE
 
     try:
         entries = sorted(profiles_dir.iterdir(), key=lambda p: p.name)
     except OSError:
-        return homes
+        return homes, False
     for entry in entries:
-        if entry.is_symlink() or is_junction(entry) or entry.name == "default" or not PROFILE_ID_RE.match(entry.name):
-            continue
-        if entry.is_dir() and named_profile_has_identity(entry) and not named_profile_is_deleted(entry):
-            homes.append((entry.name, entry))
+        try:
+            info = entry.lstat()
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or is_junction(entry)
+                or entry.name == "default"
+                or not PROFILE_ID_RE.match(entry.name)
+            ):
+                continue
+            if _profile_entry_is_live(entry):
+                homes.append((entry.name, entry))
+        except OSError:
+            return homes, False
+    return homes, True
+
+
+def _live_profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
+    """Return every live profile home, refusing partial enumeration."""
+    homes, complete = _profile_homes(hermes_home)
+    if not complete:
+        raise RuntimeError(f"Cannot enumerate hgnull profiles under {hermes_home}")
     return homes
+
+
+def _is_immediate_profile_home(
+    candidate: Path, key: str, profile_root: Path, profile_root_key: str
+) -> bool:
+    """True only for a direct child of the profiles directory (not a deeper home via a link)."""
+    return candidate.parent == profile_root or os.path.dirname(key) == profile_root_key
+
+
+def _other_home_roots(hermes_home: Path) -> list[Path]:
+    """Independent hgnull home roots named for this account, excluding this home and its profiles.
+
+    Unreadable or linked roots count as other homes: failing closed is required before deleting a checkout.
+    """
+    from hermes_cli import install_state
+
+    selected = _norm_path_key(hermes_home)
+    profile_root = Path(os.path.abspath(os.path.expanduser(str(hermes_home)))) / "profiles"
+    profile_root_key = _norm_path_key(profile_root)
+    found: list[Path] = []
+    seen: set[str] = set()
+    try:
+        sources = tuple(install_state.machine_places().sources)
+    except Exception:
+        return [hermes_home]
+    for source in sources:
+        try:
+            candidates = tuple(source() or ())
+        except Exception:
+            return [hermes_home]
+        for raw in candidates:
+            candidate = Path(os.path.abspath(os.path.expanduser(str(raw))))
+            try:
+                key = _norm_path_key(candidate)
+                if key == selected or key in seen:
+                    continue
+                info = candidate.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                seen.add(key)
+                found.append(candidate)
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                # A linked profile can still be a gateway service's HGNULL_HOME, so keep linked homes.
+                seen.add(key)
+                found.append(candidate)
+                continue
+            if _is_immediate_profile_home(candidate, key, profile_root, profile_root_key):
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            marker_found = False
+            for name in ("config.yaml", "state.db", "auth.json", "profiles"):
+                try:
+                    os.lstat(candidate / name)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    marker_found = True
+                    break
+                marker_found = True
+                break
+            if marker_found:
+                seen.add(key)
+                found.append(candidate)
+    return found
 
 
 def _extract_path_candidates(text: str) -> list[str]:

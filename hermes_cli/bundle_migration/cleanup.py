@@ -153,8 +153,10 @@ def migrate_from_source(
     source_root: Path | None = None,
     hermes_home: Path | None = None,
     delete_checkout: bool = True,
+    require_compatible_switch: bool = False,
     force_stop: bool = False,
     re_register_service: bool = True,
+    enable_service_fn: Callable[[str, bool, Path], bool] | None = None,
     running_bundle_root: Path | None = None,
     running_app_path: Path | None = None,
     bundle_version: str | None = None,
@@ -166,7 +168,12 @@ def migrate_from_source(
     remove_service_fn: Callable[[SourceServiceRef, str, list[str]], bool] | None = None,
     reregister_service_fn: Callable[[str, bool, Path], bool] | None = None,
 ) -> MigrationResult:
-    """Execute a scoped, bundle-safe migration off a source install (keeping all user data)."""
+    """Migrate a source install while retaining profile data.
+
+    Deletion requires exclusive use of the checkout until this call returns.
+    The migration lock does not stop editors or external Git jobs. Callers
+    unable to stop those writers must pass delete_checkout=False.
+    """
     from hermes_constants import get_hermes_home
     from hermes_cli.data_cleanup import _refuse_foreign_location
     from hermes_cli.uninstall import get_project_root
@@ -191,8 +198,10 @@ def migrate_from_source(
                 source_root=source_root,
                 hermes_home=lock_home,
                 delete_checkout=delete_checkout,
+                require_compatible_switch=require_compatible_switch,
                 force_stop=force_stop,
                 re_register_service=re_register_service,
+                enable_service_fn=enable_service_fn,
                 running_bundle_root=running_bundle_root,
                 running_app_path=running_app_path,
                 bundle_version=bundle_version,
@@ -219,8 +228,10 @@ def _migrate_from_source_locked(
     source_root: Path | None,
     hermes_home: Path,
     delete_checkout: bool,
+    require_compatible_switch: bool,
     force_stop: bool,
     re_register_service: bool,
+    enable_service_fn: Callable[[str, bool, Path], bool] | None,
     running_bundle_root: Path | None,
     running_app_path: Path | None,
     bundle_version: str | None,
@@ -272,14 +283,45 @@ def _migrate_from_source_locked(
             warnings=tuple(warnings),
         )
 
+    from hermes_cli.bundle_migration._paths import _profile_homes
+
+    _, profiles_complete = _profile_homes(home)
+    if not profiles_complete:
+        return MigrationResult(
+            ok=False,
+            status="refused",
+            source_root=str(target_root),
+            deleted_checkout=False,
+            error=(
+                f"Refusing to migrate {target_root}: profile_compatibility_unverified; "
+                f"could not enumerate hgnull profiles under {home}."
+            ),
+            warnings=tuple(warnings),
+        )
+
     if delete_checkout and not inspection.can_delete_checkout:
-        reasons = ", ".join(inspection.git.keep_reasons) if inspection.git else "unsafe_checkout"
+        reasons = ", ".join(inspection.downgrade_risk.reasons or
+                            (inspection.git.keep_reasons if inspection.git else ("unsafe_checkout",)))
         return MigrationResult(
             ok=False,
             status="refused",
             source_root=str(target_root),
             deleted_checkout=False,
             error=f"Refusing to delete {target_root} ({reasons}); retry with --keep-checkout to switch gateway & CLI only.",
+            warnings=tuple(warnings),
+        )
+
+    if not delete_checkout and require_compatible_switch and inspection.downgrade_risk.reasons:
+        reasons = ", ".join(inspection.downgrade_risk.reasons)
+        return MigrationResult(
+            ok=False,
+            status="refused",
+            source_root=str(target_root),
+            deleted_checkout=False,
+            error=(
+                f"Refusing to switch {target_root} without explicit --keep-checkout consent "
+                f"({reasons}); running gateways were left untouched."
+            ),
             warnings=tuple(warnings),
         )
 
@@ -351,7 +393,8 @@ def _migrate_from_source_locked(
         re_register_service=re_register_service,
         clear_failures=clear_failures,
     )
-    if handoff_failures:
+
+    def refuse_after_handoff(error: str) -> MigrationResult:
         return MigrationResult(
             ok=False,
             status="refused",
@@ -361,26 +404,73 @@ def _migrate_from_source_locked(
             removed_services=tuple(removed_services),
             reregistered_services=tuple(reregistered),
             warnings=tuple(warnings),
-            error="Preserved source checkout because handoff did not complete: " + "; ".join(handoff_failures),
+            error=error,
         )
 
+    if handoff_failures:
+        return refuse_after_handoff(
+            "Preserved source checkout because handoff did not complete: " + "; ".join(handoff_failures)
+        )
+
+    from hermes_cli.bundle_migration.git_safety import assess_downgrade_risk, inspect_git_state
+
+    current = inspect_git_state(target_root, hermes_home=home, git_cmd=git_cmd)
+    # A gateway may have upgraded the profile while it was shutting down.
+    risk = assess_downgrade_risk(
+        target_root, home, source_git=current, bundle_version=bundle_version,
+        bundle_commit=bundle_commit, bundle_commit_date=bundle_commit_date, git_cmd=git_cmd,
+    )
     if delete_checkout and inspection.can_delete_checkout:
-        from hermes_cli.bundle_migration.git_safety import inspect_git_state
-
-        current = inspect_git_state(target_root, hermes_home=home, git_cmd=git_cmd)
+        if risk.reasons:
+            if risk.warning:
+                warnings.append(risk.warning)
+            return refuse_after_handoff(f"Source checkout retained. {risk.warning or ', '.join(risk.reasons)}")
         if not current.safe_to_delete or not inspection.git or current.commit != inspection.git.commit:
-            return MigrationResult(
-                ok=False, status="refused", source_root=str(target_root), deleted_checkout=False,
-                error="Source checkout changed during migration. The checkout has been kept.",
+            return refuse_after_handoff("Source checkout changed during migration. The checkout has been kept.")
+    elif risk.reasons and (
+        set(risk.reasons) != set(inspection.downgrade_risk.reasons)
+        or risk.warning != inspection.downgrade_risk.warning
+        or risk.source_schema_version != inspection.downgrade_risk.source_schema_version
+        or risk.bundle_schema_version != inspection.downgrade_risk.bundle_schema_version
+        or risk.newer_than_bundle != inspection.downgrade_risk.newer_than_bundle
+        or risk.schema_newer != inspection.downgrade_risk.schema_newer
+        or (
+            getattr(inspection.downgrade_risk, "profile_compatibility", None) is not None
+            and (
+                tuple(getattr(inspection.downgrade_risk, "profile_compatibility", ()))
+                != risk.profile_compatibility
+                or getattr(inspection.downgrade_risk, "profiles_complete", True) != risk.profiles_complete
             )
+        )
+    ):
+        if risk.warning:
+            warnings.append(risk.warning)
+        return refuse_after_handoff(
+            "Source checkout retained. Compatibility changed during migration. "
+            f"{risk.warning or ', '.join(risk.reasons)} "
+            "Restart a compatible source gateway from the retained checkout "
+            "(for example, run `.venv/bin/hgnull gateway start` there) or retry with a compatible bundle "
+            "before continuing."
+        )
 
-    # Revalidate ownership immediately before unlinking the previewed artifacts.
+    # Revalidate ownership immediately before unlinking the previewed artifacts. A checkout kept because
+    # another hgnull home may use it keeps its checkout-wide launchers and app copies too.
     from hermes_cli.bundle_migration.launchers import find_source_cli_shims, find_source_gui_leftovers
 
-    links = find_source_cli_shims(target_root, home, platform=plat)
+    shared_checkout_keep = bool(
+        inspection.git and "shared_checkout" in inspection.git.keep_reasons
+    )
+    if shared_checkout_keep:
+        warnings.append(
+            "Preserved CLI launchers and app copies because the source checkout may be shared with another hgnull home."
+        )
+        links: tuple[Path, ...] = ()
+        apps: tuple[Path, ...] = ()
+    else:
+        links = tuple(find_source_cli_shims(target_root, home, platform=plat))
+        apps = tuple(find_source_gui_leftovers(target_root, home, running_app_path=running_app_path, platform=plat))
     all_shims = tuple(str(path) for path in links if str(path) in inspection.cli_shims)
     removed_shims = _remove_source_shims(all_shims, platform=plat, warnings=warnings)
-    apps = find_source_gui_leftovers(target_root, home, running_app_path=running_app_path, platform=plat)
     # 4. Remove source-built GUI leftovers (never Electron userData or running bundled app).
     removed_gui = _remove_gui_leftovers(
         tuple(str(app) for app in apps if str(app) in inspection.gui_leftovers),
@@ -398,12 +488,42 @@ def _migrate_from_source_locked(
         if not deleted_checkout:
             return MigrationResult(
                 ok=False, status="failed", source_root=str(target_root), deleted_checkout=False,
-                error="Could not remove the source checkout.", warnings=tuple(warnings),
+                stopped_pids=tuple(stopped_pids),
+                removed_services=tuple(removed_services),
+                reregistered_services=tuple(reregistered),
                 removed_shims=tuple(removed_shims), removed_gui_leftovers=tuple(removed_gui),
+                warnings=tuple(warnings),
+                error=(
+                    f"Could not remove source checkout {target_root} after gateway handoff; the remaining "
+                    "checkout may be partially removed and is not a verified fallback."
+                ),
             )
         removed_runtimes = _remove_source_runtime_trees(target_root, home, platform=plat, warnings=warnings)
 
     pruned_keys = _prune_stale_update_installs(home, inspection.stale_install_keys, warnings)
+
+    # The replacement was installed disabled so a refused handoff can never be started at boot/login.
+    # Only now that every handoff check and cleanup step succeeded do we restore automatic startup.
+    if reregistered and re_register_service:
+        from hermes_cli.bundle_migration.service_handoff import _default_enable_service
+
+        enable = enable_service_fn
+        if enable is None:
+            # Custom re-registration callbacks own their own lifecycle unless they provide an enable hook.
+            enable = _default_enable_service if reregister_service_fn is None else None
+        if enable is not None:
+            for profile, is_system in services_to_reregister:
+                name = f"{profile}{':system' if is_system else ''}"
+                if name not in reregistered:
+                    continue
+                try:
+                    enabled = bool(enable(profile, is_system, home))
+                except Exception:
+                    enabled = False
+                if not enabled:
+                    warnings.append(
+                        f"Could not enable automatic startup for the re-registered gateway service for profile '{profile}'."
+                    )
 
     return MigrationResult(
         ok=True,

@@ -30,10 +30,39 @@ A local build produces the Python CLI and FastAPI server (`.venv`), the Node/Ink
 
 ## 2. Building and installing
 
+### Existing clones
+
+Git keeps the original remote URL after a repository transfer or rename. Before updating or migrating an existing checkout, run `git remote -v` in the repository. If `origin` has one fetch URL and points to a previous location of the official repository, change it to the current address. Leave personal forks and mirrors intact.
+
+```sh
+git remote set-url origin https://github.com/heuraxiom/hgnull.git
+git remote -v
+```
+
+For SSH, use `git@github.com:heuraxiom/hgnull.git` instead. Check both fetch and push URLs. If `origin` has exactly one explicit push URL and it points to the same official repository, update it with `git remote set-url --push origin <url>`. For multiple fetch or push URLs, use `git config --local --edit` to change only the affected entries. The updater and migration tool use the current repository address to recognize official checkouts. These commands leave local branches and uncommitted changes intact.
+
+After verifying the address, fetch `main` into its tracking ref. This also works for narrow clones that normally fetch another branch.
+
+```sh
+git fetch origin refs/heads/main:refs/remotes/origin/main
+```
+
+If Git refuses the fetch, preserve the checkout and investigate the branch history before proceeding.
+
+Migration keeps the checkout unless the last fetch confirms that official `main` contains the commits reachable from `HEAD`, local branches and tags. Before allowing deletion, close editors and stop Git jobs, builds and other writers until migration finishes. The migration lock only coordinates migrations. This requirement also applies to `--yes` and scripted migrations. Use `--keep-checkout` if the checkout cannot stay idle or you need custom refs or other local history.
+
+A downgrade warning blocks checkout deletion, including with `--yes`. If a profile has a state database, automatic deletion also requires a matching source and bundle commit and a readable, matching schema. Equal schema versions alone cannot establish support for all session operations. Keep the source installation as a fallback until you have verified the operations you use in each affected profile.
+
+Branch updates and checks use `origin` by default. An existing `upstream` remote does not authorize updates from a second repository. On a fork, verify the upstream URL, then use `hgnull update --sync-upstream` to allow a fast-forward from `upstream/main` for that run. Check both sources first. Run `hgnull update --check --branch main` for `origin/main` and `hgnull update --check --branch main --sync-upstream` for `upstream/main`. Each check reports on one remote.
+
+Publishing fork changes requires separate confirmation of the commit and push destination. With `--yes`, `--gateway`, a paused gateway, `GIT_CONFIG` set, different fetch and push URLs, multiple push URLs, URL rewrite rules or an unsupported address, the updater leaves publication to you.
+
+### Fresh clones
+
 Clone the repository and run the install and verification recipes from the repository root:
 
 ```sh
-git clone https://github.com/tenignull/hgnull.git
+git clone https://github.com/heuraxiom/hgnull.git
 cd hgnull
 just install
 just check

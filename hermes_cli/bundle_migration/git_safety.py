@@ -11,11 +11,11 @@ import subprocess
 import tomllib
 from urllib.parse import urlsplit
 
-from hermes_cli.bundle_migration._paths import _norm_path_key, _profile_homes
+from hermes_cli.bundle_migration._paths import _norm_path_key, _other_home_roots, _profile_homes
 from hermes_cli.bundle_migration.models import DowngradeRisk, SourceGitState
 from hermes_platform.resolver.git import resolve_usable_git
 
-_OFFICIAL_ORIGIN_SLUGS = frozenset({"tenignull/hgnull"})
+_OFFICIAL_ORIGIN_SLUGS = frozenset({"heuraxiom/hgnull"})
 _SEMVER_RE = re.compile(
     r"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
@@ -82,7 +82,7 @@ def _parse_porcelain_status(status_out: str) -> tuple[bool, bool]:
 
 
 def is_official_origin_url(url: str | None) -> bool:
-    """True only when *url* points at ``tenignull/hgnull`` on github.com."""
+    """True only when *url* points at ``heuraxiom/hgnull`` on github.com."""
     if not url or not isinstance(url, str):
         return False
     raw = url.strip()
@@ -159,6 +159,7 @@ def _run_git(source_root: Path, *args: str, git_cmd: str | None = None) -> tuple
         proc = subprocess.run(
             [exe, "-C", str(source_root), *args],
             stdin=subprocess.DEVNULL,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -192,7 +193,7 @@ def read_checkout_version(source_root: Path) -> str | None:
 
 
 def _has_unpushed_commits(source_root: Path, *, git_cmd: str | None = None) -> tuple[bool, str | None]:
-    """Fail-closed check for commits not present on ``origin`` or any branch upstream."""
+    """Require local history to be covered by main fetched from the official repository."""
     rc_refs, out_refs = _run_git(
         source_root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin", git_cmd=git_cmd
     )
@@ -210,6 +211,28 @@ def _has_unpushed_commits(source_root: Path, *, git_cmd: str | None = None) -> t
         return True, "git_inspection_failed"
     if int(out_rem) > 0:
         return True, "unpushed_commits"
+    # Repointing origin leaves all its tracking refs in place. Only count the
+    # main tip recorded by a fetch from the canonical repository. Stay offline.
+    fetch_head = source_root / ".git" / "FETCH_HEAD"
+    try:
+        if fetch_head.is_symlink() or not fetch_head.is_file():
+            return True, "unverified_remote_refs"
+        with fetch_head.open(encoding="utf-8", errors="replace") as stream:
+            tip, _, description = stream.readline().rstrip("\r\n").split("\t", 2)
+    except (OSError, ValueError):
+        return True, "unverified_remote_refs"
+    prefix = "branch 'main' of "
+    if (not re.fullmatch(r"[0-9a-f]{40}", tip) or not description.startswith(prefix)
+            or not is_official_origin_url(description[len(prefix):])):
+        return True, "unverified_remote_refs"
+    rc, tracked = _run_git(source_root, "rev-parse", "--verify", "refs/remotes/origin/main", git_cmd=git_cmd)
+    if rc or tracked != tip:
+        return True, "unverified_remote_refs"
+    rc, count = _run_git(
+        source_root, "rev-list", "--count", "HEAD", "--branches", "--tags", "--not", tip, git_cmd=git_cmd
+    )
+    if rc or count != "0":
+        return True, "unverified_remote_refs"
     return False, None
 
 
@@ -316,6 +339,8 @@ def inspect_git_state(
     official_origin = is_official_origin_url(origin_url)
     if not official_origin:
         keep_reasons.append("non_official_remote")
+    if _other_home_roots(hermes_home):
+        keep_reasons.append("shared_checkout")
 
     has_unpushed, unpushed_reason = _has_unpushed_commits(source_root, git_cmd=git_cmd)
     if unpushed_reason:
@@ -345,7 +370,7 @@ def inspect_git_state(
         is_worktree=is_worktree,
         is_clean=is_clean,
         has_unpushed_commits=has_unpushed,
-        origin_url="https://github.com/tenignull/hgnull" if official_origin else None,
+        origin_url="https://github.com/heuraxiom/hgnull" if official_origin else None,
         is_official_origin=official_origin,
         branch=branch,
         commit=commit,
@@ -422,14 +447,46 @@ def assess_downgrade_risk(
 
     bundle_schema = _bundle_schema_version()
     max_db_schema: int | None = None
-    for _, home in _profile_homes(hermes_home):
-        ver = _read_state_db_schema_version(home / "state.db")
+    # Equal schema versions do not imply support for the same session operations.
+    same_runtime = bool(
+        source_git and source_git.commit and bundle_commit
+        and re.fullmatch(r"[0-9a-f]{40}", bundle_commit, re.IGNORECASE)
+        and source_git.commit.lower() == bundle_commit.lower()
+    )
+    profile_homes, profiles_complete = _profile_homes(hermes_home)
+    unverified_profile = not profiles_complete
+    profile_compatibility: list[tuple[str, str]] = []
+    for profile, home in profile_homes:
+        db = home / "state.db"
+        try:
+            db.lstat()
+        except FileNotFoundError:
+            profile_compatibility.append((profile, "ok"))
+            continue
+        except OSError:
+            unverified_profile = True
+            profile_compatibility.append((profile, "unreadable"))
+            continue
+        ver = _read_state_db_schema_version(db)
+        if not same_runtime or ver is None or ver != bundle_schema:
+            unverified_profile = True
         if ver is not None and (max_db_schema is None or ver > max_db_schema):
             max_db_schema = ver
+        if ver is None:
+            status = "unverified"
+        elif bundle_schema is not None and ver > bundle_schema:
+            status = f"newer:{ver}"
+        elif not same_runtime or ver != bundle_schema:
+            status = f"unverified:{ver}"
+        else:
+            status = f"ok:{ver}"
+        profile_compatibility.append((profile, status))
 
     schema_newer = bundle_schema is not None and max_db_schema is not None and max_db_schema > bundle_schema
     if schema_newer:
         reasons.append("state_db_schema_newer")
+    elif source_root is not None and unverified_profile:
+        reasons.append("profile_compatibility_unverified")
 
     warning: str | None = None
     if schema_newer:
@@ -444,6 +501,8 @@ def assess_downgrade_risk(
             f"Your existing source checkout ({src_label}) appears newer than this bundled release "
             f"({bnd_label}). Switching may cause data or schema incompatibility."
         )
+    elif "profile_compatibility_unverified" in reasons:
+        warning = "Profile compatibility is unverified. Keep the source checkout as a fallback."
 
     return DowngradeRisk(
         newer_than_bundle=newer_than_bundle,
@@ -454,4 +513,6 @@ def assess_downgrade_risk(
         bundle_schema_version=bundle_schema,
         reasons=tuple(dict.fromkeys(reasons)),
         warning=warning,
+        profile_compatibility=tuple(profile_compatibility),
+        profiles_complete=profiles_complete,
     )

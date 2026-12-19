@@ -14,7 +14,7 @@ from typing import Optional
 from sqlite_support import _WAL_INCOMPAT_MARKERS
 from storage_errors import classify_persistence_error, is_disk_full_error
 
-STORAGE_RECOVERY_DOCS_URL = "https://github.com/tenignull/hgnull"
+STORAGE_RECOVERY_DOCS_URL = "https://github.com/heuraxiom/hgnull"
 
 
 @dataclass(frozen=True)

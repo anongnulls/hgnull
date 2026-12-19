@@ -112,6 +112,45 @@ jobs:
           .venv/bin/python tests/test_privacy_audit.py
           .venv/bin/python tests/test_sync_upstream.py
 
+      - name: Test repository moves and source update selection
+        env:
+          GIT_ALLOW_PROTOCOL: file
+          # Keep the updater bound to each temporary Git fixture.
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/migration-tests
+          HGNULL_HOME: ${{ runner.temp }}/migration-test-home
+        run: |
+          uv run --locked --group dev python -m pytest -q \
+            tests/hermes_cli/test_bundle_migration.py::test_official_origin_url_matching \
+            tests/hermes_cli/test_bundle_migration.py::test_repointed_origin_does_not_make_cached_commits_recoverable \
+            tests/hermes_cli/test_bundle_migration.py::test_confirmation_cannot_upgrade_keep_to_delete \
+            tests/hermes_cli/test_bundle_migration.py::test_newer_profile_keeps_clean_canonical_checkout \
+            tests/hermes_cli/test_bundle_migration.py::test_inaccessible_profiles_blocks_checkout_deletion \
+            tests/hermes_cli/test_bundle_migration.py::test_other_home_keeps_shared_checkout_until_retired \
+            tests/hermes_cli/test_bundle_migration.py::test_cli_reports_stopped_gateway_and_recovery_after_refusal \
+            tests/hermes_cli/test_bundle_migration.py::test_cli_compatibility_refusal_requires_explicit_keep_checkout \
+            tests/hermes_cli/test_bundle_migration.py::test_cli_reports_gateway_handoff_on_success \
+            tests/hermes_cli/test_bundle_migration.py::test_switch_only_refuses_if_compatibility_changes_during_stop \
+            tests/hermes_cli/test_bundle_migration.py::test_switch_only_refuses_when_second_profile_becomes_incompatible_during_stop \
+            tests/hermes_cli/test_bundle_migration.py::test_switch_only_with_known_compatibility_risk_succeeds_when_risk_is_unchanged \
+            tests/hermes_cli/test_bundle_migration.py::test_inferred_keep_refuses_incompatible_switch_before_shutdown \
+            tests/hermes_cli/test_bundle_migration.py::test_late_profile_scan_failure_reports_handoff_and_refuses_cleanly \
+            tests/hermes_cli/test_bundle_migration.py::test_default_reregister_service_disables_boot_activation_until_enabled \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_resolves_marker_destinations_before_signaling \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_refuses_if_start_time_changes_before_signal \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_counts_gateway_exit_during_recheck_as_stopped \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_withholds_signal_if_planned_stop_marker_write_fails \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_observes_exit_after_partial_marker_failure \
+            tests/hermes_cli/test_bundle_migration.py::test_stop_source_gateway_pids_force_stops_after_successful_marker_publication \
+            tests/hermes_cli/test_bundle_migration.py::test_failed_checkout_removal_preserves_handoff_record \
+            tests/hermes_cli/test_bundle_migration.py::test_cli_absent_source_root_with_compatibility_warning_does_not_crash \
+            tests/hermes_cli/test_bundle_migration.py::test_cli_reports_partial_checkout_removal_after_handoff \
+            tests/hermes_cli/test_update_channel.py::test_canonical_source_follows_main_unless_configured \
+            tests/hermes_cli/test_update_fork_sync_identity.py::test_a_local_branch_named_upstream_main_never_changes_what_the_sync_counts_or_merges \
+            tests/hermes_cli/test_update_target_identity.py::test_unavailable_upstream_check_does_not_fall_back_to_origin \
+            tests/hermes_cli/test_update_target_identity.py::test_sync_upstream_is_explicit \
+            tests/hermes_cli/test_update_target_identity.py::test_existing_upstream_requires_opt_in \
+            tests/hermes_cli/test_update_target_identity.py::test_branch_update_uses_real_refs_and_completion_request
+
       - name: Verify the managed Node runtime and optional npm tool
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/pm-tests

@@ -59,13 +59,13 @@ def releases(tmp_path, monkeypatch, request):
         responses[f"/releases/{channel}/index.html"] = (
             f'<meta name="hermes-build" content="{tag}">'
         )
-        responses[f"/repos/NousResearch/hermes-agent/releases/tags/{tag}"] = {
+        responses[f"/repos/heuraxiom/hgnull/releases/tags/{tag}"] = {
             "tag_name": tag, "draft": False, "prerelease": channel == "canary",
         }
-        responses[f"/repos/NousResearch/hermes-agent/commits/{tag}"] = {
+        responses[f"/repos/heuraxiom/hgnull/commits/{tag}"] = {
             "sha": commits[1 if channel == "stable" else 2],
         }
-    responses["/repos/NousResearch/hermes-agent/releases/latest"] = {
+    responses["/repos/heuraxiom/hgnull/releases/latest"] = {
         "tag_name": tags["stable"], "draft": False, "prerelease": False,
     }
     responses["/releases/stable/release-candidates.json"] = {
@@ -98,7 +98,21 @@ def releases(tmp_path, monkeypatch, request):
     monkeypatch.setattr(urllib.request, "urlopen", local_urlopen)
     # Legacy pointer tests below retain their HTTP/tag boundary. New CLI callers
     # consume the protocol reader, whose complete schema is tested independently.
-    from hermes_cli import source_releases
+    from hermes_cli import source_check, source_releases
+
+    # Production disables remote update requests. Serve the release fixture on loopback.
+    monkeypatch.setattr(source_releases, "_PUBLIC_BASE", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(source_check, "_request", source_releases._read)
+
+    def local_tags(argv, *, cwd, timeout):
+        assert argv[:4] == ["git", "ls-remote", "--tags", "origin"]
+        return subprocess.run(
+            [*argv[:3], str(origin), *argv[4:]], cwd=cwd, timeout=timeout,
+            capture_output=True, text=True, check=False,
+        )
+
+    monkeypatch.setattr(source_check, "remote_git_run", local_tags)
+
     def resolve_channel(name, repository):
         record = {"name": name, "repository": repository, "state": "active",
                   "policy": "source-branch" if name == "main" else "preview"}
@@ -214,7 +228,7 @@ def test_zip_fallback_keeps_selected_repository_and_commit(releases, monkeypatch
 
 @pytest.mark.parametrize("git_cmd", [["git"], None], ids=["git", "no-git"])
 def test_selected_draft_never_falls_back_to_other_tags(releases, git_cmd):
-    releases.responses[f"/repos/NousResearch/hermes-agent/releases/tags/{releases.tags['stable']}"]["draft"] = True
+    releases.responses[f"/repos/heuraxiom/hgnull/releases/tags/{releases.tags['stable']}"]["draft"] = True
     assert resolve_source_release("stable", git_cmd, releases.root) == (None, None)
     assert not any("/tags?" in path for path in releases.requests)
 
@@ -240,9 +254,9 @@ def test_origin_tag_cannot_substitute_a_fork_commit(releases, channel):
 def test_missing_pointers_fall_back_only_to_published_releases(releases, channel):
     releases.responses.pop("/releases/stable/release-candidates.json")
     releases.responses.pop(f"/releases/{channel}/index.html")
-    published = releases.responses[f"/repos/NousResearch/hermes-agent/releases/tags/{releases.tags[channel]}"]
-    releases.responses["/repos/NousResearch/hermes-agent/releases/latest"] = published
-    releases.responses["/repos/NousResearch/hermes-agent/releases?per_page=100&page=1"] = [
+    published = releases.responses[f"/repos/heuraxiom/hgnull/releases/tags/{releases.tags[channel]}"]
+    releases.responses["/repos/heuraxiom/hgnull/releases/latest"] = published
+    releases.responses["/repos/heuraxiom/hgnull/releases?per_page=100&page=1"] = [
         {"tag_name": "canary.20260912T125822Z-v99.0.1", "draft": True, "prerelease": True},
         published,
     ]
@@ -250,11 +264,11 @@ def test_missing_pointers_fall_back_only_to_published_releases(releases, channel
         releases.tags[channel], releases.commits[1 if channel == "stable" else 2],
     )
     assert not any("/tags?" in path for path in releases.requests)
-    assert f"/repos/NousResearch/hermes-agent/releases/tags/{releases.tags[channel]}" not in releases.requests
+    assert f"/repos/heuraxiom/hgnull/releases/tags/{releases.tags[channel]}" not in releases.requests
 
 
 def _track_official_origin(releases):
-    official = "https://github.com/NousResearch/hermes-agent.git"
+    official = "https://github.com/heuraxiom/hgnull.git"
     git(releases.root, "remote", "set-url", "origin", official)
     git(releases.root, "config", f"url.{releases.origin.as_uri()}.insteadOf", official)
 
@@ -282,7 +296,9 @@ def test_default_stable_only_moves_forward_until_the_channel_is_chosen(releases,
 
     _track_official_origin(releases)
     git(releases.root, "checkout", "--detach", releases.commits[start])
-    assert default_channel(releases.root) == "stable"
+    assert default_channel(releases.root) == "main"
+    # Exercise forward-only behavior for a distribution that defaults to stable.
+    monkeypatch.setattr("hermes_cli.update_channel.default_channel", lambda project_root=None: "stable")
     opts = update_cmd._UpdateOptions(
         pre_update_version=None, gw_input_fn=None,
         assume_yes=True, keep_stash=False, switch_branch=False, discard_local_changes=False,

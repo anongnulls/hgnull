@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 
-from hermes_cli.bundle_migration._paths import _argv_references_source, _profile_homes, _text_references_source
+from hermes_cli.bundle_migration._paths import _argv_references_source, _live_profile_homes, _text_references_source
 from hermes_cli.bundle_migration.launchers import _process_argv, _process_cmdline
 from hermes_cli.bundle_migration.models import GATEWAY_SERVICE_KINDS, SourceInstallInspection, SourceServiceRef
 from hermes_cli.bundle_migration.pending_state import (
@@ -245,21 +245,31 @@ def _remove_windows_service(svc: SourceServiceRef, warnings: list[str]) -> bool:
     return removed_ok
 
 
-def _write_planned_stop_markers(pid: int, start_time: float | None, hermes_home: Path) -> None:
+def _write_planned_stop_markers(
+    pid: int,
+    start_time: float | None,
+    hermes_home: Path,
+    homes: Sequence[tuple[str, Path]] | None = None,
+) -> tuple[bool, bool]:
     from gateway.status import _PLANNED_STOP_MARKER_FILENAME, _utc_now_iso, _write_marker
 
-    for _, home in _profile_homes(hermes_home):
+    all_written = True
+    any_written = False
+    for _, home in (homes if homes is not None else _live_profile_homes(hermes_home)):
         if (home / "gateway.lock").exists() or (home / "gateway.pid").exists():
-            with suppress(OSError):
-                _write_marker(
-                    home / _PLANNED_STOP_MARKER_FILENAME,
-                    {
-                        "target_pid": pid,
-                        "target_start_time": start_time,
-                        "stopper_pid": os.getpid(),
-                        "written_at": _utc_now_iso(),
-                    },
-                )
+            if _write_marker(
+                home / _PLANNED_STOP_MARKER_FILENAME,
+                {
+                    "target_pid": pid,
+                    "target_start_time": start_time,
+                    "stopper_pid": os.getpid(),
+                    "written_at": _utc_now_iso(),
+                },
+            ):
+                any_written = True
+            else:
+                all_written = False
+    return all_written, any_written
 
 
 def _verify_live_pid_matches_any_source(
@@ -330,12 +340,12 @@ def _stop_source_gateway_pids(
     """Stop running source-owned gateway processes cleanly (planned-stop marker + SIGTERM + bounded kill)."""
     if not pids:
         return []
-    from gateway.status import _pid_exists, terminate_pid
+    from gateway.status import _pid_exists, get_process_start_time, terminate_pid
 
     plat = platform or sys.platform
     default_roots: tuple[Path, ...] = (source_root,) if source_root is not None else tuple(allowed_source_roots)
     stopped: list[int] = []
-    targets: list[tuple[int, float | None]] = []
+    candidates: list[tuple[int, float | None]] = []
     for pid in pids:
         if not _pid_exists(pid):
             # Already exited (e.g. stopped cleanly by systemctl/launchctl/schtasks in step 1).
@@ -359,21 +369,80 @@ def _stop_source_gateway_pids(
             continue
         if action != "signal":
             continue
-        targets.append((pid, start_time))
-        _write_planned_stop_markers(pid, start_time, hermes_home)
-        if os.name != "nt":
-            try:
-                terminate_pid(pid, expected_start_time=start_time)
-            except ProcessLookupError:
-                stopped.append(pid)
-            except (PermissionError, OSError) as exc:
-                warnings.append(f"Could not terminate gateway PID {pid}: {exc}")
+        candidates.append((pid, start_time))
 
+    targets: list[tuple[int, float | None]] = []
+    observed: list[tuple[int, float | None]] = []
+    if candidates:
+        # Resolve every marker destination before the first signal so a later profile-discovery
+        # failure cannot stop scheduling signals after some gateways have already been stopped.
+        try:
+            marker_homes = _live_profile_homes(hermes_home)
+        except (OSError, RuntimeError) as exc:
+            target_pids = ", ".join(str(pid) for pid, _ in candidates)
+            warnings.append(
+                f"Could not enumerate hgnull profiles to record planned stop markers for gateway PID(s) "
+                f"{target_pids}: {exc}; refusing to signal them."
+            )
+            return sorted(set(stopped))
+        for pid, start_time in candidates:
+            # Recheck process identity immediately before the graceful SIGTERM; the graceful path in
+            # terminate_pid does not apply the expected start-time check itself.
+            if start_time is None:
+                if not _pid_exists(pid):
+                    stopped.append(pid)
+                    continue
+                warnings.append(
+                    f"Could not verify process start time of gateway PID {pid}; refusing to signal it."
+                )
+                continue
+            latest_start = get_process_start_time(pid)
+            if latest_start is None:
+                if not _pid_exists(pid):
+                    stopped.append(pid)
+                    continue
+                warnings.append(
+                    f"Could not verify process start time of gateway PID {pid}; refusing to signal it."
+                )
+                continue
+            if abs(latest_start - start_time) > 1.0:
+                warnings.append(f"Gateway PID {pid} start time changed before stop; refusing to signal it.")
+                continue
+            all_written, any_written = _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
+            if not all_written:
+                warnings.append(
+                    f"Could not record planned-stop marker for gateway PID {pid}; refusing to signal it."
+                )
+                if any_written:
+                    # A published watcher marker can initiate shutdown without SIGTERM; observe the exit
+                    # while still withholding our signal when another marker write failed.
+                    observed.append((pid, start_time))
+                continue
+            targets.append((pid, start_time))
+            if os.name != "nt":
+                try:
+                    terminate_pid(pid, expected_start_time=start_time)
+                except ProcessLookupError:
+                    stopped.append(pid)
+                except (PermissionError, OSError) as exc:
+                    warnings.append(f"Could not terminate gateway PID {pid}: {exc}")
+
+    watched = targets + observed
     grace_end = time.monotonic() + _STOP_GRACE_S
     while time.monotonic() < grace_end:
-        if all(not _pid_exists(pid) for pid, _ in targets):
+        if all(not _pid_exists(pid) for pid, _ in watched):
             break
         time.sleep(0.1)
+
+    for pid, _start_time in observed:
+        if not _pid_exists(pid):
+            if pid not in stopped:
+                stopped.append(pid)
+        else:
+            warnings.append(
+                f"Gateway PID {pid} did not exit after a partial planned-stop marker publication; it was not "
+                "signaled and may still stop after this refusal."
+            )
 
     for pid, start_time in targets:
         if not _pid_exists(pid):
@@ -398,12 +467,16 @@ def _stop_source_gateway_pids(
     return sorted(set(stopped))
 
 
-def _default_reregister_service(profile: str, *, system: bool, hermes_home: Path) -> bool:
+def _default_reregister_service(
+    profile: str, *, system: bool, hermes_home: Path, start_on_login: bool = False
+) -> bool:
     """Re-register a gateway service using the currently running bundled runtime.
 
     Explicitly passes ``--profile <profile>`` (including ``default``) so a sticky
     ``active_profile`` cannot redirect the install, and uses ``--force`` (never
     ``--force-unit-path``) so ``gateway_service_owner`` still refuses foreign-owned services.
+    The replacement stays disabled for boot/login activation until the migration succeeds, so a
+    refused handoff cannot let the service manager start it before the operator resolves the refusal.
     """
     target_profile = (profile or "default").strip() or "default"
     cmd = [
@@ -416,6 +489,7 @@ def _default_reregister_service(profile: str, *, system: bool, hermes_home: Path
         "gateway",
         "install",
         "--no-start-now",
+        "--start-on-login" if start_on_login else "--no-start-on-login",
         "--force",
     ]
     if system:
@@ -437,6 +511,10 @@ def _default_reregister_service(profile: str, *, system: bool, hermes_home: Path
         return proc.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _default_enable_service(profile: str, system: bool, hermes_home: Path) -> bool:
+    return _default_reregister_service(profile, system=system, hermes_home=hermes_home, start_on_login=True)
 
 
 def _service_still_present_after_failed_remove(svc: SourceServiceRef, platform: str) -> bool:

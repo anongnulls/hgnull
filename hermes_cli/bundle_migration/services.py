@@ -16,8 +16,8 @@ from xml.parsers.expat import ExpatError
 from hermes_cli.bundle_migration._paths import (
     _argv_references_source,
     _is_bundle_path_text,
+    _live_profile_homes,
     _norm_path_key,
-    _profile_homes,
     _text_references_source,
 )
 from hermes_cli.bundle_migration.launchers import (
@@ -62,7 +62,7 @@ def _resolve_service_profile(
     prefixes: tuple[str, ...],
 ) -> str:
     """Resolve the hgnull profile from *service_home* rather than a custom-root hash suffix."""
-    homes = _profile_homes(hermes_home)
+    homes = _live_profile_homes(hermes_home)
     if service_home is not None:
         svc_key = _norm_path_key(service_home)
         for profile, home in homes:
@@ -76,7 +76,7 @@ def _resolve_service_profile(
 
 def _allowed_home_keys(hermes_home: Path) -> set[str]:
     keys = {_norm_path_key(hermes_home)}
-    for _, home in _profile_homes(hermes_home):
+    for _, home in _live_profile_homes(hermes_home):
         keys.add(_norm_path_key(home))
     return keys
 
@@ -801,7 +801,7 @@ def _discover_windows_services(
     found: list[SourceServiceRef] = []
     has_foreign = False
     seen_ids: set[tuple[str, str]] = set()
-    for profile, home in _profile_homes(hermes_home):
+    for profile, home in _live_profile_homes(hermes_home):
         svc_dir = home / "gateway-service"
         if not svc_dir.is_dir():
             continue

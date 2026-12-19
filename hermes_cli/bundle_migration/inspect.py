@@ -124,6 +124,10 @@ def inspect_source_install(
         warnings.append(
             "Source checkout folder will be kept intact (" + ", ".join(git_state.keep_reasons) + ")."
         )
+    if "shared_checkout" in git_state.keep_reasons:
+        warnings.append(
+            "Source checkout may be shared with another hgnull home; keeping it preserves their checkout-local executable."
+        )
 
     return SourceInstallInspection(
         found=True,
@@ -139,7 +143,7 @@ def inspect_source_install(
         dangling_shims=tuple(str(p) for p in dangling_shims),
         gui_leftovers=gui_leftovers,
         stale_install_keys=stale_keys,
-        can_delete_checkout=git_state.safe_to_delete,
+        can_delete_checkout=git_state.safe_to_delete and not risk.reasons,
         warnings=tuple(warnings),
         running_gateway_start_times=running_start_times,
     )

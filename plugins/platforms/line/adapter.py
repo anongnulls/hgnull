@@ -980,7 +980,7 @@ def register(ctx) -> None:
     ctx.register_platform(
         name="line", label="LINE", adapter_factory=lambda cfg: LineAdapter(cfg), check_fn=check_requirements,
         dashboard_description="Receive LINE messages through a Messaging API webhook.",
-        docs_url="https://github.com/tenignull/hgnull",
+        docs_url="https://github.com/heuraxiom/hgnull",
         validate_config=validate_config, is_connected=is_connected,
         required_env=["LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET"], install_hint="pip install aiohttp",
         setup_fn=interactive_setup, env_enablement_fn=_env_enablement, cron_deliver_env_var="LINE_HOME_CHANNEL",

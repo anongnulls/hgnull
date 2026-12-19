@@ -2232,7 +2232,7 @@ updates:
 #     are skipped with a startup warning (never a silent clobber)
 #   - a source's override_existing lets it beat .env/shell values, but
 #     never another secret source's claim
-# Docs: https://github.com/tenignull/hgnull
+# Docs: https://github.com/heuraxiom/hgnull
 #
 # secrets:
 #   # Optional explicit ordering of enabled sources.
