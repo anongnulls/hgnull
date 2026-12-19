@@ -475,11 +475,11 @@ def assess_downgrade_risk(
         if ver is None:
             status = "unverified"
         elif bundle_schema is not None and ver > bundle_schema:
-            status = "newer"
+            status = f"newer:{ver}"
         elif not same_runtime or ver != bundle_schema:
-            status = "unverified"
+            status = f"unverified:{ver}"
         else:
-            status = "ok"
+            status = f"ok:{ver}"
         profile_compatibility.append((profile, status))
 
     schema_newer = bundle_schema is not None and max_db_schema is not None and max_db_schema > bundle_schema

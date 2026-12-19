@@ -250,13 +250,14 @@ def _write_planned_stop_markers(
     start_time: float | None,
     hermes_home: Path,
     homes: Sequence[tuple[str, Path]] | None = None,
-) -> bool:
+) -> tuple[bool, bool]:
     from gateway.status import _PLANNED_STOP_MARKER_FILENAME, _utc_now_iso, _write_marker
 
     all_written = True
+    any_written = False
     for _, home in (homes if homes is not None else _live_profile_homes(hermes_home)):
         if (home / "gateway.lock").exists() or (home / "gateway.pid").exists():
-            if not _write_marker(
+            if _write_marker(
                 home / _PLANNED_STOP_MARKER_FILENAME,
                 {
                     "target_pid": pid,
@@ -265,8 +266,10 @@ def _write_planned_stop_markers(
                     "written_at": _utc_now_iso(),
                 },
             ):
+                any_written = True
+            else:
                 all_written = False
-    return all_written
+    return all_written, any_written
 
 
 def _verify_live_pid_matches_any_source(
@@ -333,6 +336,7 @@ def _stop_source_gateway_pids(
     allowed_roots_by_pid: Mapping[int, Sequence[Path]] | None = None,
     expected_start_times: Mapping[int, float | None] | None = None,
     platform: str | None = None,
+    stop_failures: list[str] | None = None,
 ) -> list[int]:
     """Stop running source-owned gateway processes cleanly (planned-stop marker + SIGTERM + bounded kill)."""
     if not pids:
@@ -369,6 +373,7 @@ def _stop_source_gateway_pids(
         candidates.append((pid, start_time))
 
     targets: list[tuple[int, float | None]] = []
+    observed: list[tuple[int, float | None]] = []
     if candidates:
         # Resolve every marker destination before the first signal so a later profile-discovery
         # failure cannot stop scheduling signals after some gateways have already been stopped.
@@ -404,10 +409,17 @@ def _stop_source_gateway_pids(
             if abs(latest_start - start_time) > 1.0:
                 warnings.append(f"Gateway PID {pid} start time changed before stop; refusing to signal it.")
                 continue
-            if not _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes):
+            all_written, any_written = _write_planned_stop_markers(pid, start_time, hermes_home, marker_homes)
+            if any_written:
+                # A published watcher marker can initiate shutdown without SIGTERM; observe the exit
+                # while still withholding our signal when another marker write failed.
+                observed.append((pid, start_time))
+            if not all_written:
                 warnings.append(
                     f"Could not record planned-stop marker for gateway PID {pid}; refusing to signal it."
                 )
+                if stop_failures is not None:
+                    stop_failures.append(f"could not record planned-stop marker for gateway PID {pid}")
                 continue
             targets.append((pid, start_time))
             if os.name != "nt":
@@ -418,11 +430,21 @@ def _stop_source_gateway_pids(
                 except (PermissionError, OSError) as exc:
                     warnings.append(f"Could not terminate gateway PID {pid}: {exc}")
 
+    watched = targets + observed
     grace_end = time.monotonic() + _STOP_GRACE_S
     while time.monotonic() < grace_end:
-        if all(not _pid_exists(pid) for pid, _ in targets):
+        if all(not _pid_exists(pid) for pid, _ in watched):
             break
         time.sleep(0.1)
+
+    for pid, _start_time in observed:
+        if not _pid_exists(pid):
+            if pid not in stopped:
+                stopped.append(pid)
+        else:
+            warnings.append(
+                f"Gateway PID {pid} did not exit after a partial planned-stop marker publication; it was not signaled."
+            )
 
     for pid, start_time in targets:
         if not _pid_exists(pid):
@@ -617,6 +639,7 @@ def _collect_handoff_failures(
     reregistered: list[str],
     re_register_service: bool,
     clear_failures: Sequence[str] = (),
+    stop_failures: Sequence[str] = (),
 ) -> list[str]:
     """Return handoff failures that must block deleting the source checkout or marking cleanup done."""
     failures: list[str] = []
@@ -625,6 +648,7 @@ def _collect_handoff_failures(
     remaining_pids = [pid for pid in inspection.running_gateway_pids if pid not in stopped_pids]
     if remaining_pids:
         failures.append(f"could not stop source gateway PID(s): {', '.join(str(p) for p in remaining_pids)}")
+    failures.extend(stop_failures)
     if re_register_service and len(reregistered) < len(services_to_reregister):
         failures.append("could not re-register bundled gateway service")
     failures.extend(clear_failures)

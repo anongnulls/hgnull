@@ -361,6 +361,7 @@ def _migrate_from_source_locked(
         remove_service_fn=remove_service_fn,
         warnings=warnings,
     )
+    stop_failures: list[str] = []
     stopped_pids = (
         stop_pids_fn(inspection.running_gateway_pids, home, warnings)
         if stop_pids_fn is not None
@@ -371,6 +372,7 @@ def _migrate_from_source_locked(
             source_root=target_root,
             expected_start_times=dict(inspection.running_gateway_start_times),
             platform=plat,
+            stop_failures=stop_failures,
         )
     )
 
@@ -392,6 +394,7 @@ def _migrate_from_source_locked(
         reregistered=reregistered,
         re_register_service=re_register_service,
         clear_failures=clear_failures,
+        stop_failures=stop_failures,
     )
 
     def refuse_after_handoff(error: str) -> MigrationResult:

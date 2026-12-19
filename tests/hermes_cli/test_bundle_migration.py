@@ -425,15 +425,15 @@ def test_switch_only_refuses_when_second_profile_becomes_incompatible_during_sto
             db.execute("CREATE TABLE schema_version (version INTEGER)")
             db.execute("INSERT INTO schema_version VALUES (?)", (version,))
 
-    seed_schema(home / "profiles" / "work", 11)
-    seed_schema(home / "profiles" / "ops", 10)
+    seed_schema(home / "profiles" / "work", 12)
+    seed_schema(home / "profiles" / "ops", 11)
     inspection = inspect_source_install(home, bundle_commit=tip)
     assert "state_db_schema_newer" in inspection.downgrade_risk.reasons
-    assert inspection.downgrade_risk.source_schema_version == 11
+    assert inspection.downgrade_risk.source_schema_version == 12
 
     def stop(pids, home_arg, warnings):
         with closing(sqlite3.connect(home_arg / "profiles" / "ops" / "state.db")) as db, db:
-            db.execute("UPDATE schema_version SET version = 11")
+            db.execute("UPDATE schema_version SET version = 12")
         warnings.append("gateway stopped")
         return [123]
 
@@ -703,6 +703,53 @@ def test_stop_source_gateway_pids_withholds_signal_if_planned_stop_marker_write_
     )
     assert terminate_calls == []
     assert stopped == []
+    assert any("Could not record planned-stop marker for gateway PID 501" in warning for warning in warnings)
+
+
+def test_stop_source_gateway_pids_observes_exit_after_partial_marker_failure(tmp_path, monkeypatch):
+    from hermes_cli.bundle_migration import service_handoff
+    import gateway.status as gateway_status
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "gateway.lock").write_text("", encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "gateway.lock").write_text("", encoding="utf-8")
+    terminate_calls: list[int] = []
+    real_write_marker = gateway_status._write_marker
+    marker_name = gateway_status._PLANNED_STOP_MARKER_FILENAME
+    monkeypatch.setattr(gateway_status, "get_process_start_time", lambda pid: 100.0)
+    monkeypatch.setattr(
+        gateway_status,
+        "_pid_exists",
+        lambda pid: not (home / marker_name).exists(),
+    )
+    monkeypatch.setattr(service_handoff, "_verify_live_pid_matches_any_source", lambda *args, **kwargs: True)
+    monkeypatch.setattr(service_handoff, "_live_profile_homes", lambda hermes_home: [("default", home), ("work", work)])
+
+    def fail_work_marker(path, record):
+        if path.parent == work:
+            return False
+        return real_write_marker(path, record)
+
+    monkeypatch.setattr(gateway_status, "_write_marker", fail_work_marker)
+    monkeypatch.setattr(gateway_status, "terminate_pid", lambda pid, **kwargs: terminate_calls.append(pid))
+    warnings: list[str] = []
+    failures: list[str] = []
+    stopped = service_handoff._stop_source_gateway_pids(
+        (501,),
+        home,
+        warnings,
+        platform="linux",
+        expected_start_times={501: 100.0},
+        stop_failures=failures,
+    )
+    assert (home / marker_name).exists()
+    assert not (work / marker_name).exists()
+    assert terminate_calls == []
+    assert stopped == [501]
+    assert failures == ["could not record planned-stop marker for gateway PID 501"]
     assert any("Could not record planned-stop marker for gateway PID 501" in warning for warning in warnings)
 
 
